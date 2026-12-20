@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:verification": "vite build tests/verification --config vite.config.ts --outDir ../../test-results/verification/dist --emptyOutDir",
     "test": "playwright test"
   },
   "dependencies": {

@@ -1,17 +1,21 @@
 """本机单用户入口。工程路径只能在启动服务时指定。"""
 
+import os
 import re
 import sqlite3
 from collections.abc import Awaitable, Callable
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from vibe_engineering.api.modal import ModalArchive
+from vibe_engineering.api.personal import personal_router
+from vibe_engineering.api.portable import portable_router
 from vibe_engineering.core.errors import Refused
 from vibe_engineering.core.tool_result import ToolResult
 from vibe_engineering.evidence import read_run_evidence
@@ -45,10 +49,58 @@ def create_app(
     modal_archive: Path | None = None,
     design_base: Path | None = None,
     web_dist: Path | None = None,
+    personal_kit: Path | None = None,
+    solver: Path | None = None,
+    deck: Path | None = None,
+    gmsh: Path | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Vibe Engineering CE", docs_url=None, redoc_url=None)
     workspace = workspace.resolve()
+    project = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
+    app.include_router(personal_router(workspace))
+
+    app.include_router(portable_router(workspace))
+    if gmsh is not None:
+        from vibe_engineering.api.connector import connector_router
+        from vibe_engineering.api.step_mesh import check_gmsh, step_mesh_router
+
+        check_gmsh(gmsh)
+        app.include_router(step_mesh_router(workspace, gmsh))
+        app.include_router(connector_router(workspace))
+    if deck is not None and solver is None:
+        raise ValueError("八孔输入需要同时指定 CalculiX。")
+    deck_sha = ""
+    if solver is not None:
+        from vibe_engineering.api.models import model_router
+        from vibe_engineering.solver import r05
+
+        r05.check_solver(solver)
+        app.include_router(model_router(workspace, solver))
+        if gmsh is not None:
+            from vibe_engineering.api.contact import contact_router
+            from vibe_engineering.api.mechanics import mechanics_router
+            from vibe_engineering.solver.mechanics_jobs import KINDS
+
+            app.include_router(contact_router(workspace, solver))
+            for kind in KINDS:
+                app.include_router(mechanics_router(workspace, solver, kind))
+    if solver is not None and deck is not None:
+        from vibe_engineering.api.tickets import ticket_router
+
+        deck_sha = r05.digest(deck)
+        if deck_sha not in r05.INPUTS:
+            raise ValueError("仅支持已核对的 R05 八孔模态输入。")
+        app.include_router(ticket_router(workspace, solver, deck))
+
+    if personal_kit is not None:
+        # 仅挂载指定的编辑器与开发手册，避免暴露上级目录和本机工程。
+        manual = personal_kit / "02-开发文档.html"
+        app.mount("/SolidCraft", StaticFiles(directory=personal_kit / "SolidCraft"))
+
+        @app.get("/02-开发文档.html")
+        def development_manual() -> FileResponse:
+            return FileResponse(manual)
 
     @cache
     def store() -> FlowStore:
@@ -71,12 +123,52 @@ def create_app(
                     "ORIGIN", "仅允许本机同源访问。", "请从本机工作台打开。"
                 )
             )
+        path = request.url.path
+        personal = path.startswith("/api/personal/")
+        if personal and request.headers.get("x-ve-workspace", project) != project:
+            return JSONResponse({"detail": "本机工作区已切换。"}, status_code=409)
+        if (
+            path == "/api/personal/jobs"
+            and request.method == "POST"
+            and deck_sha
+            and request.headers.get("x-ve-deck", deck_sha) != deck_sha
+        ):
+            return JSONResponse(
+                {"detail": "冻结输入已切换，请重开工作台。"}, status_code=409
+            )
         response = await call_next(request)
+        if personal:
+            response.headers["X-VE-Workspace"] = project
+        if path == "/api/personal/session":
+            response.headers["X-VE-Recovery"] = "1"
+            response.headers["X-VE-Mesh"] = "1" if gmsh else "0"
+            response.headers["X-VE-Connectors"] = "1" if gmsh else "0"
+            response.headers["X-VE-Mechanics"] = "1" if gmsh and solver else "0"
+            response.headers["X-VE-Mechanics-V2"] = "1" if gmsh and solver else "0"
+            response.headers["X-VE-Contact"] = "1" if gmsh and solver else "0"
+            response.headers["X-VE-Models"] = "1" if solver else "0"
+            response.headers["X-VE-Kit"] = "1" if personal_kit else "0"
+            response.headers["X-VE-Archive"] = "1" if archive else "0"
+            if deck_sha:
+                response.headers["X-VE-Deck"] = deck_sha
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
-        )
+        policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+        if response.headers.get("content-type", "").startswith("text/html"):
+            policy += (
+                "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:"
+                "; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob: data:"
+                "; script-src 'self' 'wasm-unsafe-eval'"
+            )
+            if personal_kit:
+                # V1 SolidCraft 0.64.0 在 srcdoc 中启动固定的 moduleSource。
+                policy += " 'sha256-Bi543RqmiUo7jhP+lea0Ni4GwCjhwRjbZ1Z2tqMIa9I='"
+            if request.url.path == "/02-开发文档.html":
+                policy = (
+                    "sandbox allow-scripts; default-src 'none'; img-src data:;"
+                    " style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'"
+                )
+        response.headers["Content-Security-Policy"] = policy
         return response
 
     @app.exception_handler(RequestValidationError)

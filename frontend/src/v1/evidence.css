@@ -1,0 +1,11 @@
+.ce-record { height:100%; display:flex; flex-direction:column; background:white; }
+.ce-record > .ve-row { padding:8px 12px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.ce-field { display:grid; grid-template-columns:190px minmax(260px,1fr) 245px; min-height:0; flex:1; overflow:auto; }
+.ce-field > section { min-height:300px; background:var(--soft); }
+.ce-field > aside { padding:12px; overflow-wrap:anywhere; font-size:13px; }
+.ce-field h3 { font-size:14px; margin:8px 0; }
+.ce-field summary { cursor:pointer; color:var(--blue); }
+@container (width < 760px) {
+  .ce-field {grid-template-columns:153px 1fr; grid-template-rows: minmax(300px,1fr) auto;}
+  .ce-field > aside:last-child { grid-column:1 / -1; max-height:28vh; }
+}

@@ -79,7 +79,7 @@ async function open(page, respond, state = view) {
     const json = await respond(id, mode);
     await route.fulfill({ status: json.ok ? 200 : 404, json });
   });
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await page.getByRole("button", { name: "验证", exact: true }).click();
   return queries;
 }

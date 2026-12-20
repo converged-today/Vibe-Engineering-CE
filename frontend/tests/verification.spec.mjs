@@ -17,7 +17,7 @@ test("R04 安装模态的采信、重评与工况隔离", async ({ page }) => {
   }
 
   await test.step("只有候选时正式值留空，确认采信后通过", async () => {
-    await page.goto("/");
+    await page.goto("/tests/verification/");
     await page.getByRole("button", { name: "验证", exact: true }).click();
     await expect(rate).toHaveText("0 / 1");
     await expect(eight.getByRole("cell")).toHaveText(["八孔固定", "必验", "—", "—", "待采信"]);

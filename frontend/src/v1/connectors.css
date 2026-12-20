@@ -1,0 +1,31 @@
+/* 复用 cae.css 的 s-tree、s-editor 和拾取样式，只限定 STEP 容器内的定位。 */
+.vm-sheet .vm-grid:has([data-connectors]) { position:relative; }
+.vm-connectors { margin-top:14px; min-width:0; }
+.vm-connectors .s-area > * + * { margin-top:7px; }
+.vm-connectors .s-editor { width:100%; max-height:calc(100vh - 235px); }
+.vm-connectors.st27 .s-row.on { background:var(--pale); color:var(--blue); }
+.vm-connectors.st27 .s-eh .s-btn.primary { background:var(--blue); color:white; }
+.vm-connectors.st27 .s-eh .s-btn.primary:hover { background:#07545d; }
+.vm-connectors .s-foot { flex-wrap:wrap; }
+.vm-connectors .s-row .s-label { min-width:0; }
+.vm-connectors .s-row .s-label > span { flex:1; }
+.vm-connectors .s-field .s-input > input[type=number] { min-width:0; }
+.vm-connectors .s-chips .s-btn:first-child { min-width:0; }
+.vm-connectors .s-error:empty,.vm-connector-pool:empty { display:none; }
+.vm-connectors .s-error { padding:6px; }
+.vm-connectors .s-mhead { overflow-wrap:anywhere; }
+.vm-connectors:focus { outline:none; }
+.vm-connector-pool { position:absolute; z-index:4; right:356px; top:55px; width:244px; max-height:calc(100% - 112px); display:flex; }
+.vm-connector-pool.st27 .s-area { display:flex; overflow:visible; }
+.vm-connector-pool.st27 .s-side { position:static; max-height:100%; min-width:0; }
+.vm-connector-pool .s-field { padding:4px 10px; }
+.vm-connector-pool .s-pool .s-btn { min-width:0; }
+.vm-connector-pool .s-pool .s-btn span { min-width:0; }
+@container (width >= 760px) {
+  .vm-sheet .vm-grid:has(.vm-connectors .s-editor) { grid-template-columns:152px minmax(225px,1fr) 348px; }
+}
+@container (width < 760px) {
+  .vm-sheet .vm-grid > .vm-info:has(.vm-connectors) { max-height:38vh; }
+  .vm-connector-pool { top:6px; right:6px; max-height:calc(100% - 38vh - 12px); }
+  .vm-connectors .s-editor { max-height:none; }
+}

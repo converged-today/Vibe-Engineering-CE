@@ -1,0 +1,660 @@
+"""装配、摩擦及连接器的独立冻结库。共用派发器，仅从已核对参数重建输入。"""
+
+import logging
+import os
+import re
+import subprocess
+from functools import cached_property
+from hashlib import sha256
+from importlib import import_module
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Lock
+from typing import Annotated, Literal, Protocol, cast
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import jobs, model_run, r05, step_mesh
+from .contact_jobs import _read, _receipt, _write
+from .model_input import MAX_INPUT, Deck, InvalidModel
+from .step_mesh import MeshSummary
+from .step_source import MAX_STEP
+from .step_topology import MAX_TOPOLOGY
+
+type Kind = Literal["assembly", "friction", "spatial", "multifriction", "joint"]
+type Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
+
+_NAMES: dict[Kind, str] = {
+    "assembly": "装配",
+    "friction": "摩擦",
+    "spatial": "空间接触",
+    "multifriction": "多体摩擦",
+    "joint": "连接器",
+}
+KINDS = tuple(_NAMES)
+VALIDATABLE: tuple[Kind, ...] = ("spatial", "multifriction", "joint")
+_MODEL_PATTERN = "^(" + "|".join(KINDS) + ")-[a-f0-9]{64}$"
+_MODEL_LIMIT = 1024**2
+_RECORD_LIMIT = 2 * _MODEL_LIMIT
+_DECK_LIMIT = 8 * 1024**2
+_lock = Lock()
+_active: set[Path] = set()
+
+
+class Conflict(ValueError):
+    """票据、冻结版本或回读摘要不一致。"""
+
+
+class _Adapter(Protocol):
+    Conditions: type[BaseModel]
+    Candidate: type[BaseModel]
+    Frozen: type[BaseModel]
+    Results: type[BaseModel]
+    OUTPUTS: dict[str, int]
+
+    def detect(
+        self, summary: MeshSummary, mesh: bytes, topology: bytes
+    ) -> BaseModel: ...
+    def validate_settings(
+        self, mesh_id: str, mesh: bytes, topology: bytes, settings: BaseModel
+    ) -> None: ...
+    def build(
+        self, summary: MeshSummary, mesh: bytes, topology: bytes, settings: BaseModel
+    ) -> tuple[BaseModel, Deck]: ...
+    def extract(self, run: Path, model: BaseModel, deck: Deck) -> BaseModel: ...
+
+
+def _adapter(kind: Kind) -> _Adapter:
+    # 固定模块表，文件路径和模块名均不能由请求指定。
+    if kind not in KINDS:
+        raise ValueError("未知求解类型。")
+    return cast(_Adapter, import_module("." + kind, __package__))
+
+
+def _job_id(kind: Kind, request_id: str) -> str:
+    return "job-" + sha256(f"{kind}:{request_id}".encode()).hexdigest()[:32]
+
+
+class Ticket(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    version: Literal[1]
+    kind: Kind
+    job_id: str = Field(pattern="^job-[a-f0-9]{32}$")
+    ticket_id: str = Field(pattern="^ticket-[a-f0-9]{32}$")
+    request_id: str = Field(pattern=r"^\w[\w.:-]{0,127}$")
+    previous_job_id: str | None
+    model_id: str = Field(pattern=_MODEL_PATTERN)
+    input_sha256: Digest
+    candidate_sha256: Digest
+    mesh_id: Digest
+    solver_sha256: Digest = r05.SOLVER_SHA256
+    model: dict[str, object]
+    submitted_at: str = Field(default_factory=jobs._now)
+    started_at: str | None = None
+    finished_at: str | None = None
+    run_id: str | None = Field(default=None, pattern="^run-[a-f0-9]{32}$")
+    pid: int | None = Field(default=None, gt=0)
+    exit_code: int | None = None
+    status: Literal[
+        "queued", "running", "completed", "failed", "incomplete", "unknown"
+    ] = "queued"
+    message: str = "已冻结，等待本机求解。"
+    outputs_sha256: dict[str, Digest] = Field(default_factory=dict)
+    results: dict[str, object] | None = None
+
+    def identity(self) -> bytes:
+        return self.model_dump_json(
+            include={
+                "version",
+                "kind",
+                "job_id",
+                "request_id",
+                "ticket_id",
+                "run_id",
+                "pid",
+                "started_at",
+                "model_id",
+                "solver_sha256",
+                "input_sha256",
+                "mesh_id",
+                "candidate_sha256",
+            }
+        ).encode()
+
+    def record(self) -> bytes:
+        raw = self.model_dump_json().encode()
+        if len(raw) + 32 > _RECORD_LIMIT:
+            raise ValueError("票据超出记录上限。")
+        return sha256(raw).digest() + raw
+
+
+def _exists(folder: Path) -> bool:
+    return (
+        folder in _active
+        or os.path.lexists(folder)
+        or os.path.lexists(_receipt(folder))
+    )
+
+
+def _advance(folder: Path, previous: bytes, ticket: Ticket) -> bytes:
+    record = ticket.record()
+    with _lock:
+        r05.check_path(folder.parent, directory=True)
+        r05.check_path(folder, directory=True)
+        path = folder / "ticket.bin"
+        if _read(path, _RECORD_LIMIT) != previous:
+            raise OSError("票据已更改。")
+        temp = folder / (uuid4().hex + ".tmp")
+        _write(temp, record)
+        temp.replace(path)
+    return record
+
+
+def _archive(
+    folder: Path, source: Path, ticket: Ticket, outputs: dict[str, int]
+) -> None:
+    """只接收适配器声明的产物。CCX 工作目录独立于中文长路径归档。"""
+    run = folder / "run"
+    for path in (folder.parent, folder, run, source):
+        r05.check_path(path, directory=True)
+    deck = _read(source / "mod.inp", _DECK_LIMIT)
+    if sha256(deck).hexdigest() != ticket.input_sha256:
+        raise ValueError
+    _write(run / "mod.inp", deck)
+    for name, limit in outputs.items():
+        path = source / name
+        if os.path.lexists(path) and r05.check_path(path).st_size:
+            data = _read(path, limit * 1024**2)
+            _write(run / name, data)
+            ticket.outputs_sha256[name] = sha256(data).hexdigest()
+
+
+class MechanicsQueue:
+    def __init__(self, workspace: Path, solver: Path, kind: Kind):
+        self.kind = kind
+        self.name = _NAMES[kind]
+        self.meshes = step_mesh.mesh_root(workspace)
+        self.root = self.meshes.parent / f"{kind}-jobs"
+        self.solver = solver.absolute()
+
+    @cached_property
+    def adapter(self) -> _Adapter:
+        try:
+            return _adapter(self.kind)
+        except ImportError as exc:
+            raise Conflict(f"{self.name}适配器不可用，请检查本机安装。") from exc
+
+    @cached_property
+    def outputs(self) -> dict[str, int]:
+        if not hasattr(self.adapter, "OUTPUTS") or not callable(
+            getattr(self.adapter, "extract", None)
+        ):
+            raise Conflict(f"{self.name}结果读取器不可用，未派发求解。")
+        outputs = self.adapter.OUTPUTS.copy()
+        if not {"ccx.log", "mod.dat", "mod.frd"} <= outputs.keys() <= {
+            "ccx.log",
+            "mod.dat",
+            "mod.frd",
+            "mod.sta",
+            "mod.cvg",
+        } or any(type(limit) is not int or limit < 1 for limit in outputs.values()):
+            raise Conflict("求解器输出清单无效。")
+        return outputs
+
+    def _solver(self) -> None:
+        try:
+            r05.check_solver(self.solver)
+        except (OSError, ValueError) as exc:
+            raise Conflict("请核对本机 CalculiX 2.24 程序与摘要。") from exc
+
+    def _source(self, mesh_id: str) -> tuple[MeshSummary, bytes, bytes]:
+        try:
+            summary, mesh, topology = step_mesh._read_bundle(self.meshes, mesh_id)
+        except step_mesh.DamagedMesh as exc:
+            raise Conflict("原网格或拓扑损坏。") from exc
+        if topology is None:
+            raise InvalidModel("原网格缺少面拓扑，请重新划分。")
+        if summary.gmsh_version != step_mesh.GMSH_VERSION:
+            raise Conflict("原网格生成器版本不匹配。")
+        return summary, mesh, topology
+
+    def _detect(self, summary: MeshSummary, mesh: bytes, topology: bytes) -> BaseModel:
+        candidate = self.adapter.detect(summary, mesh, topology)
+        fields = candidate.model_dump()
+        if (
+            not isinstance(candidate, self.adapter.Candidate)
+            or fields["mesh_id"] != summary.mesh_id
+            or fields["mesh_sha256"] != summary.mesh_sha256
+            or fields["topology_sha256"] != summary.topology_sha256
+            or not re.fullmatch("[a-f0-9]{64}", fields["candidate_sha256"])
+        ):
+            raise Conflict("配对结果与网格版本不符。")
+        return candidate
+
+    def detect(self, mesh_id: str) -> BaseModel:
+        return self._detect(*self._source(mesh_id))
+
+    def _conditions(self, data: dict[str, object]) -> BaseModel:
+        # 预检与派发时重新核对。全局确认不能替代逐对确认。
+        settings = self.adapter.Conditions.model_validate(data)
+        params = settings.model_dump(mode="json")
+        if params["confirmed"] is not True:
+            raise InvalidModel("请先复核并明确确认候选与工况。")
+        for index, pair in enumerate(params.get("pairs", []), 1):
+            if pair.get("confirmed") is not True:
+                raise InvalidModel(f"请复核并确认第 {index} 对主从面。")
+        return settings
+
+    def _confirmed_candidate(
+        self, summary: MeshSummary, mesh: bytes, topology: bytes, settings: BaseModel
+    ) -> dict[str, object]:
+        params = settings.model_dump(mode="json")
+        candidate = self._detect(summary, mesh, topology).model_dump(mode="json")
+        if (
+            params["mesh_id"] != summary.mesh_id
+            or params["candidate_sha256"] != candidate["candidate_sha256"]
+        ):
+            raise InvalidModel("候选已变更，请重新检测和确认。")
+        return candidate
+
+    def validate(self, data: dict[str, object]) -> dict[str, object]:
+        """应用前只读核实。无冻结、无票据，也不向工作区写入确认状态。"""
+        if self.kind not in VALIDATABLE:
+            raise LookupError
+        settings = self._conditions(data)
+        params = settings.model_dump(mode="json")
+        summary, mesh, topology = self._source(params["mesh_id"])
+        self._confirmed_candidate(summary, mesh, topology, settings)
+        if not callable(getattr(self.adapter, "validate_settings", None)):
+            raise Conflict(f"{self.name}参数复核器不可用。")
+        self.adapter.validate_settings(summary.mesh_id, mesh, topology, settings)
+        if params != settings.model_dump(mode="json"):
+            raise Conflict("复核过程更改了工况，未应用。")
+        return params
+
+    def _build(
+        self, summary: MeshSummary, mesh: bytes, topology: bytes, settings: BaseModel
+    ) -> tuple[BaseModel, Deck]:
+        params = settings.model_dump(mode="json")
+        candidate = self._confirmed_candidate(summary, mesh, topology, settings)
+        model, deck = self.adapter.build(summary, mesh, topology, settings)
+        data = model.model_dump(mode="json")
+        if (
+            not isinstance(model, self.adapter.Frozen)
+            or not re.fullmatch(self.kind + "-[a-f0-9]{64}", data["model_id"])
+            or any(data.get(k) != v for k, v in candidate.items())
+            or data["settings"] != params
+            or data["nodes"] != summary.nodes
+            or data["elements"] != summary.elements
+            or len(deck.points) != summary.nodes
+            or len(deck.cells) != summary.elements
+            or data["constrained_dofs"] != len(deck.fixed)
+            or not 0 < len(deck.normalized) <= _DECK_LIMIT
+            or sha256(deck.normalized).hexdigest() != data["input_sha256"]
+        ):
+            raise Conflict("适配器返回的冻结版本、网格或输入摘要不一致。")
+        return model, deck
+
+    def freeze(self, data: dict[str, object]) -> BaseModel:
+        settings = self._conditions(data)
+        mesh_id = settings.model_dump()["mesh_id"]
+        summary, mesh, topology = self._source(mesh_id)
+        model, deck = self._build(summary, mesh, topology, settings)
+        frozen = model.model_dump_json().encode()
+        if len(frozen) > _MODEL_LIMIT:
+            raise InvalidModel("冻结记录过大，请减小参与范围或简化设置。")
+        self._solver()
+        model_id = model.model_dump()["model_id"]
+        self.root.mkdir(parents=True, exist_ok=True)
+        r05.check_path(self.root, directory=True)
+        target = self.root / model_id
+        if not os.path.lexists(target):
+            r05.check_path(self.meshes, directory=True)
+            r05.check_path(self.meshes / mesh_id, directory=True)
+            step = _read(self.meshes / mesh_id / "input.step", MAX_STEP)
+            if sha256(step).hexdigest() != summary.input_sha256:
+                raise Conflict("STEP 在冻结过程中发生变更。")
+            with TemporaryDirectory(dir=self.root) as temp:
+                pending = Path(temp) / model_id
+                pending.mkdir()
+                raw = summary.model_dump_json().encode()
+                for name, content in (
+                    ("model.json", frozen),
+                    ("summary.json", raw),
+                    ("summary.sha256", sha256(raw).digest()),
+                    ("input.step", step),
+                    ("mesh.inp", mesh),
+                    ("topology.json", topology),
+                    ("input.inp", deck.normalized),
+                ):
+                    _write(pending / name, content)
+                with _lock:
+                    if not os.path.lexists(target):
+                        try:
+                            pending.rename(target)
+                        except FileExistsError:
+                            pass
+        if self.model(model_id) != model:
+            raise Conflict("已有冻结记录与本次模型不一致。")
+        return model
+
+    def _snapshot(self, model_id: str) -> tuple[BaseModel, MeshSummary, bytes, bytes]:
+        path = self.root / model_id
+        r05.check_path(self.root, directory=True)
+        r05.check_path(path, directory=True)
+        original = _read(path / "model.json", _MODEL_LIMIT)
+        model = self.adapter.Frozen.model_validate_json(original)
+        data = model.model_dump()
+        raw = _read(path / "summary.json", 4096)
+        summary = MeshSummary.model_validate_json(raw)
+        mesh = _read(path / "mesh.inp", MAX_INPUT)
+        topology = _read(path / "topology.json", MAX_TOPOLOGY)
+        if (
+            data["model_id"] != model_id
+            or model.model_dump_json().encode() != original
+            or sha256(raw).digest() != _read(path / "summary.sha256", 32)
+            or summary.gmsh_version != step_mesh.GMSH_VERSION
+            or summary.mesh_id != data["mesh_id"]
+            or summary.mesh_id
+            != step_mesh._identity(
+                summary.input_sha256,
+                summary.requested_size_mm,
+                summary.order,
+                summary.fineness,
+            )
+            or summary.input_sha256
+            != sha256(_read(path / "input.step", MAX_STEP)).hexdigest()
+            or summary.mesh_sha256 != data["mesh_sha256"]
+            or summary.mesh_sha256 != sha256(mesh).hexdigest()
+            or summary.topology_sha256 != data["topology_sha256"]
+            or summary.topology_sha256 != sha256(topology).hexdigest()
+            or data["input_sha256"]
+            != sha256(_read(path / "input.inp", _DECK_LIMIT)).hexdigest()
+        ):
+            raise ValueError
+        return model, summary, mesh, topology
+
+    def _frozen(self, model_id: str) -> tuple[BaseModel, Deck]:
+        if not re.fullmatch(
+            self.kind + "-[a-f0-9]{64}", model_id
+        ) or not os.path.lexists(self.root / model_id):
+            raise LookupError
+        try:
+            model, summary, mesh, topology = self._snapshot(model_id)
+            settings = self._conditions(model.model_dump(mode="json")["settings"])
+            rebuilt, deck = self._build(summary, mesh, topology, settings)
+            if rebuilt != model:
+                raise ValueError
+            return rebuilt, deck
+        except (OSError, ValueError, LookupError, ArithmeticError) as exc:
+            raise Conflict("冻结模型、输入、网格或拓扑校验失败。") from exc
+
+    def model(self, model_id: str) -> BaseModel:
+        return self._frozen(model_id)[0]
+
+    def _load(self, path: Path, job_id: str) -> Ticket:
+        data = _read(path, _RECORD_LIMIT)
+        if sha256(data[32:]).digest() != data[:32]:
+            raise ValueError
+        ticket = Ticket.model_validate_json(data[32:])
+        if (
+            ticket.kind != self.kind
+            or ticket.job_id != job_id
+            or job_id != _job_id(self.kind, ticket.request_id)
+            or not ticket.model_id.startswith(self.kind + "-")
+            or ticket.solver_sha256 != r05.SOLVER_SHA256
+            or any(
+                getattr(ticket, k) != ticket.model.get(k)
+                for k in ("model_id", "input_sha256", "candidate_sha256", "mesh_id")
+            )
+        ):
+            raise ValueError
+        return ticket
+
+    def _ticket(self, folder: Path) -> Ticket:
+        try:
+            r05.check_path(self.root, directory=True)
+            receipt = self._load(_receipt(folder), folder.name)
+            if (
+                receipt.status != "queued"
+                or receipt.run_id
+                or receipt.results is not None
+            ):
+                raise ValueError
+        except (OSError, ValueError) as exc:
+            raise Conflict("请求回执损坏或丢失，禁止重复派发。") from exc
+        try:
+            r05.check_path(folder, directory=True)
+            ticket = self._load(folder / "ticket.bin", folder.name)
+            if (
+                ticket.ticket_id != receipt.ticket_id
+                or ticket.model != receipt.model
+                or ticket.request_id != receipt.request_id
+                or ticket.previous_job_id != receipt.previous_job_id
+                or ticket.submitted_at != receipt.submitted_at
+            ):
+                raise ValueError
+        except (OSError, ValueError):
+            receipt.status = "unknown"
+            receipt.message = "原作业票据丢失或损坏，已保留请求，未重复派发。"
+            return receipt
+        if ticket.status in ("queued", "running") and folder not in _active:
+            ticket.status = "unknown"
+            ticket.message = "原执行状态待核实，未重复派发。"
+        return ticket
+
+    def _history(self) -> list[Ticket]:
+        folders = set(self.root.glob("job-*"))
+        folders.update(
+            self.root / ("job-" + p.stem[8:]) for p in self.root.glob("request-*.bin")
+        )
+        tickets = []
+        for folder in folders:
+            if re.fullmatch("job-[a-f0-9]{32}", folder.name):
+                try:
+                    tickets.append(self._ticket(folder))
+                except Conflict:
+                    logging.getLogger(__name__).error(
+                        "回执 %s 无法校验，未加载。", folder.name
+                    )
+        return sorted(tickets, key=lambda t: t.submitted_at, reverse=True)
+
+    def _checked(self, ticket: Ticket) -> Ticket:
+        if ticket.status == "completed":
+            folder = self.root / ticket.job_id
+            run = folder / "run"
+            try:
+                for path in (self.root, folder, run):
+                    r05.check_path(path, directory=True)
+                if (
+                    not ticket.run_id
+                    or not ticket.started_at
+                    or not ticket.finished_at
+                    or not ticket.pid
+                    or ticket.exit_code != 0
+                    or ticket.results is None
+                    or self._snapshot(ticket.model_id)[0].model_dump(mode="json")
+                    != ticket.model
+                    or _read(run / "started.json", 4096) != ticket.identity()
+                    or sha256(_read(run / "mod.inp", _DECK_LIMIT)).hexdigest()
+                    != ticket.input_sha256
+                    or ticket.outputs_sha256
+                    != {
+                        name: sha256(_read(run / name, limit * 1024**2)).hexdigest()
+                        for name, limit in self.outputs.items()
+                    }
+                    or _read(run / "finished.sha256", 32) != ticket.record()[:32]
+                ):
+                    raise ValueError
+            except (OSError, ValueError, LookupError):
+                ticket.status = "incomplete"
+                ticket.message = "本次运行身份、冻结输入、结果或原始输出校验失败。"
+        if ticket.status != "completed":
+            ticket.results = None
+        return ticket
+
+    def read(self, job_id: str | None = None) -> list[Ticket]:
+        with _lock:
+            if not os.path.lexists(self.root):
+                return []
+            r05.check_path(self.root, directory=True)
+            if job_id is None:
+                tickets = self._history()
+            elif re.fullmatch("job-[a-f0-9]{32}", job_id) and _exists(
+                self.root / job_id
+            ):
+                tickets = [self._ticket(self.root / job_id)]
+            else:
+                return []
+        return [self._checked(ticket) for ticket in tickets]
+
+    def log(self, job_id: str) -> dict[str, str]:
+        tickets = self.read(job_id)
+        if not tickets:
+            raise LookupError
+        ticket = tickets[0]
+        if not ticket.run_id or "ccx.log" not in ticket.outputs_sha256:
+            raise Conflict("本次运行尚无可校验日志。")
+        folder = self.root / job_id
+        try:
+            for path in (self.root, folder, folder / "run"):
+                r05.check_path(path, directory=True)
+            if _read(folder / "run" / "started.json", 4096) != ticket.identity():
+                raise ValueError
+            text = r05.log_tail(folder, ticket.outputs_sha256["ccx.log"])
+        except (ValueError, OSError) as exc:
+            raise Conflict("运行身份或日志校验失败。") from exc
+        return {"job_id": job_id, "run_id": ticket.run_id, "text": text}
+
+    def _replay(self, folder: Path, model_id: str, request_id: str) -> Ticket:
+        ticket = self._ticket(folder)
+        if ticket.model_id != model_id or ticket.request_id != request_id:
+            raise Conflict("同一请求号已用于其他输入，请核对原票据。")
+        return self._checked(ticket)
+
+    def submit(self, model_id: str, request_id: str) -> Ticket:
+        folder = self.root / _job_id(self.kind, request_id)
+        with _lock:
+            if os.path.lexists(self.root):
+                r05.check_path(self.root, directory=True)
+                if _exists(folder):
+                    return self._replay(folder, model_id, request_id)
+        model, _ = self._frozen(model_id)
+        data = model.model_dump(mode="json")
+        # 结果读取器和输出清单缺失时禁止启动实际计算。
+        _ = self.outputs
+        self._solver()
+        with _lock:
+            r05.check_path(self.root, directory=True)
+            if _exists(folder):
+                return self._replay(folder, model_id, request_id)
+            if len(_active) >= 8:
+                raise Conflict("本机队列已满，请稍后重试。")
+            previous = next(
+                (t.job_id for t in self._history() if t.model_id == model_id), None
+            )
+            ticket = Ticket(
+                version=1,
+                kind=self.kind,
+                job_id=folder.name,
+                ticket_id="ticket-" + uuid4().hex,
+                previous_job_id=previous,
+                request_id=request_id,
+                model_id=model_id,
+                model=data,
+                mesh_id=data["mesh_id"],
+                input_sha256=data["input_sha256"],
+                candidate_sha256=data["candidate_sha256"],
+            )
+            # 独占回执先占用请求号，崩溃或目录丢失时仅保留待核实记录。
+            record = ticket.record()
+            try:
+                _write(_receipt(folder), record)
+            except FileExistsError:
+                return self._replay(folder, model_id, request_id)
+            folder.mkdir()
+            _write(folder / "ticket.bin", record)
+            _active.add(folder)
+            try:
+                jobs._worker.submit(self._execute, ticket.model_copy(deep=True))
+            except RuntimeError as exc:
+                _active.discard(folder)
+                raise OSError("本机队列不可用。") from exc
+            return ticket
+
+    def _execute(self, ticket: Ticket) -> None:
+        folder = self.root / ticket.job_id
+        run = folder / "run"
+        previous = ticket.record()
+
+        def started(pid: int) -> None:
+            nonlocal previous
+            for path in (self.root, folder, run):
+                r05.check_path(path, directory=True)
+            ticket.pid = pid
+            ticket.run_id = "run-" + uuid4().hex
+            ticket.started_at = jobs._now()
+            ticket.status = "running"
+            ticket.message = f"CalculiX 正在求解{self.name}模型。"
+            _write(run / "started.json", ticket.identity())
+            previous = _advance(folder, previous, ticket)
+
+        try:
+            try:
+                model, deck = self._frozen(ticket.model_id)
+                self._solver()
+                if (
+                    model.model_dump(mode="json") != ticket.model
+                    or self._ticket(folder) != ticket
+                ):
+                    raise ValueError
+                ticket.message = "正在核对冻结输入与求解程序。"
+                previous = _advance(folder, previous, ticket)
+                run.mkdir()
+                with TemporaryDirectory(prefix="ve-mc-") as temp:
+                    try:
+                        ticket.exit_code = model_run.solve(
+                            self.solver, Path(temp), deck, started
+                        )
+                    finally:
+                        if ticket.run_id:
+                            _archive(folder, Path(temp) / "run", ticket, self.outputs)
+                if ticket.exit_code:
+                    ticket.status = "failed"
+                    ticket.message = (
+                        f"CalculiX 退出码 {ticket.exit_code}，请检查求解日志。"
+                    )
+                else:
+                    if (
+                        not ticket.run_id
+                        or ticket.outputs_sha256.keys() != self.outputs.keys()
+                    ):
+                        raise ValueError
+                    result = self.adapter.extract(run, model, deck)
+                    if not isinstance(result, self.adapter.Results):
+                        raise ValueError
+                    ticket.results = result.model_dump(mode="json")
+                    ticket.status = "completed"
+                    ticket.message = f"已核对{self.name}结果，未采信。"
+            except subprocess.TimeoutExpired:
+                ticket.status = "failed"
+                ticket.message = "超出单次求解时限，已终止本次求解。"
+            except (OSError, ValueError, ArithmeticError, LookupError):
+                if ticket.exit_code == 0:
+                    ticket.status = "incomplete"
+                    ticket.message = "本次输出、收敛或平衡核对未通过。"
+                else:
+                    ticket.status = "unknown" if ticket.run_id else "failed"
+                    ticket.message = "请检查本次冻结输入、执行状态与本机环境。"
+            ticket.finished_at = jobs._now()
+            if ticket.status == "completed":
+                _write(run / "finished.sha256", ticket.record()[:32])
+            _advance(folder, previous, self._checked(ticket))
+        except (ValueError, OSError):
+            logging.getLogger(__name__).error(
+                "票据 %s 登记失败，需核实执行状态。", ticket.job_id
+            )
+        finally:
+            with _lock:
+                _active.discard(folder)

@@ -1,0 +1,83 @@
+(function(){
+'use strict'
+const V=window.VE
+const extra={
+ice:[
+['headThermal','缸盖热分析','head','稳态传热','缸盖峰值温度','°C',240,'满负荷稳态',226,'ENG-507','部分负荷稳态',194],
+['crankTorsion','曲轴扭振分析','crank','谐响应分析','曲轴扭转振幅','°',0.5,'转速扫描',0.42,'ENG-509'],
+['valveSpring','气门弹簧强度分析','springs','静力分析','弹簧最大切应力','MPa',710,'最大升程',654,'ENG-510'],
+['pumpFlowB','叶轮静强度分析','waterPump','静力分析','叶轮峰值应力','MPa',150,'额定负载',113.1,'ENG-514']],
+edu:[['capModal','安装模态分析','cap','模态分析','一阶固有频率','Hz',500,'八孔固定',512.4,'CAP-04-8','四孔固定',486.2]],
+bat:[['trayStress','下箱体静力分析','batTray','静力分析','箱底挠度','mm',2.4,'垂向加载',2.65,'BAT-201','模组自重',1.28,'前排偏载',2.13]],
+pm:[['shaftStress','轴系静力分析','pmAxle','静力分析','径向挠度','mm',0.12,'峰值载荷',0.117,'PMP-403','额定载荷',0.076,'偏载工况',0.101]]
+}
+const exampleDocs=[
+['engSystem','直列四缸发动机装配说明','engine','DOC-501','整机由机体组、曲柄连杆机构、配气机构、进排气系统、润滑与冷却系统构成。共 30 个代表件。\\n\\n基准装配 V3 按实例汇总为 102.25 kg，多个分析方案不会重复计重。'],
+['engRib','气缸体加强筋变更单','block','DOC-502','设计建议将加强筋厚度由 4 mm 增至 5 mm。先复核缸体模态与静强度，再独立选择是否更新总成。\\n\\n初始 V8 为 28.40 kg，候选方案为 28.65 kg。'],
+['engVerification','气缸体 V8 验证记录','block','DOC-503','V8 基准记录。模态采用首阶弹性频率。静强度核对峰值缸压与螺栓预紧两个工况。\\n\\n|项目|判据|V8 示例|\\n|---|---|---|\\n|气缸体模态|≥ 620 Hz|638 Hz|\\n|峰值缸压|≤ 185 MPa|174 MPa|\\n|螺栓预紧|≤ 185 MPa|126 MPa|\\n|整机模态|≥ 300 Hz|318 Hz|'],
+['engThermal','缸盖热分析边界说明','head','DOC-504','使用独立缸盖模型，气门参与传热。水套换热作为边界条件。\\n\\n满负荷稳态为 226 °C，部分负荷稳态为 194 °C，核对上限 240 °C。']
+]
+function hydrate(s,key,fresh=false){
+s.activeCase??={};s.fold??={};s.lib??={};s.treeTab??=0
+const groups=window.VE_PARTS[key]
+if(!groups||s.catalogV===27)return s
+const find=id=>s.nodes.find(n=>n.id===id)
+function add(n){if(find(n.id))return find(n.id);s.nodes.push(n);return n}
+const root=find('engine');if(!root)return s
+s.catalogV=27;s.systemKey=key
+let number=({ice:501,edu:101,bat:201,th:301,pm:401})[key]
+root.code='PRT-'+number++;root.mass=0
+const nodes=[root],rev=v=>typeof v==='number'?'V'+v:v
+for(const [id,name,ver,parts] of groups){
+let kg=parts.reduce((a,r)=>a+Math.round(r[3]*1000),0)/1000
+root.mass+=kg
+let g=add({id,name,parent:'engine',type:'assembly',rev:rev(ver),mass:kg,code:'PRT-'+number++})
+nodes.push(g)
+for(let [part,title,r,mass] of parts){
+let n=add({id:part,name:title,type:'part',rev:rev(r),parent:id})
+if(n.parent==='engine')n.parent=id
+n.code='PRT-'+number++;n.mass=mass
+nodes.push(n)
+}
+s.fold[id]??=id!==groups[0][0]
+}
+root.mass=+root.mass.toFixed(3)
+if(key==='ice'){
+const modal=find('modal'),stress=find('stress'),engineAnalysis=find('engmode')
+if(modal)modal.cases??=[{id:'bare',name:'裸缸体自由模态',rev:modal.rev,value:modal.value}]
+if(stress)stress.cases??=[{id:'pressure',name:'峰值缸压',rev:stress.rev,value:stress.value},{id:'preload',name:'螺栓预紧',rev:'V8',value:'126 MPa',historic:true}]
+if(engineAnalysis)engineAnalysis.cases??=[{id:'engine-free',name:'整机自由模态',rev:engineAnalysis.rev,value:engineAnalysis.value}]
+s.lib.docs??={}
+for(let [id,name,parent,code,body] of exampleDocs){
+add({id,name,type:'doc',parent,rev:'V1',code})
+s.lib.docs[id]??={kind:'md',body:`# ${name}\n\n${body.replace(/\\n/g,'\n')}\n\n来源 · V2.7 离线演示资料 ${code}`,version:1,changes:[],parent}
+}
+if(find('req1')?.parent==='engine')find('req1').parent='block'
+}
+s.lib.req??={}
+function requirement(id,name,unit,lo,scope){
+const n=find(id);if(!n)return
+let rid=id+'Req',mode=unit==='Hz'?'下限':'上限'
+add({id:rid,type:'req',name:name+'要求',parent:n.parent,rev:'V1',forAnalysis:id,goal:(mode==='上限'?'≤ ':'≥ ')+lo+' '+unit})
+s.lib.req[rid]??={desc:'核对'+scope+'的'+name+'。',list:[{id:'m'+id,name,unit,mode,lo,scope,sources:[{id:'s'+id,key:id,kind:'CAE',role:'必验'}]}]}
+}
+if(key==='ice'){
+s.lib.req.req1??={list:[{id:'base',name:'一阶弹性频率',unit:'Hz',mode:'下限',lo:s.threshold??620,scope:'气缸体 · 裸缸体自由模态',sources:[{id:'b1',key:'modal',kind:'CAE',role:'必验'}]}],desc:'检查裸缸体自由模态下的一阶弹性频率，避免与工作频段重叠。'}
+requirement('stress','缸体最大等效应力','MPa',185,'峰值缸压')
+requirement('engmode','整机一阶弹性频率','Hz',300,'整机自由模态')
+}
+for(let [id,name,parent,kind,metric,unit,threshold,first,num,runId,...rest] of extra[key]||[]){
+let owner=find(parent),value=num+' '+unit,v=owner.rev,cases=[{id:id+'C1',name:first,value,rev:v}]
+for(let i=0;i<rest.length;i+=2)cases.push({id:id+'C'+(cases.length+1),name:rest[i],value:rest[i+1]+' '+unit,rev:v,historic:true})
+const n=add({id,name,parent,kind,metric,solver:'CalculiX',value,type:'analysis',input:parent,rev:v,status:'已完成',cases,exampleValue:value})
+if(!s.runs.some(r=>r.id===runId))s.runs.push({id:runId,node:id,caseId:cases[0].id,rev:v,solver:n.solver,value,mesh:'示例网格',time:'2026/12/16',accepted:true})
+requirement(id,metric,unit,threshold,owner.name+' · '+first)
+}
+s.nodes=nodes.concat(s.nodes.filter(n=>!nodes.includes(n)))
+for(let run of s.runs){let n=find(run.node);if(n?.cases)run.caseId??=n.cases[0].id}
+if(fresh&&key!=='ice')s.selected=key==='edu'?'cap':groups[0][0]
+if(!fresh&&s.graph?.pos){s.graph.preUpgrade={pos:s.graph.pos,cam:s.graph.cam};s.graph.cam=null}
+return s
+}
+V.hydrate=hydrate
+})();

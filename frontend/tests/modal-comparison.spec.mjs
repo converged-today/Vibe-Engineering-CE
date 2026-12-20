@@ -49,7 +49,7 @@ async function openComparison(page, overrideR05) {
     const override = path === api + "/R05" && overrideR05?.();
     return route.fulfill(override || { contentType: "application/json", body: files.get(path) });
   });
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await page.locator('.ve-nav [aria-label="版本对比"]').click();
   const shell = page.locator(".mc-shell:visible");
   await expect(shell).toHaveAttribute("data-view", "comparison");

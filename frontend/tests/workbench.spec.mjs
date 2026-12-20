@@ -19,7 +19,7 @@ async function openFlow(page, mismatch = false) {
     }
     return route.fulfill({ status: 404, json: {} });
   });
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await expect(tab(page, "Flow")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByLabel("前端盖关系图")).toContainText("311.7 Hz");
   return calls;

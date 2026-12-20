@@ -33,7 +33,7 @@ test("真实临时工程中 B 重跑失败，采信值仍直达 A 的原输入�
   page.on("request", (req) => {
     if (req.url().includes("/api/") && req.method() !== "GET") writes.push(req.url());
   });
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await page.getByRole("button", { name: "验证", exact: true }).click();
   const selection = page.getByLabel("查看运行", { exact: true });
   const accepted = page.getByRole("button", { name: /八孔固定采信值 512\.4 Hz · 运行 A 快照/ });
@@ -81,7 +81,7 @@ test("仅八孔换版，I01 迟到的 C 保留历史，四孔和 A 的归档独�
   const source = before.project.runs.find((r) => r.run_id === "A").source;
   const next = i02(source);
   expect(eight(before).accepted_run_id).toBe("A");
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await page.getByRole("button", { name: "验证", exact: true }).click();
   await page.getByRole("combobox").selectOption("B");
   const reason = "合成回归，仅八孔改用 5 mm 筋";
@@ -163,7 +163,7 @@ test("另一窗口换至 I02 后，旧草稿失效，延迟刷新期间不能开
   const source = before.project.runs.find((r) => r.run_id === "A").source;
   const button = (name) => page.getByRole("button", { name, exact: true });
   const editor = page.getByRole("dialog", { name: "追加合成运行" });
-  await page.goto("/");
+  await page.goto("/tests/verification/");
   await page.getByRole("button", { name: "验证", exact: true }).click();
   await page.getByRole("combobox").selectOption("B");
   await button("追加合成运行").click();
