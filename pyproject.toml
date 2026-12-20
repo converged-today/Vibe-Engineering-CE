@@ -1,0 +1,50 @@
+[build-system]
+requires = ["uv_build==0.13.13"]
+build-backend = "uv_build"
+
+[project]
+name = "vibe-engineering-ce"
+version = "0.1.0.dev0"
+description = "Vibe Engineering 个人版 · 工程需求与仿真证据"
+requires-python = ">=3.12,<3.13"
+license = "AGPL-3.0-only"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "pydantic>=2.12,<3",
+    "uvicorn>=0.30,<1",
+]
+
+[project.scripts]
+vibe-ce = "vibe_engineering.cli:main"
+vibe-ce-api = "vibe_engineering.api.server:main"
+
+[dependency-groups]
+dev = ["httpx2>=2.18,<3", "mypy>=1.15", "pytest>=8", "ruff>=0.12"]
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true
+
+[tool.uv.build-backend]
+module-root = "backend"
+module-name = "vibe_engineering"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+extend-exclude = [".uv-cache", "workspace", "frontend/node_modules", "frontend/dist"]
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+# M0 独立进程运行时从固定参考环境载入，CE 环境不安装这些模块。
+[[tool.mypy.overrides]]
+module = ["vibecae.*", "numpy", "pyvista"]
+ignore_missing_imports = true

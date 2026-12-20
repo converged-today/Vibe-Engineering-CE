@@ -1,0 +1,1 @@
+"""Vibe Engineering Community Edition."""

@@ -1,0 +1,155 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>R04 · 端盖复核 | Vibe Engineering CE</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172b42;background:#f2f5f7;font:14px/1.55 "Segoe UI","Microsoft Yahei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#13293c;color:white;display:flex;align-items:center;justify-content:space-between;padding:13px 3vw;gap:16px}
+header b{letter-spacing:.3px}header i{font-style:normal;color:#5fddcc;padding-right:12px}#identity{color:#bdd1de;font:13px Consolas,monospace}
+main{margin:20px auto;padding:0 3vw;max-width:1640px}h1{font-size:23px;margin:0}h2{font-size:15px;margin:0 0 10px}
+p{color:#536b7d;margin:5px 0 12px}nav,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+button,select{background:white;color:inherit;border:1px solid #cedae2;border-radius:5px;font:inherit;cursor:pointer;padding:5px 11px}
+button[aria-pressed=true],button:hover{color:#006758;border-color:#189480;background:#e0f4ef}
+article,aside,details{background:white;border-radius:9px;border:1px solid #d6e1e6;overflow:hidden}
+section{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+nav{padding:12px 16px;border-bottom:1px solid #dee7eb}
+canvas{display:block;width:100%;height:clamp(440px,62vh,800px);touch-action:none;cursor:grab;background:radial-gradient(ellipse at 50% 48%,#fff,#eef3f6)}
+aside{padding:18px} .holes{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0}
+#pick{min-height:54px;color:#00695e;background:#eff8f6;border-radius:6px;padding:7px 11px}
+label{cursor:pointer}input{accent-color:#007b6a;vertical-align:middle}
+footer{padding:10px 16px;border-top:1px solid #dde7eb;font-size:13px;color:#4b6678}
+details{padding:12px 16px;margin-top:14px}summary{cursor:pointer;font-weight:600}
+dl{display:grid;grid-template-columns:1fr auto;gap:7px;margin:7px 0 15px}dt{color:#596f80}
+dd{margin:0;font-weight:600}hr{border:none;border-top:1px solid #dee7eb;margin:16px 0}
+code{overflow-wrap:anywhere;font-size:13px}#hashes{display:grid;grid-template-columns:120px minmax(0,1fr);row-gap:7px;margin-top:12px}
+#legend{width:100px;height:9px;display:inline-block;margin:0 5px;background:linear-gradient(to right,#2444ac,#00b6bf,#f6cf3c,#c52d26)}
+#warning{color:#954416}#controls{padding:10px 16px}#data{font-size:13px} [hidden]{display:none!important}
+@media(max-width:860px){section{grid-template-columns:1fr}header{flex-wrap:wrap}h1{font-size:20px}canvas{height:420px}#identity{font-size:11px}#hashes{grid-template-columns:1fr}main{margin-top:13px}}
+</style>
+<header><b><i>VE</i>Vibe Engineering CE</b><span id="identity"></span></header>
+<main>
+<div class="row"><h1>前端盖 R04 · 八孔安装模态</h1><span id="stage"></span></div>
+<p id="origin"></p>
+<section>
+<article>
+<nav><div class="row"><button id="iso">轴测</button><button id="top">俯视</button><button id="reset">复位</button></div>
+<div class="row"><label><input type="checkbox" id="wire" checked> 单元边</label><label><input type="checkbox" id="anchors" checked> 固定孔壁</label></div></nav>
+<div class="row" id="controls" hidden><select id="mode" aria-label="浏览阶次"></select>
+<label>形变显示 <input type="range" id="scale" value="4" min="-8" max="8"></label><span>0 <i id="legend"></i> 1</span></div>
+<canvas aria-label="C3D10 外表面与固定孔壁" id="mesh"></canvas>
+<footer class="row"><span>拖动旋转 · 滚轮缩放</span><span id="caption"></span></footer>
+</article>
+<aside><h2>安装约束　8 / 8</h2>
+<div class="row"><span>整孔壁 · 平移 1–3 固定</span><button id="all">全部</button></div>
+<div class="holes" id="holes"></div><div id="pick" aria-live="polite"></div>
+<hr><h2>实体网格</h2><dl id="stats"></dl>
+<hr><h2>材料与求解</h2>
+<div id="data">示例铝　70,000 MPa　ν 0.33<br>密度 2.70 × 10⁻⁹ t/mm³<br>无外加载荷 · 请求前六阶及相对振型</div>
+<p id="warning"></p></aside>
+</section>
+<details><summary>复核包与原文件 SHA-256</summary><div id="hashes"></div></details>
+<p>本页是导出时的只读快照。独立工程参照、工程判定与产品放行需另行核验。</p>
+</main>
+<script>
+'use strict';
+const d=/*DATA*/;
+const el=id=>document.getElementById(id);
+const text=(id,value)=>{el(id).textContent=value};
+const child=(id,tag,label)=>{const node=document.createElement(tag);node.textContent=label;el(id).append(node);return node};
+const number=x=>x.toLocaleString('en-US');
+text('identity',d.job+(d.run?'  /  '+d.ticket+'  /  '+d.run:'  /  '+d.hashes['review.json'].slice(0,12)));
+text('stage',d.run?(d.simulated?'自动回归 · 模拟复核 · 不作工程放行':'同次回读 · 六阶齐全'):'输入快照 · 不含求解结果');
+text('origin',d.source+' · 筋宽 4 mm · 设计质量 '+(d.mass*1000).toFixed(3)+' g');
+for(const [k,v] of Object.entries({'节点':number(d.mesh.nodes),'C3D10 单元':number(d.mesh.elements),'最小 SICN':d.mesh.quality.minSICN.toFixed(5),'最小雅可比行列式':d.mesh.quality.minDetJac.toFixed(5)})){
+ child('stats','dt',k);child('stats','dd',v)
+}
+if(d.vtu_sha256)d.hashes['振型 VTU']=d.vtu_sha256;
+for(const [k,v] of Object.entries(d.hashes)){child('hashes','span',k);child('hashes','code',v)}
+let chosen='',yaw=-.42,pitch=.76,zoom=1,field=null,drag=null,drawPending=false;
+const canvas=el('mesh'),ctx=canvas.getContext('2d');
+const request=()=>{if(!drawPending){drawPending=true;requestAnimationFrame(paint)}};
+const buttons={},support=new Array(d.points.length).fill('');
+for(const [k,ids] of Object.entries(d.supports)){
+  for(const n of ids)support[n]=k;
+  buttons[k]=child('holes','button',k);buttons[k].onclick=()=>choose(k)
+}
+function choose(key){
+ chosen=key;
+ el('anchors').checked=true;
+ const h=d.mesh.holes[key];
+ for(const [k,btn] of Object.entries(buttons))btn.setAttribute('aria-pressed',k===key);
+ text('pick',h?key+' · CAD 面 '+h.cad_faces.join('、')+' · '+h.side_count+' 个单元侧 · '+h.node_count+' 个节点（含中间节点）':
+   '共 '+number(support.filter(Boolean).length)+' 个支承节点，含二次中间节点。点击孔号定位。');
+ request()
+}
+function reset(top=false){yaw=top?0:-.42;pitch=top?0:.76;zoom=1;request()}
+el('all').onclick=()=>choose('');el('top').onclick=()=>reset(true);el('iso').onclick=()=>reset();
+el('reset').onclick=()=>{reset();choose('');el('wire').checked=!field};
+for(const id of ['wire','anchors','scale'])el(id).oninput=request;
+if(d.run){
+ el('controls').hidden=false;
+ child('stats','dt','网格质量');child('stats','dd',d.mesh_mass_g.toFixed(3)+' g');
+ for(const f of d.fields)child('mode','option','第 '+f.mode+' 阶　'+Number(f.dat_hz).toLocaleString('zh-CN',{maximumFractionDigits:6})+' Hz').value=f.mode;
+ el('mode').onchange=()=>{field=d.fields[el('mode').selectedIndex];request()};
+ el('mode').onchange();el('wire').checked=false;
+ if(d.warnings?.length)text('warning','求解器警告　'+JSON.stringify(d.warnings))
+}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,yaw,pitch]};
+canvas.onlostpointercapture=()=>{drag=null};
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.012;pitch=drag[3]+(e.clientY-drag[1])*.012;request()};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.6,Math.min(4,zoom*Math.exp(-e.deltaY*.001)));request()};
+function color(u){
+ const stops=[[36,68,172],[0,182,191],[246,207,60],[197,45,38]];
+ const n=Math.max(0,Math.min(2.99999,3*u)),i=Math.floor(n);
+ return stops[i].map((x,j)=>x+(stops[i+1][j]-x)*(n-i))
+}
+function paint(){
+ drawPending=false;
+ const w=canvas.clientWidth,h=canvas.clientHeight,dpr=Math.min(2,devicePixelRatio);
+ canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
+ const r=Math.min(w,h)*zoom/141,c=Math.cos(yaw),s=Math.sin(yaw),a=Math.cos(pitch),b=Math.sin(pitch);
+ const points=d.points.map(([id,x,y,z],i)=>{
+  let val=0;
+  if(field){
+   const [dx,dy,dz]=field.vectors[i],f=Number(el('scale').value);
+   x+=dx*f;y+=dy*f;z+=dz*f;val=Math.hypot(dx,dy,dz)
+  }
+  z-=6;const u=x*c-y*s,v=x*s+y*c;
+  return [w/2+r*u,h/2-r*(v*a+z*b),r*(z*a-v*b),val]
+ });
+ const visible=[];
+ for(const [i,j,k] of d.triangles){
+  const p=points[i],q=points[j],t=points[k];
+  const x=q[0]-p[0],y=q[1]-p[1],z=q[2]-p[2],X=t[0]-p[0],Y=t[1]-p[1],Z=t[2]-p[2];
+  const nz=x*Y-y*X;if(nz<=0)continue;
+  const nx=y*Z-z*Y,ny=z*X-x*Z;
+  const shade=.71+.29*(.86*nz-.35*nx-.35*ny)/Math.hypot(nx,ny,nz);
+  const hole=support[i]&&support[i]===support[j]&&support[i]===support[k]?support[i]:'';
+  let rgb=field?color((p[3]+q[3]+t[3])/3):[189,213,228];
+  if(el('anchors').checked&&hole)rgb=chosen===hole?[255,143,50]:[15,177,153];
+  visible.push([p[2]+q[2]+t[2],p,q,t,'rgb('+rgb.map(n=>Math.round(n*(field?1:shade))).join(',')+')'])
+ }
+ visible.sort((a,b)=>a[0]-b[0]);
+ const wire=el('wire').checked;
+ ctx.lineJoin='round';ctx.lineWidth=wire?.42:.88;
+ for(const [,p,q,t,fill] of visible){
+  ctx.beginPath();ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);ctx.lineTo(t[0],t[1]);ctx.closePath();
+  ctx.fillStyle=fill;ctx.fill();ctx.strokeStyle=wire?'rgba(37,65,82,.45)':fill;ctx.stroke()
+ }
+ if(el('anchors').checked){
+  ctx.font='600 12px Segoe UI';ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const [k,ids] of Object.entries(d.supports)){
+   const top=ids.filter(i=>Math.abs(d.points[i][3]-(a>=0?6:0))<.0001);
+   const x=top.reduce((sum,i)=>sum+points[i][0],0)/top.length,y=top.reduce((sum,i)=>sum+points[i][1],0)/top.length;
+   const dx=x-w/2,dy=y-h/2;
+   const tx=x+dx*.32,ty=y+dy*.32;
+   ctx.strokeStyle=k===chosen?'#ab4900':'#006d61';ctx.lineWidth=1.35;
+   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(tx,ty);ctx.stroke();
+   ctx.beginPath();ctx.roundRect(tx-17,ty-9,34,18,5);ctx.fillStyle=ctx.strokeStyle;ctx.fill();
+   ctx.fillStyle='white';ctx.fillText(k,tx,ty)
+  }
+ }
+ text('caption',field?'第 '+field.mode+' 阶 · '+number(field.covered_nodes)+' 节点 · 归一化相对振幅，无量纲':'实际网格 · 坐标单位 mm');
+}
+new ResizeObserver(request).observe(canvas);choose('');
+</script></html>

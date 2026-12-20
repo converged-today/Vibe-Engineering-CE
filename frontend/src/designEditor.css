@@ -1,0 +1,136 @@
+.dcx-shell {
+  --mc-teal:#146cb4;
+  --mc-muted:#536d89;
+  --mc-tint:#e0f1ff;
+  --mc-line:#d6e0ee;
+  background:#f4f6f8;
+}
+.dcx-shell .dcx-page {font-size:12.5px}
+.dcx-page .dcx-bar {font-size:13px}
+.dcx-shell button {border-radius:4px}
+.dcx-shell button:is(:hover,[aria-pressed=true]) {color:#0764ac}
+.dcx-shell button:disabled {cursor:default;opacity:.48;background:transparent;color:#7d96b1}
+.dcx-shell button.mc-primary:not(:disabled):hover {background:#105894;color:white}
+.dcx-shell .mc-primary:disabled {background:#dfeefa;color:#49769f;opacity:1}
+.dcx-shell .mc-chip {background:#eaf2fa;color:#205d91}
+.dcx-shell .mc-surface,.dcx-shell .mc-controls {border-radius:4px;box-shadow:0 2px 6px #2239570c}
+.dcx-shell .mc-scene {background:transparent}
+.dcx-state {color:var(--mc-muted);font-size:12px}
+.dcx-proposal {display:flex;align-items:center;gap:5px;color:var(--mc-teal);font-size:12px}
+.dcx-ribbon {
+  display:flex;align-items:center;gap:6px;padding:3px 10px 5px;overflow:auto;
+  flex:none;background:white;border-bottom:1px solid var(--mc-line);
+}
+.dcx-ribbon>div {position:relative;display:flex;gap:3px;padding:22px 10px 0 0;border-right:1px solid var(--mc-line)}
+.dcx-ribbon>div>small {position:absolute;top:0;left:50%;transform:translateX(-50%);font-size:11px}
+.dcx-ribbon>div button {display:grid;gap:0;justify-items:center;padding:4px 9px 1px;font-size:12px}
+.dcx-ribbon>div button[aria-pressed=true] {box-shadow:inset 0 -2px 0 var(--mc-teal)}
+.dcx-ribbon>button {padding:5px}
+.dcx-error {background:#fff2ed;color:#9d3329;padding:7px 14px;overflow:auto;max-height:90px;overflow-wrap:anywhere}
+.dcx-tree {flex:none;width:clamp(182px,19cqw,218px);overflow:auto;scrollbar-width:thin}
+.dcx-tree .mc-surface {padding-block:3px 6px;margin-bottom:8px}
+.dcx-group+.dcx-group {border-top:1px solid #e3eaf2;margin-top:6px}
+.dcx-group>button:first-child,.dcx-scene .mc-flex button {min-height:34px;padding:4px 9px}
+.dcx-shell .dcx-row {
+  width:100%;padding:4px 9px 4px 25px;justify-content:flex-start;
+  min-height:29px;gap:6px;border-radius:0;overflow:hidden;text-overflow:ellipsis;
+}
+.dcx-row .lucide,.dcx-group .lucide,.dcx-scene .lucide {height:13px;width:13px}
+.dcx-row[aria-pressed=true] {font-weight:600;box-shadow:inset 3px 0 #1477c4}
+.dcx-row[aria-pressed=true] small {color:inherit}
+.dcx-shell .dcx-row small {font-size:11px}
+.dcx-page .mc-layout .dcx-panel {width:clamp(234px,22cqw,264px)}
+.dcx-shell .mc-panel-head {padding:6px 10px 6px 13px;gap:7px}
+.dcx-shell .mc-panel-head>.lucide {color:var(--mc-teal)}
+.dcx-shell .mc-panel-head button {min-height:25px;width:25px;padding:3px}
+.dcx-shell .mc-inner {scrollbar-width:thin}
+.dcx-shell .mc-facts>div {border:0;min-height:29px;gap:6px}
+.dcx-panel .mc-facts {margin-top:5px}
+.dcx-choice {display:flex;gap:6px}
+.dcx-shell .dcx-choice button {font-size:12px;padding:3px 6px;min-height:29px}
+.dcx-choice button[aria-pressed=true] {border-color:#75bafe}
+.dcx-shell .dcx-note {background:#f1f6fb;margin:8px 0 0;padding:7px 8px;font-size:12px;line-height:1.6}
+.dcx-divider {border-top:1px solid var(--mc-line);margin:12px -13px 10px}
+.dcx-shell .dcx-locate {display:flex;width:100%;padding:5px 2px;gap:6px;margin-top:7px}
+.dcx-locate .lucide {color:var(--mc-teal)}
+.dcx-actions,.dcx-dialog-actions {display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-top:1px solid var(--mc-line)}
+.dcx-actions button:last-child {color:var(--mc-teal)}
+.dcx-shell .dcx-actions button:first-child {color:#a24427}
+.dcx-record {display:grid;gap:8px}
+.dcx-record .mc-facts {margin:0}
+.dcx-record code {display:block;word-break:break-all;color:#2b4765;font-size:11px;margin:3px 0;user-select:all}
+.dcx-event {overflow-wrap:anywhere;border-bottom:1px solid var(--mc-line);padding:7px 0}
+.dcx-scene {position:absolute;right:0;top:0;width:clamp(136px,15cqw,172px);padding-bottom:6px}
+.dcx-scene .mc-flex {gap:0}
+.dcx-scene>small {display:block;margin:4px 0 1px;border-top:1px solid var(--mc-line);padding:6px 11px 0}
+.dcx-scene button.dcx-row {padding-left:11px;min-height:26px}
+.dcx-shell .mc-scene>.dcx-view-tools {left:40%;right:auto;transform:translateX(-50%)}
+.dcx-shell .mc-overlay {top:51px;left:6px;gap:3px}
+.dcx-geometry,.dcx-plane {position:absolute;inset:0;overflow:hidden;touch-action:none}
+.dcx-geometry[data-pan=true] .mv-canvas {cursor:move}
+.dcx-shell .mv-axes {right:0;bottom:8px;left:auto}
+.dcx-cut {display:flex;gap:7px;align-items:center;position:absolute;left:50%;bottom:52px;transform:translateX(-50%);padding:4px 7px;white-space:nowrap}
+.dcx-cut input {width:110px;padding:0;min-height:22px;accent-color:var(--mc-teal)}
+.dcx-dialog {width:min(478px,94vw);color:#193857;font-size:13px;overflow-wrap:anywhere}
+.dcx-dialog h2,.dcx-dialog p,.dcx-dialog .dcx-record {padding:12px 18px}
+.dcx-dialog h2 {border-bottom:1px solid var(--mc-line);font-size:15px}
+.dcx-dialog p {background:#f4f8fc;color:#364f69;line-height:1.7}
+.dcx-dialog-actions {justify-content:flex-end;gap:8px;padding:12px 16px;background:white;position:sticky;bottom:0}
+.dcx-dialog-actions button.dcx-danger {color:white;background:#ad3c24}
+.dcx-dialog-actions button.dcx-danger:hover {color:white;background:#8d321e}
+@container analysis (min-width: 820px) and (max-width: 1000px) {
+  .dcx-shell .dcx-geometry {top:40px}
+  .dcx-shell .mc-scene:has(.dcx-scene) .dcx-geometry[data-focus=holes] {top:75px}
+  .dcx-shell .dcx-scene>small {display:none}
+}
+@container analysis (max-width: 819px) {
+  .dcx-tree {position:absolute;inset:8px auto 8px 8px;z-index:3;background:#f4f6f8;width:214px}
+  .dcx-page .mc-layout:has(.dcx-tree) .dcx-panel {visibility:hidden}
+  .dcx-shell .dcx-scene {z-index:2}
+  .dcx-shell .mc-scene>.dcx-view-tools {left:50%}
+  .dcx-shell .dcx-ribbon {gap:3px;padding-inline:5px}
+  .dcx-ribbon>div {padding-right:5px}
+  .dcx-ribbon>div button {padding-inline:7px}
+  .dcx-shell .mc-overlay small {display:block;font-size:11px}
+  .dcx-shell .mc-bottom {gap:4px}
+}
+@container analysis (max-width: 610px) {
+  .dcx-shell .dcx-bar {gap:5px;padding-inline:6px}
+  .dcx-bar>.lucide,.dcx-bar>.mc-rule,.dcx-bar .mc-back span,.dcx-bar .dcx-proposal svg {display:none}
+  .dcx-shell .dcx-state {overflow:hidden;text-overflow:ellipsis}
+  .dcx-page .mc-layout {flex-direction:column}
+  .dcx-page .mc-layout:has(.dcx-panel) .dcx-panel {
+    position:relative;inset:auto;width:100%;max-width:100%;max-height:48%;min-height:0;
+  }
+  .dcx-page .mc-layout:has(.dcx-tree) .dcx-panel {display:none}
+  .dcx-shell .dcx-panel .mc-inner {padding:6px 12px}
+  .dcx-shell .mc-facts>div {min-height:25px}
+  .dcx-shell .dcx-panel .mc-facts {margin-top:1px}
+  .dcx-shell .dcx-parameters>.mc-flex+.mc-facts {display:grid;grid-template-columns:1fr 1.15fr;column-gap:12px}
+  .dcx-shell .dcx-parameters>.mc-flex+.mc-facts>div:nth-child(3) {grid-column:2;grid-row:2}
+  .dcx-shell .dcx-parameters .dcx-choice {gap:3px}
+  .dcx-shell .dcx-parameters .dcx-choice button {padding-inline:4px}
+  .dcx-shell .dcx-note {margin-top:4px;padding:4px 6px}
+  .dcx-shell .dcx-divider {margin-block:6px}
+  .dcx-shell .dcx-parameters>.dcx-divider+strong {display:none}
+  .dcx-shell .dcx-locate {margin:0;padding-block:2px}
+  .dcx-shell .mc-overlay {top:42px;left:0;font-size:11px}
+  .dcx-shell .mc-overlay small {font-size:10px}
+  .dcx-shell .mc-bottom {justify-content:center}
+  .dcx-shell .mc-bottom :is(.dcx-gestures,.mc-space,.lucide) {display:none}
+  .dcx-shell .mc-scene>.mc-zoom {bottom:1px}
+  .dcx-shell .dcx-scene {width:125px}
+  .dcx-shell .dcx-dialog-actions {flex-wrap:wrap}
+  .dcx-shell .dcx-ribbon {flex-wrap:wrap;gap:2px;padding:3px 5px}
+  .dcx-ribbon>div {padding:0 3px 0 0;gap:0}
+  .dcx-ribbon>div button {display:flex;gap:3px;font-size:11px;padding:3px 5px}
+  .dcx-ribbon>div>small {display:none}
+  .dcx-ribbon>div:nth-child(2) {flex-grow:1;border-right:none}
+  .dcx-shell .dcx-ribbon button .lucide {width:13px;height:13px}
+}
+@container analysis (max-width: 365px) {
+  .dcx-ribbon>div button {padding-inline:3px}
+  .dcx-shell .dcx-parameters>.mc-flex+.mc-facts {grid-template-columns:1fr 1.25fr;column-gap:6px;font-size:11px}
+  .dcx-shell .dcx-bar>strong {display:none}
+  .dcx-shell .dcx-parameters .dcx-choice button {font-size:11px;padding-inline:3px}
+}

@@ -1,0 +1,21 @@
+.ve-agent .ia-title button { margin-left:0; padding:4px; }
+.ve-agent .ia-title button:first-of-type,.ve-agent .ve-context strong button { margin-left:auto; }
+.ve-agent .ve-context strong button { padding:2px; min-height:22px; }
+.ia-title button[aria-pressed=true] { background:#edf2ff; color:var(--blue); }
+.ia-feed { overflow-wrap:anywhere; min-height:0; }
+.ve-agent .ia-feed h2 { margin:6px 0 8px; }
+.ve-agent .ia-feed .ve-agent-stats { padding:12px 11px 15px; }
+.ve-agent .ia-feed button { min-height:36px; text-align:left; }
+.ia-row + .ia-row { border-top:1px solid var(--border);padding-top:14px; margin-top:16px; }
+.ia-row>strong { color:var(--blue); display:flex; gap:5px; align-items:center; font-weight:500; }
+.ve-agent .ia-row p:first-of-type { background:var(--fog); border-radius:8px; padding:9px 12px; margin:8px 0 14px; white-space:pre-wrap; }
+.ia-compose { padding:10px 14px 9px; text-align:center; }
+.ia-compose>div { border:1px solid #cbd9f5; border-radius:10px; box-shadow:0 3px 8px #16397808; padding:10px; margin-bottom:7px; }
+.ia-compose textarea { border:0; resize:none; width:100%; font-family:inherit; font-size:13px; line-height:1.6; color:var(--navy); background:#fff; min-height:58px; }
+.ia-compose textarea::placeholder { color:#7c8fb3; }
+.ia-compose>div>div { display:flex; align-items:center; gap:10px; }
+.ia-compose span { background:#f5f8fe; font-size:12px; padding:5px 10px; border-radius:5px; }
+.ve-agent .ia-compose button { padding:6px; margin-left:auto; background:var(--blue); color:white; }
+.ve-agent .ia-compose button:disabled { color:#7392d6; background:#e5ecff; opacity:1; }
+.ve-agent .ia-compose>small { font-size:11px; }
+@media(max-height:750px){.ia-compose textarea{ min-height:35px }.ia-compose {padding-block:4px}.ve-agent .ia-feed button{min-height:30px}}

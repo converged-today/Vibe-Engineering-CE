@@ -1,0 +1,101 @@
+.rcx-root {
+  --rcx-blue: var(--blue, #365df5);
+  min-width: 0;
+}
+.rcx-root .mc-layout { background: linear-gradient(#f4f7fa,#eef2f6) }
+.rcx-root .mc-scene { container: rcx-scene / inline-size; background: transparent }
+.rcx-root .mc-line { scrollbar-width: thin }
+.rcx-root .mc-overlay { max-width: min(46%,245px) }
+.rcx-root .mc-overlay > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rcx-blue) }
+.rcx-root :is(.mc-main,.mc-inner,.mc-tree,.mc-overlay,.mc-results) { overflow-wrap: anywhere }
+.rcx-root .mc-inner, .rcx-root .mc-tree { scrollbar-width: thin }
+.rcx-root button:disabled { cursor: not-allowed; opacity: .55 }
+.rcx-root button.mc-primary:disabled { background: #637e8e }
+.rcx-root .mc-inner p { margin-block: 9px }
+.rcx-root .mc-inner h3 { margin-block: 14px 6px; font-size: 13px }
+.rcx-nav {
+  display: flex; flex: none; flex-direction: column; align-self: flex-start; gap: 8px;
+  width: clamp(222px,20.6cqw,246px); min-height: 0; max-height: 100%;
+}
+.rcx-nav .mc-tree { width: 100%; flex-shrink: 1; min-height: 0 }
+.rcx-nav .mc-tree button { min-height: 30px; padding-block: 4px }
+.rcx-nav .mc-tree button.mc-group { min-height: 36px }
+.rcx-nav .mc-tree small { font-size: 11px }
+.rcx-nav button.rcx-job {
+  display: flex; padding: 7px 10px; min-height: 38px; border: 1px solid var(--mc-line);
+  border-radius: 8px; background: white; align-items: center; flex-shrink: 0;
+}
+.rcx-root .rcx-panel { width: clamp(316px,29.5cqw,350px) }
+.rcx-root .rcx-panel .mc-facts > div { min-height: 33px; padding-block: 4px }
+.rcx-root :is(.rcx-change,.rcx-actions,.rcx-row,.rcx-name,.rcx-hole) {
+  display: flex; align-items: center; gap: 8px;
+}
+.rcx-root .rcx-change { background: #f2f5fc; justify-content: space-around; padding: 9px; border-radius: 5px }
+.rcx-root .rcx-change strong { color: var(--mc-teal) }
+.rcx-root .rcx-actions {
+  border-top: 1px solid var(--mc-line); justify-content: flex-end;
+  flex-shrink: 0; padding: 9px 12px; flex-wrap: wrap;
+}
+.rcx-root .rcx-note, .rcx-root .rcx-alert {
+  border-radius: 5px; padding: 9px 10px; background: #eaf7f5; color: #086865; font-size: 12px;
+}
+.rcx-root details { margin-top: 12px; font-size: 12px; color: #4d6581 }
+.rcx-root summary { color: var(--rcx-blue); margin-bottom: 6px }
+.rcx-root code { display: block; margin: 3px 0 9px; color: #1f4364; word-break: break-all; font-size: 12px }
+.rcx-root .rcx-hole { border: 1px solid var(--mc-line); border-radius: 5px; gap: 0; min-width: 0 }
+.rcx-root .rcx-hole button { padding: 3px; flex: 1 }
+.rcx-root input[type=checkbox] {
+  min-height: 0; width: 15px; height: 15px; flex: none; margin: 0 0 0 6px;
+  accent-color: var(--mc-teal); cursor: pointer;
+}
+.rcx-root .rcx-checks label {
+  padding: 6px 1px; display: flex; gap: 9px; cursor: pointer; line-height: 1.5;
+  border-bottom: 1px solid #e9eff6; color: #23405c;
+}
+.rcx-root .rcx-checks label:hover { background: #f6fafc }
+.rcx-root .rcx-checks input[type=checkbox] { margin: 2px 0 0 }
+.rcx-root .rcx-checks strong { margin-right: 6px }
+.rcx-root .rcx-name { margin-top: 10px; font-size: 13px; color: inherit }
+.rcx-root .rcx-name input { flex: 1; min-width: 0; font: inherit; padding: 5px 8px; border-color: var(--mc-line) }
+.rcx-root .rcx-error, .rcx-root .rcx-alert, .rcx-root .rcx-hole[data-missing=true] {
+  color: #9f3518; background: #fff2ec; border-color: #e7ad99;
+}
+.rcx-root .rcx-error {
+  display: flex; gap: 7px; align-items: baseline; padding: 6px 12px; flex: none;
+  max-height: 15%; overflow: auto; overflow-wrap: anywhere;
+}
+.rcx-root .rcx-events { padding-left: 18px; margin: 4px 0 }
+.rcx-root .rcx-events li { margin-bottom: 11px }
+.rcx-root .rcx-events small { font-size: 11px; display: block; margin-bottom: 3px }
+.rcx-root .rcx-dialog { border-radius: 10px; width: min(436px,94vw); padding: 18px; border: 1px solid var(--mc-line) }
+.rcx-dialog p { margin: 12px 0; color: #4d6581 }
+.rcx-dialog .rcx-actions { margin-top: 15px; padding: 12px 0 0 }
+.rcx-root .mc-freq button[aria-pressed=true] { background: #eef2ff; color: #173bac; border-color: #869dff }
+.rcx-root .mc-results .mc-flex > .lucide { color: var(--rcx-blue) }
+.rcx-spin { animation: rcx-turn 1.2s linear infinite }
+@keyframes rcx-turn { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .rcx-spin { animation: none } }
+@container rcx-scene (max-width: 465px) {
+  .rcx-root .mc-overlay { top: 42px; left: 4px; max-width: 85%; font-size: 12px }
+  .rcx-root .mc-overlay small { display: none }
+  .rcx-root .mc-scene > .mc-controls { right: 1px }
+  .rcx-root .mc-scene > .mc-zoom { right: auto }
+}
+@container analysis (max-width: 940px) {
+  .rcx-root .rcx-nav { width: 196px }
+  .rcx-root .rcx-nav .mc-tree { width: 100% }
+  .rcx-root .rcx-nav .mc-child { padding-left: 24px }
+  .rcx-root .mc-tree button.mc-child:before { left: 13px }
+  .rcx-root .rcx-job small { display: none }
+  .rcx-root .mc-layout .rcx-panel { width: 297px }
+}
+@container analysis (max-width: 835px) {
+  .rcx-root .mc-layout:has(.rcx-panel) .rcx-nav { display: none }
+  .rcx-root .mc-freq { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .rcx-root .mc-freq button { display: flex; justify-content: space-around }
+}
+@container analysis (max-width: 610px) {
+  .rcx-root .rcx-nav { position: absolute; top: 8px; left: 8px; z-index: 3; max-height: calc(100% - 16px) }
+  .rcx-root .rcx-nav .mc-tree { position: static; max-width: none }
+  .rcx-root .rcx-panel { max-width: calc(100% - 16px) }
+}

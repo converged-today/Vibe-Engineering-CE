@@ -1,0 +1,14 @@
+.dc-page {--mc-teal:#146bb3;--mc-tint:#e3f2ff}
+.dc-page .dc-ribbon {display:flex;align-items:stretch;background:white;gap:9px;padding:3px 8px 5px;border-bottom:1px solid var(--mc-line);overflow:auto;flex:none}
+.dc-ribbon>div {display:flex;align-items:center;padding-top:18px;position:relative;border-right:1px solid var(--mc-line);padding-right:10px;gap:2px}
+.dc-ribbon>div>small {position:absolute;top:0;left:50%;transform:translateX(-50%);font-size:11px}
+.dc-ribbon button {display:grid;gap:1px;text-align:center;padding:4px 11px;font-size:12px;justify-items:center}
+.dc-ribbon button[aria-pressed=true] {color:#0968aa;box-shadow:inset 0 -2px 0 #1985ca}
+.dc-page .mc-tree {width:clamp(200px,19cqw,220px)}
+.dc-page .mc-info {width:clamp(244px,23cqw,293px)}
+.dc-page .mc-info .mc-facts>div {min-height:32px}
+.dc-page .mc-panel-head {padding-block:6px}
+.dc-page .mc-overlay {top:48px}
+.dc-page .mc-surface {border-radius:4px}
+.dc-page .mc-shell button:hover {color:var(--mc-teal)}
+.dc-page .mc-record code {font-size:11px}

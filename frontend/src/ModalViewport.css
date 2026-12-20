@@ -1,0 +1,80 @@
+.mv-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  user-select: none;
+}
+.mv-canvas, .mv-leaders {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.mv-canvas { touch-action: none; cursor: grab }
+.mv-canvas:active { cursor: grabbing }
+.mv-leaders, .mv-axes, .mv-legend { pointer-events: none }
+.mv-root .mv-hole {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  width: 36px;
+  min-height: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+  color: #00695e;
+  background: #f3fffc;
+  border: 1px solid #55ad9e;
+  border-radius: 5px;
+  box-shadow: 0 1px 3px #00274f18;
+  font: 600 12px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.mv-root .mv-hole:hover { color: white; background: #007565; border-color: #007565 }
+.mv-root .mv-hole[aria-pressed=true] { color: white; background: #ae4905; border-color: #9e4203 }
+.mv-root .mv-hole:focus-visible { outline: 2px solid #365df5; outline-offset: 2px }
+.mv-axes {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  width: 84px;
+  height: 84px;
+  font: 600 11px "Segoe UI", sans-serif;
+  filter: drop-shadow(0 0 1px white);
+}
+.mv-legend {
+  position: absolute;
+  bottom: 12px;
+  right: 14px;
+  width: 122px;
+  padding: 4px 6px;
+  white-space: nowrap;
+  color: #3b506e;
+  background: #ffffffda;
+  border-radius: 5px;
+  font: 11px/1.3 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.mv-ramp {
+  height: 6px;
+  margin: 4px 0 2px;
+  background: linear-gradient(to right, #2444ac, #00b6bf, #f6cf3c, #c52d26);
+}
+.mv-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.mv-error {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: #aa3636;
+}
+@container (max-width: 430px) {
+  .mv-axes { left: 3px; bottom: 4px; width: 68px; height: 68px }
+  .mv-legend { right: 5px; width: 73px; bottom: 5px; text-align: center }
+  .mv-unit { display: block; font-size: 10px }
+}

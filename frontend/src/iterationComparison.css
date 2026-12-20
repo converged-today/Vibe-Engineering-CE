@@ -1,0 +1,71 @@
+.ic-root {
+  --blue: #365df5;
+  --navy: #172946;
+  --slate: #647698;
+  --border: #dfe6f4;
+}
+.ic-root .mc-card { max-width: 960px }
+.ic-root .mc-content { scrollbar-gutter: stable; padding-block: 15px }
+.ic-root .ic-scroll { overflow-x: auto }
+.ic-root .ic-scroll :is(td, th) { height: 34px }
+.ic-root .ic-scroll tr > :first-child { width: 30% }
+.ic-root .ic-scroll tr > :not(:first-child) { text-align: right }
+.ic-root .ic-modes, .ic-reference {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.ic-reference {
+  margin-top: 10px;
+  padding: 6px 11px;
+  background: #f2f6ff;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.ic-reference :is(.lucide, strong) { color: #284fcc }
+.ic-reference span { margin-left: 5px; color: #4b6486 }
+.ic-modes .mc-warn { margin-left: auto; font-size: 12px; font-weight: 500 }
+.ic-root .mc-content .ic-error {
+  margin-top: 0;
+  color: #a03527;
+  overflow-wrap: anywhere;
+}
+.ic-source {
+  display: grid;
+  grid-template-columns: minmax(108px, 21%) minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--mc-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.ic-source :is(dt, dd) {
+  margin: 0;
+  padding: 8px 11px;
+  overflow-wrap: anywhere;
+}
+.ic-source dt { color: #526889; background: #f6f8fc }
+.ic-source :is(dt, dd):nth-child(n + 3) { border-top: 1px solid #e9eef6 }
+.ic-root .mc-report-foot { font-size: 13px }
+.ic-root .mc-report-foot button { min-height: 32px; padding: 4px 12px }
+.ic-root .mc-report-foot .ic-next:hover { color: white; background: #2245cf }
+@media (max-height: 820px) {
+  .ic-root .mc-report { padding: 8px }
+  .ic-root .mc-heading { padding-block: 8px 2px }
+  .ic-root .mc-tabs button { padding-block: 8px }
+  .ic-root .mc-report-foot { padding-block: 8px }
+  .ic-root .mc-content { padding-block: 10px }
+  .ic-root .ic-scroll :is(th, td) { height: 29px; padding-block: 3px }
+  .ic-root .mc-content h3 { margin-bottom: 6px }
+  .ic-root .ic-modes { margin-top: 10px }
+  .ic-root .ic-reference { margin-top: 7px }
+}
+@container analysis (max-width: 610px) {
+  .ic-root .mc-heading { padding: 10px 12px 4px; font-size: 15px; gap: 6px }
+  .ic-root .mc-tabs { padding-inline: 12px }
+  .ic-root .mc-content { padding: 12px; scrollbar-gutter: auto }
+  .ic-root .mc-report-foot { flex-wrap: wrap }
+  .ic-root .mc-report-foot small { flex: 1 0 100% }
+  .ic-root .mc-report-foot button { flex: 1 }
+  .ic-root .mc-report-foot .mc-space { display: none }
+}

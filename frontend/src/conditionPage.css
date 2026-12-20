@@ -1,0 +1,106 @@
+.ccx-root {
+  --ccx-blue: #3458df;
+  --ccx-soft: #eef2ff;
+  --mc-line: #dfe5ee;
+  --mc-teal: var(--ccx-blue);
+  --mc-tint: var(--ccx-soft);
+  background: #f6f7fa;
+  min-width: 0;
+  overflow: auto;
+}
+.ccx-root .mc-line { scrollbar-width: thin }
+.ccx-root .ccx-bar { background: var(--ccx-soft); gap: 6px }
+.ccx-root .ccx-bar .mc-chip { background: white }
+.ccx-root .ccx-bar button[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #25386014 }
+.ccx-root :is(button[aria-pressed=true],button:hover):not(.mc-primary,.mv-hole) { color: var(--ccx-blue) }
+.ccx-root .mc-tree button { min-height: 34px }
+.ccx-root .mc-tree .mc-group ~ button { padding-left: 26px }
+.ccx-root .mc-tree small { font-size: 11px }
+.ccx-root .mc-scene { background: transparent; container: ccx-scene / inline-size }
+.ccx-root .mc-overlay { max-width: min(50%,200px); overflow-wrap: anywhere }
+.ccx-root .mc-inner { font-size: 13px; overflow-wrap: anywhere; scrollbar-width: thin }
+.ccx-root .mc-inner p { margin: 10px 0 }
+.ccx-root .mc-facts > div { min-height: 32px; padding-block: 4px }
+.ccx-root .mc-inner .ccx-note { color: #324d92; padding: 9px; background: #f0f5ff; font-size: 12px; border-radius: 5px }
+.ccx-root details { margin-top: 11px }
+.ccx-root summary { color: var(--ccx-blue); font-size: 12px }
+.ccx-root code, .ccx-root pre {
+  display: block; margin: 3px 0 8px; font-size: 12px; color: #3c5269;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ccx-root .ccx-actions {
+  display: flex; justify-content: flex-end; align-items: center; flex: none;
+  border-top: 1px solid var(--mc-line); padding: 10px 12px; gap: 10px;
+}
+.ccx-root .ccx-holes { display: grid; grid-template-columns: repeat(4,1fr); gap: 4px }
+.ccx-holes > div { display: flex; align-items: center; border: 1px solid var(--mc-line); border-radius: 5px }
+.ccx-root .ccx-holes button { flex: 1; padding: 2px }
+.ccx-root .ccx-supports { margin-block: 9px; font-size: 12px; font-variant-numeric: tabular-nums }
+.ccx-root .ccx-supports .mc-facts > div:first-child { color: var(--ccx-blue) }
+.ccx-root input[type=checkbox] { min-height: 0; margin: 2px 4px; flex: none; accent-color: var(--ccx-blue); width: 15px; height: 15px }
+.ccx-root .ccx-check, .ccx-root .ccx-name {
+  display: flex; align-items: flex-start; gap: 6px; padding: 7px 0; border-bottom: 1px solid #e9eef6;
+  color: #485f7c; cursor: pointer; line-height: 1.6;
+}
+.ccx-root .ccx-check:hover { background: #f7faff }
+.ccx-root .ccx-check strong { color: #182f50 }
+.ccx-root .ccx-name { align-items: center; gap: 10px; border: none; font-size: 13px }
+.ccx-root .ccx-name input { font: inherit; flex: 1; min-width: 0; border-color: var(--mc-line); padding: 5px 8px }
+.ccx-root button:disabled { opacity: .55; cursor: not-allowed }
+.ccx-root button.mc-primary:disabled { background: #6b7e97 }
+.ccx-root .ccx-error { padding: 7px 14px; color: #9b3c18; background: #fff3e9; overflow-wrap: anywhere; max-height: 20%; overflow: auto }
+.ccx-root .ccx-empty { display: grid; height: 100%; align-content: center; text-align: center; color: #5e738b; padding: 12px }
+.ccx-root dialog { border: 1px solid var(--mc-line); border-radius: 10px; padding: 18px; width: min(430px,94vw) }
+.ccx-root dialog p { margin: 12px 0 }
+.ccx-root dialog .ccx-actions { margin-top: 14px; padding: 10px 0 0 }
+.ccx-compare {
+  display: flex; flex: 1; min-height: 0; overflow: auto; gap: 9px; flex-direction: column;
+  padding: 12px 14px; background: #fff; scrollbar-width: thin;
+}
+.ccx-compare .mc-flex label { display: flex; gap: 6px; align-items: center }
+.ccx-compare .mc-split { flex: 1 0 285px; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)) }
+.ccx-compare .mc-side { background: #f6f8fc; padding: 9px; overflow-wrap: anywhere }
+.ccx-compare .mc-twin-scene { min-height: 145px }
+.ccx-compare .mc-side .mc-flex { gap: 5px }
+.ccx-compare .mc-freq { margin: 7px 0 0; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px }
+.ccx-compare .mc-freq button { display: flex; gap: 3px; justify-content: space-around; padding: 3px; background: white }
+.ccx-compare .mc-freq button small { font-size: 11px }
+.ccx-root .mc-freq button[aria-pressed=true] { background: var(--ccx-soft); border-color: #8da4ff }
+.ccx-pair-summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 14px; flex-shrink: 0;
+  padding: 7px 11px; background: var(--ccx-soft); border-radius: 5px; font-size: 13px;
+  color: #324d92; font-variant-numeric: tabular-nums;
+}
+.ccx-pair-summary strong { color: #183778 }
+.ccx-differences {
+  display: grid; grid-template-columns: 108px repeat(6,minmax(86px,1fr)); gap: 4px;
+  align-items: center; text-align: center;
+  font-size: 12px; overflow-x: auto; flex-shrink: 0;
+}
+.ccx-differences strong { text-align: left }
+.ccx-differences span { color: var(--mc-muted) }
+.ccx-root .ccx-differences button { padding-inline: 3px; gap: 3px }
+.ccx-root .ccx-differences small { font-size: 11px }
+.ccx-root .ccx-table table { table-layout: fixed; white-space: normal; overflow-wrap: anywhere }
+.ccx-root .ccx-table tr > :first-child { width: 21% }
+.ccx-root .ccx-table td { padding: 8px 12px }
+@container ccx-scene (max-width:400px) {
+  .ccx-root .mc-overlay { top: 43px; font-size: 12px }
+}
+@container analysis (max-width: 960px) {
+  .ccx-root .mc-layout:has(.mc-info) .mc-tree { width: 189px }
+  .ccx-root .mc-tree .mc-group ~ button { padding-left: 14px }
+  .ccx-root .mc-layout .mc-info { width: 295px }
+  .ccx-root .mc-freq { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .ccx-compare .mc-freq button { display: grid; gap: 1px; padding: 1px; font-size: 12px }
+  .ccx-compare .mc-freq button small { line-height: 1.2 }
+}
+@container analysis (max-width: 760px) {
+  .ccx-compare { padding: 8px }
+  .ccx-compare .mc-split { grid-template-columns: 1fr; flex-basis: auto; min-height: 0 }
+  .ccx-compare .mc-side { min-height: 340px }
+  .ccx-root .mc-layout:has(.mc-info) .mc-tree { display: none }
+}
+@container analysis (max-width:610px) {
+  .ccx-root .mc-layout:has(.mc-results) .mc-tree { max-height: 48% }
+}

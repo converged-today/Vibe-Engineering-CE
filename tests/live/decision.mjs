@@ -1,0 +1,270 @@
+// 只在全新的演练副本运行。真实数值来自已完成的两次 R05 本机作业。
+import {spawn} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import path from "node:path";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import {chromium,expect} from "../../frontend/node_modules/@playwright/test/index.mjs";
+
+const root=fileURLToPath(new URL("../../",import.meta.url));
+const base=path.resolve(root,".."), dir=path.join(base,"tmp/ce-m4");
+const out=path.join(base,"outputs/Vibe-Engineering-CE");
+const source=path.join(out,"Fixed-Conditions/candidate");
+const target=process.argv[2], build=process.argv[3]||"pre";
+const repeat=process.argv[4]==="--solve-public-four";
+assert(!process.argv[4] || repeat);
+assert.match(target,/^check[0-9]{1,3}$/);
+assert.match(build,/^[A-Za-z0-9-]+$/);
+const test=path.join(dir,target), workspace=path.join(test,"work");
+const dist=path.join(build==="delivery"?path.join(out,"Fixed-Conditions"):path.join(dir,build),"frontend/dist");
+const url="http://127.0.0.1:18772";
+const read=file=>JSON.parse(fs.readFileSync(file,"utf8"));
+const book=()=>read(path.join(workspace,"validation.json"));
+const init=read(path.join(source,"validation.json"));
+assert.equal(init.head,"R04");
+assert.equal(init.entries.P0001.events.length,0);
+assert.equal(init.entries.P0001.four.result.run_id,"Rfukhnj88");
+assert.equal(init.entries.P0001.four.reviewer,"PYTEST-SIMULATION-ONLY (no engineer sign-off)");
+assert(fs.existsSync(path.join(dist,"index.html")));
+fs.mkdirSync(dir,{recursive:true});
+fs.mkdirSync(test);
+fs.cpSync(source,workspace,{recursive:true,filter:p=>!p.endsWith(".sqlite3") &&
+  (!repeat || !["validation","validation.json"].includes(path.basename(p)))});
+const archive=path.join(out,"M0-20261219-Rztnykz9i-Rc5fj00ri-design");
+const python=path.join(root,".venv/Scripts/python.exe");
+const wait=ms=>new Promise(ok=>setTimeout(ok,ms));
+let log="",browser,page,server;
+const errors=[];
+async function start(){
+  log="";
+  server=spawn(python,["-B","-X","utf8","-m","vibe_engineering.api.server","--workspace",workspace,
+    "--port","18772","--design-base",base,"--web-dist",dist,"--modal-archive",archive],
+    {cwd:root,windowsHide:true,env:{...process.env,VE_CE_UI_REPLAY:"1",PYTHONPATH:path.join(root,"backend")}});
+  server.stdout.resume();
+  server.stderr.on("data",d=>log+=d);
+  for(let i=0;i<120&&server.exitCode==null&&!log.includes("Uvicorn running");i++) await wait(100);
+  assert(log.includes("Uvicorn running"),log);
+}
+async function stop(){
+  if(server && server.exitCode===null) {
+    const ended=new Promise(done=>server.once("exit",done));
+    server.kill();
+    await ended;
+  }
+}
+const btn=(name,parent=page)=>parent.getByRole("button",{name,exact:true});
+const click=async(name,parent)=>btn(name,parent).click();
+const dialog=()=>page.getByRole("dialog");
+const snap=async name=>{
+  await page.evaluate(()=>document.fonts.ready);
+  await page.screenshot({path:path.join(test,name+".png")});
+  console.log(name);
+};
+const next=async(name,action)=>{
+  const req=page.waitForResponse(r=>r.url().endsWith("/validation/"+action)&&r.request().method()==="POST");
+  await click("确认"+name,dialog());
+  const res=await req;
+  if(!res.ok()) throw new Error(await res.text());
+  await expect(dialog()).toHaveCount(0);
+  return res.json();
+};
+const review=async name=>{
+  await click("评审与合入");
+  await click(name,dialog());
+  await dialog().locator("textarea").fill("公开端盖自动化演练 · "+name);
+};
+const change=async (limit,required)=>{
+  await click("修改判据");
+  await dialog().getByRole("spinbutton").fill(String(limit));
+  await dialog().getByRole("checkbox").setChecked(required);
+  return next("修改判据","policy");
+};
+const accept=async which=>{
+  await click(which+"孔固定",page.locator(".vd-switch:visible"));
+  await click("演练采信一阶频率");
+  return next("采信一阶频率","accept");
+};
+const api=()=>page.request.get(url+"/api/iteration/validation?id=P0001").then(r=>r.json());
+const conflict=async(state,action,args)=>{
+ const r=await page.request.post(url+"/api/iteration/validation/"+action,
+   {data:{id:"P0001",version:state.version,release_id:state.sources.release_id,...args}});
+ assert.equal(r.status(),409);
+};
+try{
+  await start();
+  browser=await chromium.launch({args:["--enable-unsafe-swiftshader"]});
+  page=await browser.newPage({viewport:{width:1480,height:924},locale:"zh-CN"});
+  page.setDefaultTimeout(25000);
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("response",r=>{if(r.status()>=400) errors.push(r.status()+" "+r.url())});
+  await page.goto(url+"/?proposal=P0001&view="+(repeat?"four":"conditions"));
+  if (repeat) {
+    const reviewed=init.entries.P0001.four.review;
+    assert.equal(process.argv[5],reviewed.sha256);
+    assert.equal(reviewed.inp_sha256,"2954b794091677cdea233ffbbd6811359a973a015e413b16b8de60c3a6208321");
+    assert.equal((await api()).four.phase,"idle");
+    for (const name of ["H01","H03","H07"]) await page.getByLabel("已复查 "+name).check();
+    assert(await btn("四孔预检").isDisabled());
+    await snap("FourMissing");
+    await page.getByLabel("已复查 H05").check();
+    await snap("FourReady");
+    await click("四孔预检");
+    const boxes=page.locator(".ccx-check input");
+    await expect(boxes.first()).toBeEnabled({timeout:45000});
+    const prepared=await api();
+    assert.equal(prepared.four.phase,"prepared");
+    assert.deepEqual(prepared.four.review,reviewed);
+    assert.equal(prepared.four.trace.ticket_id,null);
+    assert.equal(await boxes.count(),6);
+    await snap("FourPrepared");
+    for (let i=0;i<6;i++) await boxes.nth(i).check();
+    await page.getByPlaceholder("输入复核人姓名").fill("PYTEST-SIMULATION-ONLY (no engineer sign-off)");
+    await click("签署复核");
+    await expect(btn("提交求解")).toBeEnabled({timeout:45000});
+    await click("提交求解");
+    await snap("FourConfirm");
+    await click("取消",dialog());
+    const signed=await api();
+    assert.equal(signed.four.phase,"confirmed");
+    assert.equal(signed.four.trace.ticket_id,null);
+    await click("提交求解");
+    const sent=page.waitForResponse(r=>r.url().endsWith("/validation/run"),{timeout:120000});
+    await click("确认提交求解",dialog());
+    await page.getByRole("tab",{name:"Flow",exact:true}).click();
+    const done=await (await sent).json();
+    assert.equal(done.four.phase,"completed",done.four.error);
+    assert.deepEqual(done.four.result.frequencies_hz,init.entries.P0001.four.result.frequencies_hz);
+    assert.notEqual(done.four.result.run_id,"Rfukhnj88");
+    console.log("独立四孔实机运行",done.four.result.run_id);
+    await click("工况对照",page.locator(".ve-nav"));
+  }
+  await expect(page.locator(".ccx-differences [title*='0.960729']")).toBeVisible({timeout:45000});
+  await expect(page.locator(".ccx-differences span").filter({hasText:"未配对"})).toHaveCount(5);
+  await expect(page.locator(".mc-twin-scene canvas:visible")).toHaveCount(2);
+  await snap("Conditions");
+  await click("同序第 6 阶");
+  await expect(page.locator(".mc-split select").last()).toHaveValue("6");
+  await snap("Mode6");
+  await click("输入与支承");
+  await expect(page.locator(".ccx-table")).toContainText("704");
+  await snap("Inputs");
+  await click("四孔模态");
+  await expect(page.locator(".ccx-root:visible")).toContainText("4574.842");
+  await snap("Four");
+  await click("运行记录",page.locator(".ccx-root:visible"));
+  await snap("FourLog");
+  await page.getByRole("tab",{name:"Flow",exact:true}).click();
+  await expect(page.locator(".pg-node")).toHaveCount(10);
+  await expect(page.locator(".ve-agent")).toContainText("检查四孔约束和网格");
+  await snap("Project");
+  await click("选中前端盖质量");
+  await expect(page.locator(".pg-node[data-selected=true]")).toContainText("前端盖质量");
+  await expect(page.locator(".ve-agent")).toContainText("核对前端盖和总成质量预算");
+  await click("选中八孔固定");
+  await expect(page.locator(".ve-agent")).toContainText("R01w3zf7t");
+  await click("收起一级");
+  await expect(page.locator(".pg-node")).toHaveCount(8);
+  await click("展开一级");
+  await click("返回总成");
+  await snap("Assembly");
+  await click("进入前端盖");
+  await click("评审合并");
+  await expect(btn("批准提案",dialog())).toBeDisabled();
+  await snap("FlowBlocked");
+  await click("去验证",dialog());
+  const pristine=await api();
+  assert.equal(pristine.decision.metrics.eight.value_hz,null);
+  assert.equal(pristine.decision.metrics.four.margin_hz,null);
+  await expect(page.locator(".vd-page")).toContainText("待采信");
+  await snap("Candidates");
+  await click("质量预算");
+  await snap("Mass");
+  await click("验证总览");
+  await click(pristine.sources.four.run_id);
+  await expect(dialog().locator("canvas")).toBeVisible({timeout:45000});
+  await snap("Evidence");
+  await page.keyboard.press("Escape");
+  await click("评审与合入");
+  assert(await btn("批准提案",dialog()).isDisabled());
+  await snap("Blocked");
+  await click("取消",dialog());
+  await conflict(pristine,"accept",{condition:"four",run_id:"R01w3zf7t",reason:"错用运行"});
+  let state=await accept("八");
+  assert(state.decision.can_approve);
+  await conflict(pristine,"policy",{limit_hz:123,four_required:true});
+  state=await change(500,true);
+  assert(!state.decision.can_approve && state.decision.metrics.eight.value_hz===5723.87);
+  await review("退回提案");
+  state=await next("退回提案","return_review");
+  assert.equal(state.decision.stage,"returned");
+  state=await accept("四");
+  assert.equal(state.decision.worst,"four");
+  await review("批准提案");
+  state=await next("批准提案","approve");
+  assert(state.decision.can_merge);
+  state=await change(5000,true);
+  assert.equal(state.decision.stage,"open");
+  assert.equal(state.decision.metrics.four.margin_hz,-425.158);
+  assert.equal(state.decision.metrics.eight.status,"passed");
+  await conflict(state,"merge",{reason:"批准已失效"});
+  await snap("Threshold");
+  state=await change(500,true);
+  assert(state.decision.can_approve);
+  await review("批准提案");
+  state=await next("批准提案","approve");
+  await review("合入主线");
+  await snap("Merge");
+  await click("取消",dialog());
+  assert.equal(book().head,"R04");
+  await review("合入主线");
+  const merged=await next("合入主线","merge");
+  assert.equal(merged.head,state.sources.release_id);
+  assert.equal(merged.decision.stage,"merged");
+  await conflict(state,"merge",{reason:"重复合入"});
+  await conflict(merged,"merge",{reason:"重复合入"});
+  await snap("Merged");
+  await click("变更历史",page.locator(".vd-page:visible"));
+  await expect(page.locator(".vd-inspect:visible")).toContainText("Playwright");
+  await expect(page.locator(".vd-inspect:visible")).toContainText("v24 → v25");
+  await snap("History");
+  await stop(); await start();
+  await page.reload();
+  await expect(page.locator(".vd-page")).toContainText("已合入");
+  const reopened=await api();
+  assert.deepEqual(reopened.events,merged.events);
+  assert.deepEqual(reopened.sources,pristine.sources);
+  assert.equal(reopened.events.length,9);
+  reopened.events.forEach(({activity,receipt,action},i)=>{
+    assert.equal(activity.actor,"Playwright");
+    assert.equal(activity.source,"automation");
+    assert.equal(activity.before,16+i);
+    assert.equal(activity.after,17+i);
+    assert.match(receipt,/^[0-9a-f]{64}$/);
+    if(action==="accept")assert.equal(activity.unit,"Hz");
+  });
+  await page.getByRole("tab",{name:"Flow",exact:true}).click();
+  await expect(page.locator(".ve-map")).toContainText("已合入");
+  await snap("Flow");
+  await click("评审合并");
+  await snap("FlowReview");
+  await page.keyboard.press("Escape");
+  await click("打开前端盖质量");
+  await expect(page.getByRole("table",{name:"质量预算明细"})).toBeVisible();
+  await page.getByRole("tab",{name:"Flow",exact:true}).click();
+  await page.setViewportSize({width:1280,height:720});
+  await snap("CompactFlow");
+  await click("验证与评审",page.locator(".ve-nav"));
+  await snap("CompactReview");
+  await click("工况对照",page.locator(".ve-nav"));
+  await expect(page.locator(".ccx-differences [title*='0.960729']")).toBeVisible({timeout:45000});
+  await snap("CompactComparison");
+  assert.deepEqual(errors,[]);
+  fs.writeFileSync(path.join(test,"checked.json"),JSON.stringify(reopened,null,2));
+  console.log("passed",reopened.version,reopened.decision);
+} catch(e){
+  console.error(log.slice(-1000),errors,e.message);
+  if(page) {console.log((await page.locator("body").innerText()).slice(0,950));await snap("Failure");}
+  process.exitCode=1;
+} finally {
+  await browser?.close();await stop();
+}
