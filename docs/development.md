@@ -11,7 +11,7 @@
 | 项目、系统与内置样例 | [shell.js](../frontend/src/v1/shell.js)、[catalog.js](../frontend/src/v1/catalog.js)、[parts.js](../frontend/src/v1/parts.js) | 01、02、11 |
 | 图树表、工作页、方案与历史 | [flow.js](../frontend/src/v1/flow.js)、[directory.js](../frontend/src/v1/directory.js)、[work.js](../frontend/src/v1/work.js)、[trials.js](../frontend/src/v1/trials.js) | 02、03、08、11 |
 | 模型、分析和作业 | [native.js](../frontend/src/v1/native.js)、[cae.js](../frontend/src/v1/cae.js)、[step.js](../frontend/src/v1/step.js)、[tickets.js](../frontend/src/v1/tickets.js)、[后端求解](../backend/vibe_engineering/solver) | 03–05、12 |
-| 需求、资料、插件和助手 | [library.js](../frontend/src/v1/library.js)、[agent.js](../frontend/src/v1/agent.js) | 06、07 |
+| 需求、资料、插件和助手 | [library.js](../frontend/src/v1/library.js)、[助手](../frontend/src/v1/assistant-panel.js)、[插件中心](../frontend/src/v1/plugin-center.js)、[本机宿主](../backend/vibe_engineering/agent/host.py) | 06、07 |
 | 本机服务、保存与恢复 | [session.js](../frontend/src/v1/session.js)、[会话服务](../backend/vibe_engineering/application/session.py)、[API](../backend/vibe_engineering/api)、[工程存储](../backend/vibe_engineering/workspace) | 08、09 |
 
 产品入口为 [index.html](../frontend/index.html) 和 [v1/index.js](../frontend/src/v1/index.js)。[旧验证页](../frontend/tests/verification)独立构建，其回归结果单列。不要把原型 HTML 嵌入产品。
@@ -71,6 +71,26 @@ uv run --locked vibe-ce --workspace ./workspace/preview session.receipt '{"reque
 
 CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带上 `project_id`。回执丢失时，工作台用原方法、请求号和载荷核验回执，确认未登记才重送。遇到工程切换或版本冲突，先导出副本再重开。
 
+## 工程助手与插件
+
+第 07、09 章，AC-018、063–069。按项目保存启用版本、默认项、最近活动和工程记忆。会话跟随系统。插件快照与配置保存在工作区外，默认目录为 `~/.vibe-engineering/assistants/<工作区摘要>`。更换服务目录不会导入旧授权。
+
+1. 启动时可用 `--agent-home` 指定独立目录。点「插件与集成 → 添加插件」，上传含 `manifest.json` 的目录或 ZIP，也可填写该目录下 `imports/` 内的相对路径。本地 Git 来源需完整的 40 位提交号。插件最多 64 个文件，每个 512 KiB，共 2 MiB。
+2. 核对摘要与权限差异后安装，分别测试和连接。服务重启后重新测试。断开撤销待执行授权，已经提交的求解作业独立运行。
+3. [离线示例](../examples/agent)中，`skill` 只显示方法，`support-coverage` 读取 `complete.json` 或 `missing-h04.json`。检查不会更改支承。MCP 仅支持 stdio 2025-06-18、单页只读查询、单个 `query` 参数，返回值和单位须匹配声明。
+4. CLI 与 MCP 程序须在服务启动前写入独立目录的 `commands.json`。示例见下，替换为本机绝对路径。只配置可信程序，禁止在参数中放密钥。宿主使用临时目录与精简环境，无法隔离第三方程序的系统和网络权限。
+
+```json
+{
+  "example.cli": ["/path/to/python", "-I", "/path/to/examples/agent/cli/main.py"],
+  "example.mcp": ["/path/to/python", "-I", "/path/to/examples/agent/mcp/main.py"]
+}
+```
+
+在「自由模态分析 → 工程助手 → CLI」选择已连接的示例，输入“改为 8 阶”。外发确认只允许这次咨询。模态设置另行授权，5 分钟内可逐步应用或暂停、撤回连续操作。调整后原运行保留，须独立预检并确认计算。第三方 CLI 需实现[示例协议](../examples/agent/cli/main.py)，每个进程以一行 JSON 处理一次 `probe` 或 `ask`。模型只能提出建议。
+
+构建后运行 `node tests/live/v1-assistant.cjs`。脚本自动创建临时服务、插件目录和合成输入，使用已安装的 Playwright Chromium 或 Chrome，无需修改个人配置。后端专项运行 `.venv/bin/python -B -m pytest -q tests/unit/test_agent*.py`。
+
 ## macOS 日常开发
 
 在仓库根目录执行。前端热更新可在本机服务运行时另开终端执行 `npm --prefix frontend run dev`。以下测试使用隔离工作区。先停止同一环境中正在运行的服务，避免更新依赖时影响它。
@@ -82,12 +102,12 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
+npm test -- plugin-center.spec.mjs personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
 cd ..
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )

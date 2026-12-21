@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "example.cli",
+  "name": "本机咨询 CLI 示例",
+  "version": "1.0.0",
+  "kind": "cli",
+  "capabilities": ["ask"],
+  "permissions": ["read.selectedInputs"],
+  "network": false,
+  "inputs": [],
+  "outputs": [],
+  "timeout_ms": 10000
+}

@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from vibe_engineering.api.assistant import assistant_router
 from vibe_engineering.api.capabilities import Capabilities, capabilities
 from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
@@ -50,6 +51,7 @@ def _response(result: ToolResult) -> JSONResponse:
 def create_app(
     workspace: Path,
     *,
+    agent_home: Path | None = None,
     modal_archive: Path | None = None,
     design_base: Path | None = None,
     web_dist: Path | None = None,
@@ -75,6 +77,12 @@ def create_app(
     project = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
     app.include_router(personal_router(workspace))
+    agent_root = (
+        agent_home or Path.home() / ".vibe-engineering" / "assistants" / project
+    ).resolve()
+    if agent_root.is_relative_to(workspace):
+        raise ValueError("助手目录必须独立于工程工作区。")
+    app.include_router(assistant_router(workspace, agent_root))
     app.include_router(material_library_router(workspace))
 
     app.include_router(portable_router(workspace))

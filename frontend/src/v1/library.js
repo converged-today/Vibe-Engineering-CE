@@ -500,13 +500,15 @@ const seenPluginTabs=new WeakSet();
 
 V.plugins=(el,requested)=>{
  const s=S(),l=L(),dialog=document.querySelector('#vedlg');
- l.ext||=[];l.extConfig||={};l.plugEvents||=[];
+ const live=!!V.assist?.available();
+ if(!live){l.ext||=[];l.extConfig||={};l.plugEvents||=[]}
  const hub=l.pgHub||={query:'',cat:'all',filter:'all'};
  const ci=(key,size)=>ic(key==='chev'?'chevron-right':key,size);
  const cb=(act,html,cl='btn',disabled=false)=>`<button type="button" data-a="${e(act)}" class="${e(cl)}" ${disabled?'disabled':''}>${html}</button>`;
  const B=(act,label,cl='btn',icon='',disabled=false)=>cb(act,(icon?ci(icon,15):'')+e(label),cl,disabled);
- const plugs=builtinPlugins.map(p=>({...p,key:pluginKeys[p.id]}));
- for(const ext of l.ext){
+ const builtins=builtinPlugins.map(p=>({...p,key:pluginKeys[p.id]}));
+ let plugs=[...builtins],center;
+ for(const ext of live?[]:l.ext){
   if(!ext||!/^ext[a-zA-Z0-9_-]+$/.test(ext.id))continue;
   const p={id:ext.id,key:ext.id,name:ext.label,cat:'tools',color:'#4258a7',desc:ext.about,kind:ext.type,access:'仅读摘要',stage:ext.src+' · 示例清单',range:'仅演示清单登记和授权。无已验证的工程输入输出声明，不能创建执行节点。',use:'查看能力',env:'本机 · 扩展示例',fail:'清单缺失',why:'未找到工具声明。请切换到可用的演示环境。',probe:'清单校验通过。仅支持示例授权。',keys:'本地 工具 扩展',ext:true};
   plugs.splice(plugs.findIndex(x=>x.plan),0,p)
@@ -515,6 +517,7 @@ V.plugins=(el,requested)=>{
  const conf=p=>l.extConfig[p.key]||={path:p.env,allowed:!!s.enabled[p.key],healthy:p.id!=='mcp'||!!s.enabled.MCP};
  function pgStatus(key){
   const p=pgFind(key);if(p.plan)return ['规划中','plan'];
+  if(live)return p.readiness||['内置示例','off'];
   const c=conf(p);
   return s.enabled[p.key]?['已连接','on']:c.healthy===false?['待修复','fix']:['未连接','off']
  }
@@ -542,7 +545,7 @@ const pgMarks={
 }
 function pgMark(p){
  const code={word:'W',sheets:'▤',ppt:'P',sp:'S',feishu:'飞',jira:'J',ansys:'An',matlab:'M',sw:'SW',catia:'C',nx:'NX'}[p.id]||'P'
- return `<span class="pg-icon" style="--pc:${p.color}"><svg viewBox="0 0 32 32" aria-hidden="true">${pgMarks[p.id]||`<rect x="2" y="2" width="28" height="28" rx="6" fill="${p.color}"/><text x="16" y="22" font-size="${code.length>1?13:17}" fill="white" font-weight="650" text-anchor="middle">${code}</text>`}</svg></span>`
+ return `<span class="pg-icon" style="--pc:${p.color}"><svg viewBox="0 0 32 32" aria-hidden="true">${pgMarks[p.icon||p.id]||`<rect x="2" y="2" width="28" height="28" rx="6" fill="${p.color}"/><text x="16" y="22" font-size="${code.length>1?13:17}" fill="white" font-weight="650" text-anchor="middle">${code}</text>`}</svg></span>`
 }
 function pgBadge(id){
  const [label,style]=pgStatus(id)
@@ -550,7 +553,7 @@ function pgBadge(id){
 }
 function pgCard(p){
  const [,s]=pgStatus(p.id)
- const verb={off:'连接',on:'管理',fix:'修复',plan:'查看规划'}[s]
+ const verb=live&&!p.plan&&!p.record?'查看范围':{off:'连接',on:'管理',fix:'修复',plan:'查看规划'}[s]
  return `<button type="button" class="pg-card pg-${s}" data-a="pgDetail:${p.id}" data-lib="select" data-id="${e(p.key||p.id)}" aria-label="${verb} ${e(p.name)}">
  <span class="pg-row">${pgMark(p)}<strong>${e(p.name)}</strong>${pgBadge(p.id)}</span>
  <span class="pg-desc">${e(p.desc)}</span>
@@ -572,19 +575,19 @@ function pluginPage(){
  return `<section class="pg-page" aria-label="插件与集成">
  <div class="pg-body"><div class="pg-wrap">
  <div class="pg-row pg-title"><h1>插件与集成</h1><div class="pg-row pg-actions">${cb('pgInstall',ci('plus',15)+'添加插件','pg-btn')}${cb('pgLog',ci('history',15)+'最近活动','pg-btn')}</div></div>
- <p class="pg-sub">为当前系统连接设计、仿真软件与工程扩展。当前使用模拟环境，不访问本机文件或外部服务。</p>
+ <p class="pg-sub">${live?'正在读取本机插件与当前工程的连接状态…':'为当前系统连接设计、仿真软件与工程扩展。当前使用模拟环境，不访问本机文件或外部服务。'}</p>
  <div class="pg-row pg-tools"><label class="pg-search">${ci('search',17)}<input type="search" class="pg-query" placeholder="搜索插件名称或用途" value="${e(hub.query)}" aria-label="搜索插件名称或用途"></label>
  <div class="pg-cats">${Object.entries(plugCats).map(([k,v])=>`<button type="button" data-a="pgCat:${k}" aria-pressed="${hub.cat===k}">${v}</button>`).join('')}</div></div>
  <div class="pg-results">${pgResults()}</div></div></div></section>`
 }
 
 
- function pgDialog(label,body,actions=''){
+ function pgDialog(label,body,actions='',handle=pgAction){
   if(dialog.contains(document.getElementById('toast')))document.body.appendChild(document.getElementById('toast'));
   dialog.innerHTML=`<header class="pg-row"><b>${e(label)}</b>${cb('close',ic('x'),'pg-close').replace('type="button"','type="button" aria-label="关闭"')}</header><div class="pg-scroll">${body}</div>${actions?`<footer class="pg-row">${actions}</footer>`:''}`;
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
-  all(dialog,'[data-a]').forEach(b=>b.onclick=()=>pgAction(b.dataset.a))
+  all(dialog,'[data-a]').forEach(b=>b.onclick=()=>b.dataset.a==='close'?V.close():handle(b.dataset.a,b))
  }
  const pgIntro=p=>`<div class="pg-row pg-id">${pgMark(p)}<h2>${e(p.name)}</h2>${pgBadge(p.id)}</div><p>${e(p.desc)}</p>`;
  const pgInfo=(key,v)=>`<div class="pg-info"><span>${e(key)}</span><b>${e(v)}</b></div>`;
@@ -645,6 +648,13 @@ function pgDetail(id,selection='',tested=false){
   pgDialog('接入规划',pgIntro(p)+'<h3>拟支持的范围</h3>'+pgInfo('类别',plugCats[p.cat])+pgInfo('接入方式',p.kind)+pgInfo('权限',p.access)+pgHint('该连接尚未开发。接入前需确认目标版本、授权方式和示例数据，完成实机验收后再开放。'),B('close','返回目录'))
   return
  }
+ if(live){
+  if(p.record)return center.detail(p)
+  const action=p.id==='cli'?B('pgAgent','打开 Agent','pri'):B('pgInstall','添加插件','pri')
+  return pgDialog('插件详情',pgIntro(p)+'<h3>接入范围</h3>'+pgInfo('交付阶段',p.stage)+pgInfo('允许操作',p.access)+
+   '<p>'+e(p.range)+'</p>'+pgHint('此卡片展示内置样例的适用范围。实际就绪性以本机配置、已安装插件和工作页检查为准。'),
+   B('close','返回目录')+action)
+ }
  const selected=selection||(fix?'bad':'ok'),pass=selected==='ok'
  const label='模拟环境'
  const test=pass?p.probe:p.why
@@ -689,7 +699,7 @@ function pgDetail(id,selection='',tested=false){
   if(s!==S())return V.close();
   const [k,key]=action.split(':'),p=pgFind(key);
   if(k==='close')return V.close();
-  if(k==='pgInstall')return installDemo();
+  if(k==='pgInstall')return live?center?.install():installDemo();
   if(k==='pgCat'||k==='pgFilter'||k==='pgClear'){
    if(k==='pgCat'){hub.cat=key;hub.filter='all'}
    if(k==='pgFilter')hub.filter=key;
@@ -697,10 +707,11 @@ function pgDetail(id,selection='',tested=false){
    all(el,'.pg-cats button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.a==='pgCat:'+hub.cat)));
    $(el,'.pg-results').innerHTML=pgResults();save();return
   }
-  if(k==='pgLog')return pgDialog('最近活动',pgHint('显示本项目最近 40 条模拟操作，按时间倒序排列。')+pgLogs(),B('close','返回目录'));
+  if(k==='pgLog')return live?center?.activity():pgDialog('最近活动',pgHint('显示本项目最近 40 条模拟操作，按时间倒序排列。')+pgLogs(),B('close','返回目录'));
+  if(k==='pgAgent'){V.close();V.open('flow');return V.refreshAgent()}
   if(!p)return;
   if(k==='pgDetail')return pgDetail(key);
-  if(p.plan)return;
+  if(p.plan||live)return;
   if(k==='pgTest'){
    const selected=$(dialog,'#pg-env').value;
    if(selected==='bad'&&!pgOn(key))conf(p).healthy=false;
@@ -735,10 +746,21 @@ function pgDetail(id,selection='',tested=false){
  $(el,'.pg-query').oninput=evt=>{hub.query=evt.target.value;$(el,'.pg-results').innerHTML=pgResults();save()};
  el.onclick=evt=>{const b=evt.target.closest('[data-a]');if(b&&el.contains(b))pgAction(b.dataset.a)};
  const tab=V.active?.(),target=node(requested)?.plugin||node(requested)?.solver||requested;
- const entry=target&&plugs.find(p=>p.id===target||p.key===target);
- if(entry&&tab?.k==='plugins'&&tab.id===requested&&!seenPluginTabs.has(tab)&&!dialog.open){
-  seenPluginTabs.add(tab);pgDetail(entry.id)
+ function openRequested(){
+  const entry=target&&plugs.find(p=>p.id===target||p.key===target);
+  if(entry&&tab?.k==='plugins'&&tab.id===requested&&!seenPluginTabs.has(tab)&&!dialog.open){
+   seenPluginTabs.add(tab);pgDetail(entry.id)
+  }
  }
-
+ if(live){
+  center=V.pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo,pgHint,pgDialog,dependencies,
+   update(cards,message){
+    plugs=[...cards,...builtins]
+    $(el,'.pg-sub').textContent=message
+    $(el,'.pg-results').innerHTML=pgResults()
+    openRequested()
+   }})
+  center.load()
+ }else openRequested()
 };
 })();

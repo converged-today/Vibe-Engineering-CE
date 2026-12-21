@@ -1,0 +1,60 @@
+{
+  "expected": {
+    "type": "cad.namedRegions",
+    "unit": "mm",
+    "project_id": "synthetic-cover",
+    "assembly_revision": "A1",
+    "instance_id": "front-01",
+    "object_id": "cover",
+    "design_revision": "D1",
+    "body_id": "solid-1",
+    "holes": [
+      {"hole_id": "H01", "center_mm": [0, 50, 3], "candidates": [[11, 12]]},
+      {"hole_id": "H02", "center_mm": [30, 40, 3], "candidates": [[21]]},
+      {"hole_id": "H03", "center_mm": [50, 0, 3], "candidates": [[31]]},
+      {"hole_id": "H04", "center_mm": [30, -40, 3], "candidates": [[41]]},
+      {"hole_id": "H05", "center_mm": [0, -50, 3], "candidates": [[51]]},
+      {"hole_id": "H06", "center_mm": [-30, -40, 3], "candidates": [[61]]},
+      {"hole_id": "H07", "center_mm": [-50, 0, 3], "candidates": [[71]]},
+      {"hole_id": "H08", "center_mm": [-30, 40, 3], "candidates": [[81]]}
+    ]
+  },
+  "mesh": {
+    "type": "cae.meshRevision",
+    "unit": "mm",
+    "expected_sha256": "eeb15047293fbde2c0e7c0b348a4f20978383c3395272d8e892437d09028d9f9",
+    "mesh_revision": "M1",
+    "element_type": "C3D10",
+    "sides": [
+      {"face": 11, "element": 111, "side": 1, "hole_center_mm": [0, 50, 3], "connectivity": [111, 112, 113, 114, 115, 116, 117, 118, 119, 120]},
+      {"face": 12, "element": 112, "side": 1, "hole_center_mm": [0, 50, 3], "connectivity": [113, 112, 123, 124, 116, 126, 127, 128, 129, 130]},
+      {"face": 21, "element": 121, "side": 2, "hole_center_mm": [30, 40, 3], "connectivity": [211, 212, 213, 214, 215, 216, 217, 218, 219, 220]},
+      {"face": 31, "element": 131, "side": 3, "hole_center_mm": [50, 0, 3], "connectivity": [311, 312, 313, 314, 315, 316, 317, 318, 319, 320]},
+      {"face": 41, "element": 141, "side": 4, "hole_center_mm": [30, -40, 3], "connectivity": [411, 412, 413, 414, 415, 416, 417, 418, 419, 420]},
+      {"face": 51, "element": 151, "side": 1, "hole_center_mm": [0, -50, 3], "connectivity": [511, 512, 513, 514, 515, 516, 517, 518, 519, 520]},
+      {"face": 61, "element": 161, "side": 2, "hole_center_mm": [-30, -40, 3], "connectivity": [611, 612, 613, 614, 615, 616, 617, 618, 619, 620]},
+      {"face": 71, "element": 171, "side": 3, "hole_center_mm": [-50, 0, 3], "connectivity": [711, 712, 713, 714, 715, 716, 717, 718, 719, 720]},
+      {"face": 81, "element": 181, "side": 4, "hole_center_mm": [-30, 40, 3], "connectivity": [811, 812, 813, 814, 815, 816, 817, 818, 819, 820]}
+    ]
+  },
+  "constraints": {
+    "type": "cae.boundarySet",
+    "unit": "mm",
+    "mesh_revision": "M1",
+    "mesh_sha256": "ca063aa24ea730ad7e7f1d6d39474789cfcb590a206f3628e3e2cde4bad8afb4",
+    "case_id": "mounted-8",
+    "revision": "B1",
+    "mode": "mounted_modal",
+    "supports": [
+      {"face": 11, "element": 111, "side": 1, "nodes": [111, 112, 113, 115, 116, 117], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 12, "element": 112, "side": 1, "nodes": [112, 113, 116, 123, 126, 127], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 21, "element": 121, "side": 2, "nodes": [211, 212, 214, 215, 218, 219], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 31, "element": 131, "side": 3, "nodes": [312, 313, 314, 316, 319, 320], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 41, "element": 141, "side": 4, "nodes": [411, 413, 414, 417, 418, 420], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 51, "element": 151, "side": 1, "nodes": [511, 512, 513, 515, 516, 517], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 61, "element": 161, "side": 2, "nodes": [611, 612, 614, 615, 618, 619], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 71, "element": 171, "side": 3, "nodes": [712, 713, 714, 716, 719, 720], "dofs": ["UX", "UY", "UZ"]},
+      {"face": 81, "element": 181, "side": 4, "nodes": [811, 813, 814, 817, 818, 820], "dofs": ["UX", "UY", "UZ"]}
+    ]
+  }
+}

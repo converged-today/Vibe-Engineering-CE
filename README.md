@@ -28,6 +28,8 @@ uv run --locked --no-dev vibe-ce-api --workspace ./workspace/preview
 
 内置的 4 个项目、5 个系统供演练。示例读数、队列和助手回复不能用于工程判断。真实计算需要另行配置本机服务、检查输入并确认运行。[开发指南](docs/development.md)列出原生改型、STEP 直接编辑和外部网格手动绑定的示例。
 
+如需接入本机 CLI、Skill 或 MCP，见[工程助手与插件](docs/development.md#工程助手与插件)。
+
 ## 许可与来源
 
 CE 使用 [AGPL-3.0-only](LICENSE)。V1 界面、示例和样式源自个人版原型，CE 接入了本机会话、工程备份和作业服务。保留 [Lucide 许可](frontend/public/Lucide-LICENSE.txt)。SolidCraft 由用户另行提供，保留原包许可和声明。示例输入见 [examples/personal-v1](examples/personal-v1)。

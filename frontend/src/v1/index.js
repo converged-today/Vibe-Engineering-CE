@@ -16,7 +16,9 @@ import './work.js'
 import './records.js'
 import './jobs.js'
 import './agent.js'
+import './plugin-center.js'
 import './library.js'
+import {assistantClient} from './assistant-client.js'
 import './cae.js'
 import './flow.js'
 import './revisions.js'
@@ -38,6 +40,7 @@ import {mountEvidence} from './evidence.tsx'
 const view = window.VE
 try {
   view.session = await openSession(view)
+  view.assist = assistantClient(view)
   view.recoveryDialog = recoveryDialog
   view.scheduler = connectScheduler(view)
   view.tickets = connectTickets(view)

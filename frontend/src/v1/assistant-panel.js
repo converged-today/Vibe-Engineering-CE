@@ -1,0 +1,380 @@
+// 会话只保存展示内容。服务选择、待处理请求、建议凭据和执行授权都留在当前窗口。
+function display(value) {
+  if (typeof value === 'string') return value
+  return JSON.stringify(value, (key, item) =>
+    /token|grant|secret|credential|authorization|password/i.test(key) ? undefined : item) || ''
+}
+
+function source(V, n) {
+  if (!n) return null
+  const s = V.s, key = n.vtCaeKey || s.cae?.[n.id]?.key, cfg = s.ceData?.configs?.[key]
+  const current = s.activeCase?.[n.id] || n.cases?.[0]?.id
+  const c = n.cases?.find(row => row.id === current)
+  const step = n.stepMesh || V.node(n.input)?.stepMesh
+  const mesh = step?.versions?.[step.selected]
+  const control = cfg?.nodes?.find(row => row.id === 'control' && !row.disabled)?.v
+  const readOnly = row => row?.historic || row?.readOnly || row?.frozen || row?.mappingIssue || row?.status === '待复核'
+  return {
+    node_id: n.id, name: n.name, type: n.type, kind: n.kind, revision: n.rev, snapshot: n.vtSnap,
+    case_id: current || 'default', caseName: c?.name, solver: c?.solver || n.solver,
+    mesh: cfg?.mesh ?? mesh?.mesh_id ?? n.mesh, meshDigest: mesh?.mesh?.blob_sha256,
+    nodeMesh: n.mesh, caseMesh:c?.mesh, inputVersion: n.inputVersion, configVersion: cfg?.version, modes: control?.modes,
+    blocked: !!(readOnly(n) || readOnly(c) || cfg?.remesh || current && !c ||
+      c && c !== n.cases[0] && !c.externalCase || control?.scope === '频率区间')
+  }
+}
+
+// 保存点恢复后，JSON 属性顺序可能不同。
+function sameOrigin(origin, current) {
+  return !!current && Object.keys({...origin,...current}).every(k => origin[k] === current[k])
+}
+
+function summary(x) {
+  const config = [x.solver, x.configVersion != null && 'D' + x.configVersion,
+    x.inputVersion != null && '输入版本 ' + x.inputVersion, x.modes && x.modes + ' 阶'].filter(Boolean)
+  return [
+    [x.name, x.node_id, x.type, x.kind].filter(Boolean).join(' · '),
+    '修订 ' + (x.revision || '未附') + (x.snapshot ? ' · ' + x.snapshot : ''),
+    '工况 ' + [x.case_id, x.caseName].filter(Boolean).join(' · '),
+    '网格 ' + (x.mesh || '未附') + (x.meshDigest ? ' · ' + x.meshDigest : ''),
+    '配置摘要 ' + (config.join(' · ') || '未附')
+  ].join('\n')
+}
+
+export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () => true) {
+  const {esc: E, button: B, modal: M, close: closeDialog, toast} = V
+  const available = () => !!V.assist?.available()
+  const request = (op, body) => V.assist.request(op, body)
+  const context = () => ({scope: V.assist.scope(), messages: V.s.messages, state: V.s})
+  const same = x => x && V.s === x.state && V.s.messages === x.messages && x.scope === V.assist?.scope()
+  const selected = () => source(V, V.node(V.s.selected))
+  const matches = x => same(x) && sameOrigin(x.origin, selected())
+  const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
+  const local = () => visible() && !V.active()?.vtLook && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
+  let service, pending, plan
+  const online = () => same(service)
+  const busy = () => same(pending)
+  const save = () => { V.save(); render() }
+
+  function services() {
+    const x = context()
+    M('选择助手服务', note('仅在确认外发后调用 CLI。') +
+      '<div id="cliList">正在读取当前工程的服务…</div>' +
+      B('plugins:CLI', '插件与集成', 'puzzle', 've-q') +
+      '<button class="ve-q" id="cliOffline">使用离线规则演示</button>', async body => {
+      body.querySelector('#cliOffline').onclick = () => {
+        reset()
+        closeDialog()
+        render()
+      }
+      const list = body.querySelector('#cliList')
+      try {
+        const {plugins} = await request('list')
+        if (!same(x) || !body.isConnected) return
+        const choices = plugins.filter(p => p.enabled && p.tested !== false && p.manifest?.kind === 'cli' && p.id && p.digest).sort((a,b)=>Number(!!b.default)-Number(!!a.default))
+        list.innerHTML = choices.map(p => '<button class="ve-q">' + E(p.manifest.name || p.id) +
+          (p.default ? ' · 默认' : '') + '</button>').join('') || note('当前工程没有就绪的 CLI。请在插件中心测试并启用，服务重启后需重新测试。')
+        list.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
+          if (!same(x) || !body.isConnected) return
+          const {id, digest, manifest} = choices[i]
+          reset()
+          dropDemo()
+          service = {...x, id, digest, name: manifest.name || id}
+          closeDialog()
+          render()
+        })
+      } catch (error) {
+        if (same(x)) list.textContent = error.message
+      }
+    })
+  }
+
+  function preview(question) {
+    if (busy() || plan) return toast('请先结束当前请求或撤回授权。')
+    if (!online() || !available() || !local()) return toast('CLI 不可用，请切换到工作区或离线规则。')
+    const origin = selected()
+    if (!origin) return toast('请先选择工程对象。')
+    const x = {...service, origin, question, request_id: crypto.randomUUID()}
+    M('确认外发范围', note('CLI 服务 · ' + x.name + '（' + x.id + '）\n服务摘要 ' + x.digest + '\n问题\n' + question) +
+      '<p>选中对象的 ID、类型、修订、工况、网格与配置摘要</p>' + note(summary(origin)) +
+      '<p>仅本次只读咨询。不会附带工程记忆、历史会话、模型文件或日志。写入须单独授权。</p>' +
+      '<div class="ve-act">' + B('close','取消','','btn') +
+      '<button class="primary" id="cliConfirm">确认发送</button></div>', body => {
+        body.querySelector('#cliConfirm').onclick = () => {
+          if (!body.isConnected || busy() || plan || !matches(x) || !local() ||
+              service?.digest !== x.digest || service.id !== x.id) return toast('来源已变化，请重新提问。')
+          closeDialog()
+          return ask(x)
+        }
+      })
+  }
+
+  async function ask(x) {
+    pending = x
+    const {id, digest, request_id, question, origin} = x
+    const {node_id, case_id} = origin
+    const ctx = [x.name, origin.name, origin.revision, origin.caseName].filter(Boolean).join(' · ')
+    try {
+      if (!await V.session.flush()) throw Error('工程保存失败，未外发。')
+      if (pending !== x || !same(x)) return
+      if (!matches(x) || !local() || !available()) throw Error('来源已变化，未外发。')
+      x.sent = true
+      x.messages.push({user:true, text:question, ctx, origin, request_id})
+      V.s.chatDraft = ''
+      save()
+      const {text, reference, proposal} = await request('ask', {
+        id, digest, request_id, question, node_id, case_id, confirmed:true
+      })
+      if (pending !== x || !same(x)) return
+      if (typeof text !== 'string' || !reference || reference.node_id != null && reference.node_id !== node_id ||
+          reference.case_id != null && reference.case_id !== case_id ||
+          reference.system_id != null && reference.system_id !== V.sys() ||
+          reference.rev != null && reference.rev !== (origin.revision ?? '')) {
+        throw Error('回答引用与提问来源不符，已忽略。')
+      }
+      const message = {ctx, text, origin, request_id, reference:display(reference), serviceId:id, serviceDigest:digest}
+      if (proposal) {
+        const {token, before, after, evidence} = proposal
+        const valid = matches(x) && online() && local() && !x.detached && !origin.blocked &&
+          origin.type === 'analysis' && origin.kind === '模态分析' && proposal.node_id === node_id &&
+          proposal.case_id === case_id && token && Number.isSafeInteger(before) && before > 0 &&
+          Number.isSafeInteger(after) && after > 0 && after <= 24 && after !== before && display(evidence) &&
+          (proposal.revision == null || proposal.revision === origin.revision) &&
+          (proposal.version == null || proposal.version === origin.configVersion) &&
+          (proposal.mesh == null || proposal.mesh === (origin.mesh || '')) &&
+          (origin.modes == null || Number(origin.modes) === before)
+        message.evidence = display(evidence)
+        if (valid) {
+          message.text += '\n提取阶数 ' + before + ' → ' + after + ' 阶。原运行保留，新设置待验证。'
+          plan = {...x, token, before, after, phase:'review'}
+        } else message.text += '\n建议已阻断。请人工核对模态目标、工况、映射与版本后再提问。'
+      }
+      x.messages.push(message)
+      V.save()
+    } catch (error) {
+      if (pending === x && same(x)) toast('CLI 咨询失败 · ' + error.message)
+    } finally {
+      if (pending === x) {
+        pending = undefined
+        if (same(x)) render()
+      }
+    }
+  }
+
+  async function cancel() {
+    if (!busy()) return
+    const x = pending
+    pending = undefined
+    render()
+    if (!x.sent) return
+    try {
+      const result = await request('cancel', {request_id:x.request_id})
+      if (same(x)) toast(result?.cancelled === false ? '已忽略后续回答，执行端未确认取消。' : '已取消本次咨询，作业不受影响。')
+    } catch (error) {
+      if (same(x)) toast('已忽略后续回答，取消回执待核对 · ' + error.message)
+    }
+  }
+
+  function reference(i) {
+    const m = V.s.messages[i], origin = m?.origin
+    if (!origin) return
+    const valid = () => sameOrigin(origin, source(V, V.node(origin.node_id)))
+    M('提问时的引用', note(summary(origin)) +
+      (m.serviceId ? note('CLI ' + m.serviceId + '\n服务摘要 ' + m.serviceDigest) : '') +
+      note('请求号 ' + m.request_id) +
+      (m.reference ? note(m.reference) : '') + (m.evidence ? note('证据\n' + m.evidence) : '') +
+      (valid() ? '<div class="ve-act"><button id="cliLocate" class="primary">定位原对象</button></div>' :
+        note('对象缺失或版本、工况已变化，仅显示当时的引用。')), body => {
+        const locate = body.querySelector('#cliLocate')
+        if (locate) locate.onclick = () => {
+          if (V.s.messages[i] !== m || !valid()) return toast('原引用已变化。')
+          closeDialog()
+          V.selectTarget(origin.node_id)
+        }
+      })
+  }
+
+  // 切焦点时先在本地封住后续步骤。即使 grant 的回执晚到，也不再执行 apply。
+  async function release(x) {
+    if (!x?.grant || V.assist?.scope() !== x.scope) return
+    try { await request('revoke', {grant:x.grant}) }
+    catch { if (same(x)) toast('本地授权已清除，服务撤回回执待核对。作业不受影响。') }
+  }
+
+  function deauthorize() {
+    if (pending) pending.detached = true
+    const x = plan
+    plan = undefined
+    clearTimeout(x?.timer)
+    return release(x)
+  }
+
+  function reset() {
+    if (busy()) void cancel()
+    service = undefined
+    void deauthorize()
+  }
+
+  function check(x) {
+    if (!x || x !== plan) return false
+    if (available() && local() && matches(x)) return true
+    void deauthorize()
+    render()
+    toast('对象、工况、映射、网格或配置已变化。旧建议失效，请重新核对。')
+    return false
+  }
+
+  async function authorize(continuous) {
+    const x = plan
+    if (!check(x) || x.phase !== 'review') return
+    x.phase = 'granting'
+    render()
+    try {
+      const {grant} = await request('grant', {token:x.token})
+      if (!grant) throw Error('未获得有效授权。')
+      x.grant = grant
+      if (x !== plan) return release(x)
+      if (!check(x)) return
+      x.phase = 'ready'
+      if (continuous) x.timer = setTimeout(() => apply(x), 3000)
+      render()
+    } catch (error) {
+      if (plan !== x) return
+      plan = undefined
+      render()
+      toast('授权失败 · ' + error.message)
+    }
+  }
+
+  async function apply(x) {
+    if (!check(x) || !['ready','retry'].includes(x.phase)) return
+    clearTimeout(x.timer)
+    x.timer = undefined
+    const prior = x.phase
+    x.phase = 'saving'
+    render()
+    try {
+      if (!await V.session.flush()) throw Error('保存失败，未发送应用请求。')
+      if (!check(x)) return
+      x.phase = 'applying'
+      x.command ??= crypto.randomUUID()
+      render()
+      const receipt = await request('apply', {grant:x.grant, request_id:x.command})
+      const recovered = prior === 'retry' && receipt.recovered === true
+      if (!Number.isSafeInteger(receipt.revision) ||
+          !recovered && (receipt.before !== x.before || receipt.after !== x.after) ||
+          receipt.message_id != null && receipt.message_id !== x.request_id ||
+          receipt.node_id != null && receipt.node_id !== x.origin.node_id ||
+          receipt.case_id != null && receipt.case_id !== x.origin.case_id)
+        throw Error('应用回执不匹配。')
+      if (!same(x)) return
+      if (plan === x) plan = undefined
+      // SessionPatch 已推进服务端版本。不能再把前端的旧状态入队保存。
+      window.location.reload()
+    } catch (error) {
+      if (plan !== x) return
+      x.phase = x.phase === 'saving' ? prior : 'retry'
+      render()
+      toast(error.message)
+    }
+  }
+
+  function controls() {
+    if (busy()) return B('cliCancel','取消咨询','x','ve-q')
+    if (!plan || !same(plan)) return ''
+    const {phase, timer, command, origin, before, after} = plan
+    if (!matches(plan) && phase !== 'applying') {
+      void deauthorize()
+      return note('来源已变化，旧建议失效。请核对工况、网格与设置后重新提问。')
+    }
+    const target = [origin.name, origin.node_id, origin.case_id, origin.revision].filter(Boolean).join(' · ')
+    const status = {
+      review:'仅修改本工况的模态阶数，不求解，不改其他工况或总成。',
+      granting:'正在请求授权…', ready:timer ? '3 秒后自动应用本次建议。' : '已授权，等待应用。',
+      saving:'正在保存工程…', applying:'正在应用并回读…',
+      retry:'回执待核对 · ' + command + '。重送复用原请求号。'
+    }
+    return note(target + '\n提取阶数 ' + before + ' → ' + after + ' 阶\n' + status[phase]) +
+      (phase === 'review' ? B('cliGrant','逐步授权','shield-check','ve-q') +
+        B('cliContinuous','授权并连续应用','arrow-up-right','ve-q') : '') +
+      (phase === 'ready' && timer ? B('cliPause','暂停后续操作','pause','ve-q') : '') +
+      (phase === 'ready' && !timer || phase === 'retry' ? B('cliApply',phase === 'retry' ? '重送原请求' : '应用阶数设置','check','ve-q') : '') +
+      B('cliRevoke',phase === 'review' ? '放弃建议' : '撤回授权 · 不影响作业','x','ve-q')
+  }
+
+  function memory(recall = false) {
+    if (!available()) return offlineMemory()
+    const x = context(), origin = selected()
+    const terms = [origin?.node_id, origin?.type, origin?.name, origin?.kind, origin?.caseName,
+      origin?.case_id !== 'default' && origin?.case_id].filter(Boolean)
+    M(recall ? '召回工程记忆' : '工程记忆',
+      note('仅在本工程查看，不会自动外发。按对象 ID、名称、类型或工况完整匹配。') +
+      '<div class="ve-act">' +
+      (recall ? B('memory','管理条目','notebook-pen','btn') :
+        B('cliLegacy','离线约定','','btn') + B('cliRecall','按当前对象召回','history','btn') +
+        '<button class="primary" id="cliAdd">新增记忆</button>') +
+      '</div><div id="cliItems">正在读取…</div>', async body => {
+        const list = body.querySelector('#cliItems')
+        if (!recall) body.querySelector('#cliAdd').onclick = () => edit(x, {condition:origin?.node_id || '', revision:0})
+        try {
+          const {items} = await request(recall?'recall':'memories')
+          if (!body.isConnected || !same(x)) return
+          const rows = recall ? items.filter(item => item.active && terms.includes(item.condition.trim())) : items
+          list.innerHTML = rows.map(item =>
+            '<h3>' + E(item.title) + ' · ' + (item.active ? '已确认' : '已停用') + '</h3>' +
+            note('条件 ' + item.condition + ' · 修订 ' + item.revision + '\n' + item.content + '\n证据 ' + item.evidence) +
+            (recall ? '' : '<button class="ve-q">编辑记忆</button>')).join('') ||
+            note(recall ? '没有适用于当前对象的已确认记忆。' : '暂无工程记忆。')
+          list.querySelectorAll('button').forEach((button, i) => button.onclick = () => edit(x, rows[i]))
+        } catch (error) {
+          if (same(x)) list.textContent = error.message
+        }
+      })
+  }
+
+  function edit(x, item) {
+    if (!same(x)) return
+    const fields = {title:'标题', condition:'适用条件（对象 ID、名称、类型或工况）', evidence:'来源与证据', content:'经验内容'}
+    M('编辑工程记忆', Object.entries(fields).map(([key, label]) =>
+      '<label class="ve-field">' + label + '<textarea rows="' + (key === 'content' ? 4 : 1) +
+      '" name="' + key + '">' + E(item[key]) + '</textarea></label>').join('') +
+      '<div class="ve-act">' + B('memory','取消','','btn') +
+      (item.active ? '<button class="btn" id="cliDisable">停用原条目</button>' : '') +
+      '<button class="primary" id="cliSave">确认并启用</button></div>', body => {
+        let saving = false
+        async function submit(active) {
+          if (saving || !same(x) || !body.isConnected) return
+          const payload = {revision:item.revision, active}
+          if (item.id) payload.id = item.id
+          for (const key of Object.keys(fields)) {
+            payload[key] = active ? body.querySelector('[name=' + key + ']').value.trim() : item[key]
+            if (!payload[key]) return toast('请填写' + fields[key])
+          }
+          saving = true
+          try {
+            await request('remember', payload)
+            if (body.isConnected && same(x)) memory()
+          } catch (error) {
+            if (same(x)) toast(error.message)
+          } finally { saving = false }
+        }
+        body.querySelector('#cliSave').onclick = () => submit(true)
+        if (item.active) body.querySelector('#cliDisable').onclick = () => submit(false)
+      })
+  }
+
+  Object.assign(V.actions, {
+    cliServices: services, cliReference: reference, cliCancel: cancel,
+    cliGrant: () => authorize(false), cliContinuous: () => authorize(true),
+    cliApply: () => apply(plan), cliRevoke: () => { void deauthorize(); render() },
+    cliPause: () => {
+      if (!plan?.timer) return
+      clearTimeout(plan.timer)
+      plan.timer = undefined
+      render()
+    },
+    cliRecall: () => memory(true), cliLegacy: offlineMemory
+  })
+  return {available, online, controls, preview, deauthorize, reset,
+    memory: () => memory(), name: () => service?.name, authorized: () => !!plan?.grant}
+}

@@ -1,0 +1,458 @@
+"""第 07 章。插件安装、工程启用、单次外发与动作授权分别核验。"""
+
+import json
+import secrets
+import threading
+import time
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from typing import Any
+
+from ..application.session import MissingReceipt, SessionCommand, SessionService
+from .actions import apply_modes, propose
+from .coverage import inspect_coverage
+from .journal import Journal, Memory
+from .registry import PluginRegistry
+from .runtime import Runtime
+
+Data = dict[str, Any]
+Plugin = tuple[str, str, str]
+
+
+def fingerprint(value: object) -> str:
+    return sha256(
+        json.dumps(value, sort_keys=True, allow_nan=False).encode()
+    ).hexdigest()
+
+
+@dataclass(frozen=True)
+class Context:
+    scope: str
+    project: str
+    system: str
+    revision: int
+    state: Data
+
+    @property
+    def key(self) -> str:
+        return fingerprint([self.scope, self.system])
+
+    def target(self, node_id: str, case_id: str) -> Data:
+        current = self.state["states"][self.system]
+        node: Data | None = next(
+            (n for n in current["nodes"] if n["id"] == node_id), None
+        )
+        if node is None:
+            raise ValueError("请重新选择工程对象。")
+        cases = node.get("cases") or []
+        selected = current.get("activeCase", {}).get(node_id) or (
+            cases[0]["id"] if cases else "default"
+        )
+        if selected != case_id:
+            raise ValueError("工况已切换，请重新确认。")
+        return node
+
+
+@dataclass(frozen=True)
+class Plan:
+    plugin: Plugin
+    key: str
+    node: str
+    case: str
+    preview: Data
+    expires: float
+    message: str
+
+
+class Host:
+    def __init__(
+        self, root: Path, workspace: Path, commands: dict[str, list[str]] | None
+    ) -> None:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.registry = PluginRegistry(root)
+        try:
+            self.runtime = Runtime(commands or {})
+            self.configured = commands is not None
+        except ValueError:
+            self.runtime = Runtime({})
+            self.configured = False
+        self.journal = Journal(root)
+        self.sessions = SessionService(workspace)
+        self.lock = threading.RLock()
+        self.tested: set[Plugin] = set()
+        self.plans: dict[str, Plan] = {}
+        self.grants: dict[str, Plan] = {}
+        self.pending: dict[str, Plugin] = {}
+
+    def context(self, project: str, catalog: str, system: str) -> Context:
+        snap = self.sessions.snapshot()
+        state = snap.state
+        if (
+            snap.project_id != project
+            or not isinstance(state, dict)
+            or system not in state["states"]
+            or not any(row[:2] == [system, catalog] for row in state["systems"])
+        ):
+            raise ValueError("工程或系统已切换，请重新打开。")
+        return Context(
+            fingerprint([project, catalog]), project, system, snap.revision, state
+        )
+
+    def _list(self, scope: str) -> Data:
+        plugins = self.registry.list(scope)
+        defaults = self.journal.defaults(scope)
+        for item in plugins:
+            ref = (item["id"], item["digest"])
+            item["default"] = item["enabled"] and ref in defaults
+            item["tested"] = (scope, *ref) in self.tested
+        return {"plugins": plugins, "activity": self.journal.recent(scope)}
+
+    def _invalidate(self, plugin: Plugin) -> None:
+        self.tested.discard(plugin)
+        self.journal.select(*plugin)
+        for store in (self.plans, self.grants):
+            for token, plan in list(store.items()):
+                if plan.plugin == plugin:
+                    del store[token]
+        for request, ref in list(self.pending.items()):
+            if ref == plugin:
+                del self.pending[request]
+                self.runtime.cancel(request)
+
+    def _method(self, plugin: Plugin, manifest: Data) -> str:
+        return self.registry.read_file(
+            plugin[1], plugin[2], manifest.get("entry", "SKILL.md")
+        ).decode("utf-8")
+
+    def _probe(self, plugin: Plugin, manifest: Data) -> Data:
+        kind = manifest["kind"]
+        if manifest["network"] or set(manifest["permissions"]) - {
+            "read.selectedInputs",
+            "write.ownOutput",
+        }:
+            raise ValueError("当前适配器不提供网络或额外权限。")
+        if kind == "skill":
+            if (
+                manifest["capabilities"] != ["read.method"]
+                or manifest["permissions"]
+                or not self._method(plugin, manifest).strip()
+            ):
+                raise ValueError("方法说明为空或申请了额外权限。")
+        elif kind == "engineering":
+            ports = {
+                p["name"]: p["type"]
+                for p in manifest["inputs"]
+                if p.get("required") is True
+            }
+            if (
+                len(manifest["inputs"]) != 3
+                or ports
+                != {
+                    "expected": "cad.namedRegions",
+                    "mesh": "cae.meshRevision",
+                    "constraints": "cae.boundarySet",
+                }
+                or manifest["outputs"]
+                != [
+                    {"name": "coverage", "type": "engineering.checkResult", "unit": "1"}
+                ]
+                or manifest["capabilities"] != ["inspect.supportCoverage"]
+                or "read.selectedInputs" not in manifest["permissions"]
+            ):
+                raise ValueError("仅支持已声明的安装孔只读检查。")
+        else:
+            if set(manifest["permissions"]) != {"read.selectedInputs"}:
+                raise ValueError("请核对 CLI 或 MCP 的只读权限。")
+            if not self.configured:
+                raise ValueError("本机 commands.json 无效，请核对配置并重启服务。")
+            result = self.runtime.probe(manifest)
+            if not result.get("logged_in"):
+                raise ValueError("请先在本机完成工具登录。")
+            return result
+        return {
+            "version": manifest["version"],
+            "capabilities": manifest["capabilities"],
+            "logged_in": True,
+        }
+
+    def _manage(self, scope: str, op: str, data: Data) -> Data:
+        plugin = (scope, data["id"], data["digest"])
+        _, name, digest = plugin
+        if op == "probe":
+            with self.lock:
+                item = next(
+                    (
+                        p
+                        for p in self.registry.list(scope)
+                        if (p["id"], p["digest"]) == (name, digest)
+                    ),
+                    None,
+                )
+                if not item:
+                    raise ValueError("未找到此版本。")
+            result = self._probe(plugin, item["manifest"])
+            with self.lock:
+                self.tested.add(plugin)
+            return result
+        with self.lock:
+            if op == "enable":
+                if plugin not in self.tested:
+                    raise ValueError("请先在当前工程测试此版本。")
+                old = [
+                    i["digest"]
+                    for i in self.registry.list(scope)
+                    if i["id"] == name and i["enabled"] and i["digest"] != digest
+                ]
+                result = self.registry.enable(*plugin)
+                for previous in old:
+                    self._invalidate((scope, name, previous))
+                return result
+            if op == "uninstall":
+                if any(ref[1:] == plugin[1:] for ref in self.pending.values()):
+                    raise ValueError("仍有调用使用该版本。")
+                result = self.registry.uninstall(name, digest)
+                self.tested = {p for p in self.tested if p[1:] != plugin[1:]}
+                return result
+            manifest = self.registry.require(*plugin)
+            if op == "disable":
+                result = self.registry.disable(scope, name)
+                self._invalidate(plugin)
+                return result
+            if op == "default":
+                self.journal.select(*plugin, manifest["kind"])
+                return {"id": name, "digest": digest}
+        raise ValueError("不支持此操作。")
+
+    def _ask(
+        self, ctx: Context, plugin: Plugin, manifest: Data, data: Data, request: str
+    ) -> Data:
+        if manifest["kind"] != "cli":
+            raise ValueError("请选择 CLI。")
+        node_id, case_id = data["node_id"], data["case_id"]
+        node = ctx.target(node_id, case_id)
+        summary: dict[str, str] = {}
+        for field in ("rev", "type", "kind"):
+            value = node.get(field, "")
+            if not isinstance(value, str) or len(value) > 100:
+                raise ValueError("选定对象的类型或修订无效。")
+            summary[field] = value
+        summary["evidence"] = fingerprint(node)
+        case: Data = next((c for c in node.get("cases", []) if c["id"] == case_id), {})
+        if any(
+            item.get("mappingIssue") or item.get("status") == "待复核"
+            for item in (node, case)
+        ):
+            summary["mapping"] = "映射有歧义，需人工复核"
+        if node.get("kind") == "模态分析":
+            current = ctx.state["states"][ctx.system]
+            key = current.get("cae", {}).get(node_id, {}).get("key")
+            cfg = current.get("ceData", {}).get("configs", {}).get(key, {})
+            count = next(
+                (
+                    v.get("v", {}).get("modes")
+                    for v in cfg.get("nodes", [])
+                    if v.get("uid") == "control"
+                ),
+                None,
+            )
+            if type(count) is int:
+                summary["modes"] = str(count)
+            if cfg.get("mesh"):
+                summary["mesh_digest"] = fingerprint(cfg["mesh"])
+            summary["evidence"] = fingerprint([node, cfg])
+        payload = {
+            "question": data["question"],
+            "node_id": node_id,
+            "case_id": case_id,
+            "context": summary,
+        }
+        answer = self.runtime.ask(manifest, payload, request)
+        reference = {
+            **summary,
+            "node_id": node_id,
+            "case_id": case_id,
+            "system_id": ctx.system,
+            "revision": ctx.revision,
+        }
+        result: Data = {"text": answer["text"], "reference": reference}
+        suggestion = answer.get("proposal")
+        if suggestion:
+            if (suggestion["node_id"], suggestion["case_id"]) != (node_id, case_id):
+                raise ValueError("助手建议超出当前对象或工况。")
+            try:
+                preview = propose(
+                    ctx.state, ctx.system, node_id, case_id, suggestion["modes"]
+                )
+            except ValueError as err:
+                result["text"] += "\n未生成操作建议。" + str(err)
+                return result
+            token = secrets.token_urlsafe()
+            with self.lock:
+                if self.pending.get(request) != plugin:
+                    raise ValueError("已取消本次咨询。")
+                self._expire_plans()
+                self.plans[token] = Plan(
+                    plugin,
+                    ctx.key,
+                    node_id,
+                    case_id,
+                    preview,
+                    time.monotonic() + 300,
+                    data["request_id"],
+                )
+            result["proposal"] = {
+                **preview,
+                "token": token,
+                "node_id": node_id,
+                "case_id": case_id,
+            }
+        return result
+
+    def _invoke(self, plugin: Plugin, manifest: Data, data: Data, request: str) -> Data:
+        tool, args = data["tool"], data["arguments"]
+        if tool not in manifest["capabilities"]:
+            raise ValueError("未声明此操作。")
+        kind = manifest["kind"]
+        if kind == "skill" and tool == "read.method" and not args:
+            return {"text": self._method(plugin, manifest)}
+        if kind == "mcp":
+            return self.runtime.call(manifest, tool, args, request)
+        if kind == "engineering" and tool == "inspect.supportCoverage":
+            return {
+                **inspect_coverage(args),
+                "plugin_id": plugin[1],
+                "plugin_digest": plugin[2],
+                "plugin_version": manifest["version"],
+            }
+        raise ValueError("此操作不在插件授权范围。")
+
+    def _call(self, ctx: Context, op: str, data: Data) -> Data:
+        plugin = (ctx.scope, data["id"], data["digest"])
+        request = fingerprint([ctx.key, data["request_id"]])
+        with self.lock:
+            manifest = self.registry.require(*plugin)
+            if plugin not in self.tested:
+                raise ValueError("请在当前服务重新测试该插件。")
+            fresh, _ = self.journal.reserve(
+                ctx.key, data["request_id"], fingerprint([op, data])
+            )
+            if not fresh:
+                raise ValueError("该调用已登记，请核对最近活动，不会重复执行。")
+            self.pending[request] = plugin
+        try:
+            result = (
+                self._ask(ctx, plugin, manifest, data, request)
+                if op == "ask"
+                else self._invoke(plugin, manifest, data, request)
+            )
+            with self.lock:
+                if self.pending.get(request) != plugin:
+                    raise ValueError("调用已取消或插件已停用。")
+                self.registry.require(*plugin)
+            return result
+        finally:
+            with self.lock:
+                self.pending.pop(request, None)
+
+    def _expire_plans(self) -> None:
+        for store in (self.plans, self.grants):
+            for key, item in list(store.items()):
+                if item.expires <= time.monotonic():
+                    del store[key]
+
+    def _action(self, ctx: Context, op: str, data: Data) -> Data:
+        # 模型不能创设权限。计划和授权仅在本进程生效，写入回执由工程事务持久化。
+        self._expire_plans()
+        if op == "apply":
+            request = data["request_id"]
+            fresh, old = self.journal.reserve(ctx.key, request, fingerprint([op, data]))
+            command_id = "agent-" + fingerprint([ctx.key, request])
+            if not fresh:
+                try:
+                    receipt = self.sessions.receipt(command_id, ctx.project)
+                except MissingReceipt as exc:
+                    raise ValueError("没有成功回执，请核对工程后重新授权。") from exc
+                if old and old["revision"] == receipt.revision:
+                    return old
+                return {"revision": receipt.revision, "recovered": True}
+        store = self.plans if op == "grant" else self.grants
+        key = data["token" if op == "grant" else "grant"]
+        plan = store.get(key)
+        if not plan or plan.key != ctx.key:
+            raise ValueError("授权已失效或与当前系统不匹配。")
+        del store[key]
+        if op == "revoke":
+            return {"revoked": True}
+        self.registry.require(*plan.plugin)
+        ctx.target(plan.node, plan.case)
+        preview = plan.preview
+        args = (ctx.state, ctx.system, plan.node, plan.case, preview["after"])
+        if op == "grant":
+            if propose(*args)["evidence"] != preview["evidence"]:
+                raise ValueError("建议所依据的输入已变更。")
+            grant = secrets.token_urlsafe()
+            self.grants[grant] = plan
+            return {"grant": grant}
+        updated = apply_modes(*args, preview["evidence"])
+        patch = {
+            "expected_revision": ctx.revision,
+            "states": {ctx.system: updated["states"][ctx.system]},
+        }
+        command = SessionCommand.parse(
+            "PATCH", bytearray(json.dumps(patch, ensure_ascii=False), "utf-8")
+        )
+        revision, _ = self.sessions.execute(command, command_id, ctx.project)
+        result = {
+            **preview,
+            "revision": revision,
+            "message_id": plan.message,
+            "node_id": plan.node,
+            "case_id": plan.case,
+        }
+        self.journal.finish(ctx.key, request, result)
+        return result
+
+    def run(self, ctx: Context, op: str, data: Data) -> Data:
+        scope = ctx.scope
+        if op == "list":
+            with self.lock:
+                return self._list(scope)
+        if op == "preview":
+            return self.registry.preview(data["source"])
+        if op == "memories":
+            return {"items": self.journal.memories(scope, False)}
+        result: Data
+        name = data.get("id", "")
+        detail = data.get("request_id", "")
+        try:
+            if op == "recall":
+                result = {"items": self.journal.memories(scope, True)}
+            elif op == "remember":
+                result = self.journal.remember(scope, Memory.model_validate(data))
+                name = result["id"]
+                detail = "已确认" if result["active"] else "已停用"
+            elif op == "install":
+                with self.lock:
+                    result = self.registry.install(data["source"], data["digest"])
+                    name = result["id"]
+            elif op in ("grant", "revoke", "apply"):
+                with self.lock:
+                    result = self._action(ctx, op, data)
+                    if op == "apply" and "before" in result:
+                        detail = f"{detail} · {result['node_id']} / {result['case_id']} · {result['before']} → {result['after']} 阶 · 保存点 {result['revision']}"
+            elif op in ("invoke", "ask"):
+                result = self._call(ctx, op, data)
+            elif op == "cancel":
+                with self.lock:
+                    key = fingerprint([ctx.key, data["request_id"]])
+                    if not self.pending.pop(key, None):
+                        raise ValueError("没有可取消的调用。")
+                    result = {"cancelled": self.runtime.cancel(key)}
+            else:
+                result = self._manage(scope, op, data)
+        except Exception:
+            self.journal.record(scope, name, op, "失败", detail)
+            raise
+        self.journal.record(scope, name, op, "成功", detail)
+        return result

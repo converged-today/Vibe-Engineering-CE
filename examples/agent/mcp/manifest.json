@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "example.mcp",
+  "name": "本机资料查询 MCP 示例",
+  "version": "1.0.0",
+  "kind": "mcp",
+  "capabilities": ["lookup"],
+  "permissions": ["read.selectedInputs"],
+  "network": false,
+  "inputs": [],
+  "outputs": [],
+  "tools": [{"name": "lookup", "unit": "1"}],
+  "timeout_ms": 10000
+}

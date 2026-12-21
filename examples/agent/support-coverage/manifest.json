@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "name": "前端盖安装孔支承检查",
+  "id": "example.support-coverage",
+  "version": "1.0.0",
+  "kind": "engineering",
+  "capabilities": ["inspect.supportCoverage"],
+  "inputs": [
+    {"name": "expected", "type": "cad.namedRegions", "required": true},
+    {"name": "mesh", "type": "cae.meshRevision", "required": true},
+    {"name": "constraints", "type": "cae.boundarySet", "required": true}
+  ],
+  "outputs": [
+    {"name": "coverage", "type": "engineering.checkResult", "unit": "1"}
+  ],
+  "permissions": ["read.selectedInputs", "write.ownOutput"],
+  "network": false
+}

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "name": "安装孔支承复核方法",
+  "id": "example.method",
+  "version": "1.0.0",
+  "kind": "skill",
+  "entry": "SKILL.md",
+  "permissions": [],
+  "capabilities": ["read.method"],
+  "inputs": [],
+  "outputs": [],
+  "network": false
+}

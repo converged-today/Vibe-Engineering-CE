@@ -12,6 +12,7 @@ def serve(
     workspace: Path,
     *,
     port: int,
+    agent_home: Path | None = None,
     modal_archive: Path | None = None,
     design_base: Path | None = None,
     web_dist: Path | None = None,
@@ -23,6 +24,7 @@ def serve(
     uvicorn.run(
         create_app(
             workspace,
+            agent_home=agent_home,
             modal_archive=modal_archive,
             design_base=design_base,
             web_dist=web_dist,
@@ -66,6 +68,9 @@ def main() -> None:
     )
     parser.add_argument("--web-dist", type=Path, help="指定已构建工作台的独立静态目录")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--agent-home", type=Path, help="独立的本机插件、授权配置与工程记忆目录"
+    )
     args = parser.parse_args()
     if args.gmsh_env and not args.gmsh_env.is_dir():
         parser.error("找不到 Gmsh 环境目录")
@@ -87,7 +92,8 @@ def main() -> None:
     ):
         parser.error("请指定完整的 personal-v1 目录")
     if (
-        args.design_base
+        args.agent_home
+        or args.design_base
         or args.web_dist
         or args.personal_kit
         or args.ccx
@@ -99,6 +105,7 @@ def main() -> None:
             modal_archive=args.modal_archive,
             design_base=args.design_base,
             web_dist=args.web_dist,
+            **({"agent_home": args.agent_home} if args.agent_home else {}),
             **({"personal_kit": args.personal_kit} if args.personal_kit else {}),
             **({"gmsh": args.gmsh_env} if args.gmsh_env else {}),
             **({"solver": args.ccx, "deck": args.modal_deck} if args.ccx else {}),
