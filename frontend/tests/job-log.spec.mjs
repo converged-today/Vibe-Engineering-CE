@@ -179,10 +179,14 @@ test('AC-042 同文提醒只出现一次，跨页定位首次和末次，重新�
   await row.getByText('末次 · 第 102 行').click()
   await expect(log.locator('[data-log-hit]')).toHaveAttribute('data-log-line','102')
   await log.locator('summary').click()
-  await expect(row).not.toBeVisible()
+  // details 收起后子节点立即不可见，需等异步 toggle 完成清理，再验证重开。
+  await expect(log.locator('[data-log-tools]')).toHaveJSProperty('hidden',true)
   await log.locator('summary').click()
+  await expect.poll(()=>logs).toEqual(['latest',1,3,'latest'].map(n=>detail(failed)+'/log/pages/'+n))
+  await expect(row).toBeVisible()
+  await expect(row).toHaveCount(1)
   await expect(row).toContainText('21 次')
-  expect(logs).toEqual(['latest',1,3,'latest'].map(n=>detail(failed)+'/log/pages/'+n))
+  await expect(log.locator('[data-log-page]')).toContainText('第 3 / 3 页')
   await unchanged()
 })
 
