@@ -1,6 +1,6 @@
 # Vibe Engineering · 开源个人版 V1
 
-本地 CAD 与 CAE 工作台，当前为开发预览。产品与交互按 [个人版 V1](https://github.com/converged-today/vibe-engineering-docs/tree/personal-v1/docs/personal-v1) 实施。进入 [开发约定](AGENTS.md)、[75 项切换审查](docs/v1-audit.md) 以及 [首批联调](docs/v1-integration.md)、[第二批联调](docs/v1-batch2.md)、[第三批联调](docs/v1-batch3.md)、[第四批联调](docs/v1-batch4.md)、[第五批联调](docs/v1-batch5.md)、[第六批联调](docs/v1-batch6.md) 和 [第七批联调](docs/v1-batch7.md) 查看进度。
+本地 CAD 与 CAE 工作台，当前为开发预览。产品与交互按 [个人版 V1](https://github.com/converged-today/vibe-engineering-docs/tree/personal-v1/docs/personal-v1) 实施。进入 [开发约定](AGENTS.md)、[75 项切换审查](docs/v1-audit.md) 以及 [首批联调](docs/v1-integration.md)、[第二批联调](docs/v1-batch2.md)、[第三批联调](docs/v1-batch3.md)、[第四批联调](docs/v1-batch4.md)、[第五批联调](docs/v1-batch5.md)、[第六批联调](docs/v1-batch6.md)、[第七批联调](docs/v1-batch7.md)、[第八批联调](docs/v1-batch8.md)、[第九批联调](docs/v1-batch9.md)、[第九批补强](docs/v1-batch9-supplement.md) 和 [第十批联调](docs/v1-batch10.md) 查看进度。
 
 ## 本机启动
 
@@ -40,6 +40,15 @@ $kit = (Resolve-Path ..\vibe-engineering-docs\docs\personal-v1).Path
 - [曲面与多方向接触](examples/personal-v1/spatial-stack.step)在同一作业核对四个斜面和一处曲面。用一次四面体、2.5 mm，选支承及加载面，输入全局 XYZ 合力或位移。曲面两侧的离散面必须完整贴合。
 - [多对摩擦接触](examples/personal-v1/multifriction-stack.step)支持 3 至 8 个轴对齐、等尺寸、沿 Z 整面相贴的矩形块。逐对设置摩擦系数和切向罚系数，在一次运行中检查各增量的黏着和滑移。
 - [连接器静力](examples/personal-v1/connector-pins.step)支持一次、二次四面体。设置并启用销或无预紧螺栓后，在「模型检查与连接器」复核选区、支承和合力。单独求解连接器传力，不与面接触叠加。上述三条路径的实测工况和限制见[第七批联调](docs/v1-batch7.md)。
+- [非匹配曲面与间隙闭合](examples/personal-v1/gap-cylinder.step)用一次网格、1.5 mm。在「物理接触设置」复核主从面与离散间隙，给加载面施加三向位移，查看十个采样点的开合与传力。
+- [螺栓预紧与接触](examples/personal-v1/clamp-flanges.step)用一次网格、3 mm。先启用预紧螺栓，再复核接触对和外载，同一次计算先预紧再锁定调节量施加载荷。
+- [悬臂梁](examples/personal-v1/statics-beam.step)建议二次网格、5 mm。点「打开静力分析工作页」，指定材料、固定面与合力或压力。确认运行后从票据查看位移、应力、变形、截面和节点原值。设置与精度限制见[第八批联调](docs/v1-batch8.md)。
+- 复验局部精度时，对上述圆柱压块选「曲面接触加密」1.21、1.01、0.87 mm，对双法兰选「螺栓圆边加密」1.8、1.7、1.6 mm。各档独立确认并运行，从「本机作业 → 查看输出 → 网格收敛对比」选择另外两档。其他步距有超限记录。
+- [双杆](examples/personal-v1/statics-twins.step)建议二次网格、5 mm。在静力工作页逐体指定材料与固定面，分别检查常量重力、统一温度下的材料曲线和端面合力。参数、对照值和限制见[第九批联调](docs/v1-batch9.md)。
+- [第九批补强](docs/v1-batch9-supplement.md) 复验首轮两组超限尺寸。圆柱压块选「圆柱接触分段加密」1.2、1.0、0.8 mm，双法兰选「螺栓孔壁分层加密」1.6、1.5、1.4 mm。两种新算法对几何形状有要求，其他模型需独立验证。
+- [第十批](docs/v1-batch10.md) 为[双法兰](examples/personal-v1/clamp-flanges.step)增加「螺栓夹紧过渡加密」。按 2.0、1.8、1.6 mm 或 1.4、1.3、1.2 mm 三档实测。手动尺寸以 m 输入，1.2 mm 填 0.0012。旧算法和旧网格保留。
+- [薄肋件](examples/personal-v1/quality-sliver.step)选标准四面体、手动 0.002 m，拒绝后点「定位不合格单元」，可查内部单元 595。[小孔板](examples/personal-v1/quality-bore.step)手动 0.020 m 可查单元 648，改用 0.005、0.003、0.002 m 可生成三档网格。在工作页点「网格质量与收敛」筛选、拾取、孤立或导出问题集合。
+- [方杆](examples/personal-v1/statics-bar.step)在静力工作页使用「材料库」保存个人副本、更新修订和显式选用。库更新不会替换工程条件。单体 STEP 模态可带入有密度的常量材料。
 
 [第四批联调](docs/v1-batch4.md) 列出输入限制、复现命令与 Windows x64 离线包构建方式。查看[设备恢复](docs/v1-device-restore.md)与[断电试验工具](docs/v1-physical-power.md)了解源端、接收端与独立见证的分工。当前只完成同机恢复与合成试验。
 

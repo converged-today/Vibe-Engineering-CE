@@ -20,7 +20,16 @@ type Side = tuple[int, int]
 _TET_SIDES = ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3))
 _TET_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
 _MAX_SAFE_INTEGER = 2**53 - 1
-# 只带回工作台版本字段，不能在条件之外夹带已确认标志、执行票据等状态。
+_SETTINGS = {"order", "fineness", "size_mm"}
+_STRATEGIES = {"default", "cone-rings", "local-curvature", "dense-curvature"}
+_PROFILE_SCHEMAS = {
+    "gap-refined": "step-v4-gap-refined",
+    "clamp-refined": "step-v4-clamp-refined",
+    "gap-graded": "step-v5-gap-graded",
+    "clamp-graded": "step-v5-clamp-graded",
+    "clamp-balanced": "step-v6-clamp-balanced",
+}
+# 只带回工作台摘要。质量诊断按网格重算，不保存诊断报告、确认标志和执行票据。
 _METRICS = {
     "size_mm",
     "min_quality",
@@ -331,7 +340,9 @@ def _version(version: Record, step: str, unit: str, info: tuple[int, int, str]) 
         and cells > 0
     )
     settings = version["settings"]
-    _check(settings.keys() == {"order", "fineness", "size_mm"})
+    _check(isinstance(settings, dict))
+    refined = "profile" in settings
+    _check(settings.keys() == (_SETTINGS | {"profile"} if refined else _SETTINGS))
     order = 1 if kind == "C3D4" else 2
     _check(
         str(settings["order"]) == str(order)
@@ -342,13 +353,37 @@ def _version(version: Record, step: str, unit: str, info: tuple[int, int, str]) 
     # 对应 step_mesh._identity。旧网格保留原始编号，不能挂接新选集或补造拓扑。
     if modern:
         _check(version["gmsh_version"] == "4.15.2")
-        if "strategy" in version:
-            strategy = version["strategy"]
-            _check(
-                isinstance(strategy, str)
-                and strategy.strip()
-                and strategy.isprintable()
+        _check(
+            version.get("quality_metric", "minSICN") == "minSICN"
+            and (
+                "worst_element" not in version
+                or _positive(version["worst_element"])
+                and version["worst_element"] <= cells
             )
+            and ("min_quality" not in version or 0.01 <= version["min_quality"] <= 1),
+            "网格质量摘要或最低质量单元编号无效。",
+        )
+    schemas: tuple[str, ...]
+    if refined:
+        profile = settings["profile"]
+        _check(
+            modern
+            and isinstance(profile, str)
+            and profile in _PROFILE_SCHEMAS
+            and version.get("strategy") == profile
+            and version["solids"] == 2
+            and order == 1
+            and settings["size_mm"] > 0
+            and version.get("size_mm", settings["size_mm"]) == settings["size_mm"],
+            "局部加密的策略、尺寸、单元阶次或实体数量不符。",
+        )
+        schemas = (_PROFILE_SCHEMAS[profile],)
+    elif modern:
+        strategy = version.get("strategy", "default")
+        _check(isinstance(strategy, str) and strategy in _STRATEGIES)
+        schemas = ("step-v3",)
+    else:
+        schemas = ("step-v1", "step-v2")
     key = [
         version["gmsh_version"],
         step,
@@ -360,7 +395,7 @@ def _version(version: Record, step: str, unit: str, info: tuple[int, int, str]) 
         any(
             sha256(json.dumps([schema, *key]).encode("ascii")).hexdigest()
             == version["mesh_id"]
-            for schema in (("step-v3",) if modern else ("step-v1", "step-v2"))
+            for schema in schemas
         )
     )
 

@@ -1,4 +1,4 @@
-"""装配、摩擦、连接器共用受限请求与票据协议。每个路由只绑定一种计算模块。"""
+"""力学模块共用受限请求与票据协议。每个路由只绑定一种计算模块。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
 from vibe_engineering.solver.contact_geometry import MeshRef
+from vibe_engineering.solver.convergence import Selection, compare
 from vibe_engineering.solver.mechanics_jobs import (
     VALIDATABLE,
     Conflict,
@@ -51,9 +52,15 @@ def _storage() -> Iterator[None]:
             "mode": "请选择力或位移控制。",
             "vector": "请按全局 XYZ 提供三个有限数值，力用 N，位移用 mm。",
             "support_face": "请核对当前网格的支承面编号。",
+            "support_faces": "请核对静力固定支承面编号，不能重复。",
             "load_face": "请核对当前网格的加载面编号。",
+            "loads": "请核对静力载荷面与合力（N）或压力（MPa）。",
             "force_n": "请核对合力，单位为 N。",
             "connectors": "请核对连接器的类型、网格版本、选区与生效字段。",
+            "materials": "请核对各实体的材料、密度、单位和温度曲线。",
+            "temperature_c": "材料取值温度应在所有曲线的有效温度范围内。",
+            "gravity": "请核对重力加速度（m/s²）和非零全局方向。",
+            "job_ids": "请选择本次作业或三次不同的网格运行。",
         }
         if key == "pairs" and len(field) > 1 and isinstance(field[1], int):
             reason = messages.get(str(field[-1]), messages["pairs"])
@@ -62,8 +69,17 @@ def _storage() -> Iterator[None]:
             raise HTTPException(
                 422, f"第 {field[1] + 1} 个连接器。{messages[key]}"
             ) from exc
+        if key == "materials" and len(field) > 1 and isinstance(field[1], int):
+            where = f"第 {field[1] + 1} 项材料。"
+            if len(field) > 3 and field[2] == "curve" and isinstance(field[3], int):
+                where += f"温度曲线第 {field[3] + 1} 行。"
+            raise HTTPException(422, where + messages[key]) from exc
+        if key == "loads" and len(field) > 1 and isinstance(field[1], int):
+            raise HTTPException(
+                422, f"第 {field[1] + 1} 组载荷。{messages[key]}"
+            ) from exc
         raise HTTPException(
-            422, messages.get(key, "请核对接触参数、材料与单位。")
+            422, messages.get(key, "请核对工况参数、材料与单位。")
         ) from exc
     except LookupError as exc:
         raise HTTPException(404, "未找到本机网格、冻结模型或作业。") from exc
@@ -82,8 +98,10 @@ def mechanics_router(workspace: Path, solver: Path, kind: Kind) -> APIRouter:
     queue = MechanicsQueue(workspace, solver, kind)
 
     async def settings_body(request: Request) -> dict[str, object]:
-        # 连接器设置含完整版本的停用对象和显示单位，沿用连接器接口的上限。
-        return await contact_json(request, 1024**2 if kind == "joint" else 65536)
+        # 连接器和逐体材料可包含多条曲线、显示单位等，沿用连接器接口的上限。
+        return await contact_json(
+            request, 1024**2 if kind in ("joint", "clamp", "statics") else 65536
+        )
 
     @router.post("/candidates")
     def candidates(
@@ -138,5 +156,21 @@ def mechanics_router(workspace: Path, solver: Path, kind: Kind) -> APIRouter:
     def log(job_id: str) -> dict[str, str]:
         with _storage():
             return queue.log(job_id)
+
+    if kind in ("gap", "clamp"):
+
+        @router.post("/convergence")
+        def convergence(
+            data: Annotated[dict[str, object], Depends(_body)],
+        ) -> dict[str, object]:
+            with _storage():
+                return compare(queue, Selection.model_validate(data))
+
+    if kind == "statics":
+
+        @router.get("/jobs/{job_id}/field")
+        def field(job_id: str) -> dict[str, object]:
+            with _storage():
+                return queue.field(job_id)
 
     return router

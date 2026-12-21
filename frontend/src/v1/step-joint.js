@@ -1,4 +1,4 @@
-import {activeConnectors,contactKinds,matched,requireJoint,same,savedContact,validateSettings,verifyFrozen}
+import {activeConnectors,contactKinds,hasPreload,matched,requireJoint,same,savedContact,validateSettings,verifyFrozen}
   from './mechanics-state.js'
 import {axes,bindEditor,bindFaces,draftValues,fields,fmt} from './mechanics-fields.js'
 
@@ -22,7 +22,7 @@ export function setupJoint(view,el,v,mesh,renderer) {
   }
   function render() {
     section.replaceChildren()
-    if (!activeConnectors(v).length) return
+    if (!activeConnectors(v).length || (view.session.hasMechanicsV3 && hasPreload(v))) return
     section.innerHTML=`<h3>连接器静力</h3>
       ${!['C3D4','C3D10'].includes(v.element_type)?'<p class="ve-note">请使用一次或二次四面体网格。</p>':`
       <button type="button" class="btn" data-inspect-joint data-s="inspect">模型检查与连接器</button>

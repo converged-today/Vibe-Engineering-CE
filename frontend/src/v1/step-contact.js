@@ -1,5 +1,5 @@
 // 只把本机候选带入编辑器。检测、应用、冻结和提交均为独立动作。
-import {checkConnectors,contactKinds,advanced,mechanicsName,matched} from './mechanics-state.js'
+import {checkConnectors,savedContact,contactKinds,availableKind,hasPreload,mechanicsName,matched} from './mechanics-state.js'
 import {resumeMechanics,discardMechanics,inspectMechanics,replaceContact,contactHint,selectedKind} from './step-mechanics.js'
 const value=n=>String(Number(n.toPrecision(7)))
 const mounted=(el,version,view)=>el.isConnected && view.s.nodes.some(n=>
@@ -15,10 +15,11 @@ export function contactPanel(session,version) {
     <p>参与体　${version.solids} 个</p>
     ${blocked?`<p class="ve-note">${blocked}</p>`:`
       ${session.hasMechanics?`<label class="ve-field">物理接触设置
-        <select data-contact-kind>${contactKinds.filter(k=>session.hasMechanicsV2||!advanced.includes(k))
+        <select data-contact-kind>${contactKinds.filter(k=>availableKind(session,k))
           .filter(k=>k==='multifriction'?version.solids>=3:version.solids===2||k==='assembly'||k==='spatial').map(k=>
             `<option value="${k}" ${k===selectedKind(version)?'selected':''}>${mechanicsName(k)}</option>`).join('')}</select></label>`:''}
       <button class="btn" type="button" data-inspect-contact data-s="inspect">模型检查与接触候选</button>
+      <button type="button" class="btn" data-clear-contact ${savedContact(version)?'':'hidden'}>删除已应用接触条件</button>
       <div data-contact-editor>
         ${contactHint(version,session.hasMechanics?selectedKind(version):'contact')}
       </div>
@@ -36,21 +37,39 @@ export function setupContact(view,el,version,mesh,renderer) {
     renderer.highlight(one,two)
   }
   const mode=el.querySelector('[data-contact-kind]')
+  const clear=el.querySelector('[data-clear-contact]')
   const reset=()=>{
     discardMechanics(version)
+    clear.hidden=!savedContact(version)
     alert.textContent=''
     show([])
     editor.innerHTML=contactHint(version,mode?.value||'contact')
     inspect.disabled=false
   }
   const ctx={view,el,version,mesh,inspect,editor,alert,show,reset,matched,mounted}
-  if (mode) mode.onchange=reset
+  if (mode) {
+    mode.onchange=reset
+    el.addEventListener('connectors-changed',()=>{
+      if (hasPreload(version) && view.session.hasMechanicsV3 && version.solids===2) mode.value='clamp'
+      else if (mode.value==='clamp') mode.value=selectedKind(version)
+      reset()
+    })
+  }
+  clear.onclick=()=>{
+    const kind=savedContact(version)
+    if (!kind || !mounted(el,version,view) || !window.confirm('删除本版已应用的接触与边界条件？原票据和连接器保留。')) return
+    delete version[kind]
+    discardMechanics(version)
+    view.save()
+    view.render()
+  }
   resumeMechanics(ctx,mode)
   inspect.onclick=async()=>{
     if (mode) mode.disabled=true
     inspect.disabled=true
     alert.textContent=''
     try {
+      if (version.statics) throw Error('请先到静力分析工作页删除已应用的静力条件。')
       if (mode && mode.value!=='contact') {
         return await inspectMechanics(ctx,mode.value)
       }
@@ -161,6 +180,7 @@ export function setupContact(view,el,version,mesh,renderer) {
       }
       current={...pairData(pair),guide:'xmin-ymin',young_mpa:num('young_mpa'),poisson:num('poisson'),force_n:num('force_n')}
       if (!replaceContact(version,'contact',current,alert)) return
+      clear.hidden=false
       view.save()
       check.disabled=false
       apply.disabled=true
@@ -173,7 +193,7 @@ export function setupContact(view,el,version,mesh,renderer) {
       submitted.disabled=check.disabled=true
       alert.textContent=''
       try {
-        checkConnectors(version)
+        checkConnectors(version,'contact')
         if (!await view.session.flush()) throw Error('接触设置保存失败，请重试。')
         if (!mounted(el,version,view)||!check.isConnected) return
         const frozen=await tickets.contact('/preflight',{...current,confirmed:true})
@@ -181,7 +201,7 @@ export function setupContact(view,el,version,mesh,renderer) {
         if (!matched(frozen,version) || !frozen.model_id || !frozen.input_sha256 ||
             frozen.nodes!==version.nodes || frozen.elements!==version.elements ||
             Object.entries(current).some(([k,v])=>frozen[k]!==v)) throw Error('接触输入与已复核的条件不符。')
-        checkConnectors(version)
+        checkConnectors(version,'contact')
         if (!version.contact || Object.entries(current).some(([k,v])=>version.contact[k]!==v)) throw Error('设置已变化，请重新复核。')
         tickets.confirmContact(frozen)
       } catch(error) {alert.textContent=error.message}

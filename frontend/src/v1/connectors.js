@@ -1,4 +1,4 @@
-import {savedContact,same} from './mechanics-state.js'
+import {hasPreload,savedContact,same} from './mechanics-state.js'
 import {chosen,definitions,draftOf,editNumber,fields,pickLabels,planeKey,setting,targets,unit} from './connector-fields.js'
 import './connectors.css'
 
@@ -167,7 +167,7 @@ export function setupConnectors(view,el,version,mesh,renderer) {
     area.innerHTML=tree()+options()+(draft?editor():'')+
       `<div data-connector-error role="alert" class="s-error">${E(issue)}</div>`+
       (review?note(review,'info'):'')+
-      (saved().some(c=>c.enabled)?note(view.session.hasMechanicsV2?warn:'当前服务仅保存设置，请配置连接器静力求解。','info'):'')
+      (saved().some(c=>c.enabled)?note(hasPreload(version)&&view.session.hasMechanicsV3?'请在「螺栓预紧与接触」中复核接触面、支承与载荷。':view.session.hasMechanicsV2?warn:'当前服务仅保存设置，请配置连接器静力求解。','info'):'')
     if (draft) area.querySelector('.s-scroll').scrollTop=top
     showList()
   }
@@ -271,6 +271,8 @@ export function setupConnectors(view,el,version,mesh,renderer) {
     if (!same(items,out.connectors) || out.solver_ready!==false || out.active.length!==items.filter(c=>c.enabled).length)
       throw Error('复核结果与本次设置不符，未保存。')
     const result=out.active.find(c=>c.id===reviewId)
+    if (version.statics && out.active.length) throw Error('请先到静力分析工作页清除已应用的条件，再启用连接器。')
+    delete version.clamp
     delete version.joint
     version.connectors=out.connectors
     view.save()

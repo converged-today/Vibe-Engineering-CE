@@ -1,5 +1,6 @@
-"""装配、摩擦及连接器的独立冻结库。共用派发器，仅从已核对参数重建输入。"""
+"""力学模块的独立冻结库。共用派发器，仅从已核对参数重建输入。"""
 
+import json
 import logging
 import os
 import re
@@ -22,7 +23,16 @@ from .step_mesh import MeshSummary
 from .step_source import MAX_STEP
 from .step_topology import MAX_TOPOLOGY
 
-type Kind = Literal["assembly", "friction", "spatial", "multifriction", "joint"]
+type Kind = Literal[
+    "assembly",
+    "friction",
+    "spatial",
+    "multifriction",
+    "joint",
+    "gap",
+    "clamp",
+    "statics",
+]
 type Digest = Annotated[str, Field(pattern="^[a-f0-9]{64}$")]
 
 _NAMES: dict[Kind, str] = {
@@ -31,9 +41,19 @@ _NAMES: dict[Kind, str] = {
     "spatial": "空间接触",
     "multifriction": "多体摩擦",
     "joint": "连接器",
+    "gap": "间隙接触",
+    "clamp": "螺栓预紧",
+    "statics": "静力",
 }
 KINDS = tuple(_NAMES)
-VALIDATABLE: tuple[Kind, ...] = ("spatial", "multifriction", "joint")
+VALIDATABLE: tuple[Kind, ...] = (
+    "spatial",
+    "multifriction",
+    "joint",
+    "gap",
+    "clamp",
+    "statics",
+)
 _MODEL_PATTERN = "^(" + "|".join(KINDS) + ")-[a-f0-9]{64}$"
 _MODEL_LIMIT = 1024**2
 _RECORD_LIMIT = 2 * _MODEL_LIMIT
@@ -65,6 +85,18 @@ class _Adapter(Protocol):
     def extract(self, run: Path, model: BaseModel, deck: Deck) -> BaseModel: ...
 
 
+class _Statics(_Adapter, Protocol):
+    FieldData: type[BaseModel]
+
+    def read_field(self, run: Path, model: BaseModel, deck: Deck) -> BaseModel: ...
+
+
+class _Precision(_Adapter, Protocol):
+    def precision(
+        self, run: Path, model: BaseModel, deck: Deck
+    ) -> dict[str, object]: ...
+
+
 def _adapter(kind: Kind) -> _Adapter:
     # 固定模块表，文件路径和模块名均不能由请求指定。
     if kind not in KINDS:
@@ -74,6 +106,11 @@ def _adapter(kind: Kind) -> _Adapter:
 
 def _job_id(kind: Kind, request_id: str) -> str:
     return "job-" + sha256(f"{kind}:{request_id}".encode()).hexdigest()[:32]
+
+
+def _strict_json(data: object) -> str:
+    # 比较时忽略对象键顺序，避免 Python 将布尔值与 0、1 等同。
+    return json.dumps(data, sort_keys=True, allow_nan=False)
 
 
 class Ticket(BaseModel):
@@ -237,13 +274,15 @@ class MechanicsQueue:
 
     def _conditions(self, data: dict[str, object]) -> BaseModel:
         # 预检与派发时重新核对。全局确认不能替代逐对确认。
+        pairs = data.get("pairs")
+        if isinstance(pairs, list):
+            for index, pair in enumerate(pairs, 1):
+                if isinstance(pair, dict) and pair.get("confirmed") is not True:
+                    raise InvalidModel(f"请复核并确认第 {index} 对主从面。")
         settings = self.adapter.Conditions.model_validate(data)
         params = settings.model_dump(mode="json")
-        if params["confirmed"] is not True:
+        if data.get("confirmed") is not True or params["confirmed"] is not True:
             raise InvalidModel("请先复核并明确确认候选与工况。")
-        for index, pair in enumerate(params.get("pairs", []), 1):
-            if pair.get("confirmed") is not True:
-                raise InvalidModel(f"请复核并确认第 {index} 对主从面。")
         return settings
 
     def _confirmed_candidate(
@@ -348,6 +387,16 @@ class MechanicsQueue:
         data = model.model_dump()
         raw = _read(path / "summary.json", 4096)
         summary = MeshSummary.model_validate_json(raw)
+        try:
+            mesh_id = step_mesh._identity(
+                summary.input_sha256,
+                summary.requested_size_mm,
+                summary.order,
+                summary.fineness,
+                strategy=summary.strategy,
+            )
+        except step_mesh.DamagedMesh as exc:
+            raise ValueError from exc
         mesh = _read(path / "mesh.inp", MAX_INPUT)
         topology = _read(path / "topology.json", MAX_TOPOLOGY)
         if (
@@ -356,12 +405,10 @@ class MechanicsQueue:
             or sha256(raw).digest() != _read(path / "summary.sha256", 32)
             or summary.gmsh_version != step_mesh.GMSH_VERSION
             or summary.mesh_id != data["mesh_id"]
-            or summary.mesh_id
-            != step_mesh._identity(
-                summary.input_sha256,
-                summary.requested_size_mm,
-                summary.order,
-                summary.fineness,
+            or summary.mesh_id != mesh_id
+            or (
+                summary.strategy in step_mesh.REFINED
+                and (summary.solids != 2 or summary.element_type != "C3D4")
             )
             or summary.input_sha256
             != sha256(_read(path / "input.step", MAX_STEP)).hexdigest()
@@ -375,18 +422,22 @@ class MechanicsQueue:
             raise ValueError
         return model, summary, mesh, topology
 
+    def _rebuild(
+        self, model: BaseModel, summary: MeshSummary, mesh: bytes, topology: bytes
+    ) -> tuple[BaseModel, Deck]:
+        settings = self._conditions(model.model_dump(mode="json")["settings"])
+        rebuilt, deck = self._build(summary, mesh, topology, settings)
+        if rebuilt != model:
+            raise ValueError
+        return rebuilt, deck
+
     def _frozen(self, model_id: str) -> tuple[BaseModel, Deck]:
         if not re.fullmatch(
             self.kind + "-[a-f0-9]{64}", model_id
         ) or not os.path.lexists(self.root / model_id):
             raise LookupError
         try:
-            model, summary, mesh, topology = self._snapshot(model_id)
-            settings = self._conditions(model.model_dump(mode="json")["settings"])
-            rebuilt, deck = self._build(summary, mesh, topology, settings)
-            if rebuilt != model:
-                raise ValueError
-            return rebuilt, deck
+            return self._rebuild(*self._snapshot(model_id))
         except (OSError, ValueError, LookupError, ArithmeticError) as exc:
             raise Conflict("冻结模型、输入、网格或拓扑校验失败。") from exc
 
@@ -474,6 +525,11 @@ class MechanicsQueue:
                     or not ticket.pid
                     or ticket.exit_code != 0
                     or ticket.results is None
+                    or (
+                        self.kind == "statics"
+                        and ticket.results.get("frd_sha256")
+                        != ticket.outputs_sha256.get("mod.frd")
+                    )
                     or self._snapshot(ticket.model_id)[0].model_dump(mode="json")
                     != ticket.model
                     or _read(run / "started.json", 4096) != ticket.identity()
@@ -526,6 +582,140 @@ class MechanicsQueue:
         except (ValueError, OSError) as exc:
             raise Conflict("运行身份或日志校验失败。") from exc
         return {"job_id": job_id, "run_id": ticket.run_id, "text": text}
+
+    def field(self, job_id: str) -> dict[str, object]:
+        """仅从指定已完成静力作业的归档取场，不依赖当前网格或最新作业。"""
+        if self.kind != "statics" or not re.fullmatch("job-[a-f0-9]{32}", job_id):
+            raise LookupError
+        tickets = self.read(job_id)
+        if not tickets:
+            raise LookupError
+        ticket = tickets[0]
+        if ticket.status != "completed" or not ticket.run_id or not ticket.results:
+            raise Conflict("本次静力作业未完成或归档校验失败，无法读取结果场。")
+        adapter = cast(_Statics, self.adapter)
+        if not callable(getattr(adapter, "read_field", None)) or not hasattr(
+            adapter, "FieldData"
+        ):
+            raise Conflict("静力结果场读取器不可用。")
+        try:
+            model, deck = self._frozen(ticket.model_id)
+            if model.model_dump(mode="json") != ticket.model:
+                raise ValueError
+            run = self.root / ticket.job_id / "run"
+            for path in (self.root, run.parent, run):
+                r05.check_path(path, directory=True)
+            r05.check_path(run / "mod.frd")
+            result = adapter.read_field(run, model, deck)
+            if not isinstance(result, adapter.FieldData):
+                raise Conflict("结果场格式不匹配。")
+            field = result.model_dump(mode="json")
+            digest = ticket.outputs_sha256["mod.frd"]
+            # 解析器对实际读取的同一份字节计算摘要。返回前再查验归档，防止并发变更。
+            if (
+                field["frd_sha256"] != digest
+                or field["nodes"] != ticket.model["nodes"]
+                or field["elements"] != ticket.model["elements"]
+                or field.get("element_type") != ticket.model.get("element_type")
+                or self.read(job_id) != [ticket]
+            ):
+                raise ValueError
+        except (OSError, ValueError, LookupError, ArithmeticError) as exc:
+            raise Conflict("本次静力场、冻结模型或运行归档校验失败。") from exc
+        return {
+            "job_id": ticket.job_id,
+            "run_id": ticket.run_id,
+            "model_id": ticket.model_id,
+            "mesh_id": ticket.mesh_id,
+            "input_sha256": ticket.input_sha256,
+            "frd_sha256": digest,
+            "field": field,
+        }
+
+    def _precision_archive(
+        self, job_id: str
+    ) -> tuple[Ticket, BaseModel, MeshSummary, bytes, bytes]:
+        matches = self.read(job_id)
+        if not matches:
+            raise LookupError
+        ticket = matches[0]
+        if ticket.status != "completed" or not ticket.run_id or not ticket.results:
+            raise Conflict("精度复核需指定已完成且归档完整的作业。")
+        try:
+            model, summary, mesh, topology = self._snapshot(ticket.model_id)
+            if (
+                model.model_dump(mode="json") != ticket.model
+                or self._source(ticket.mesh_id) != (summary, mesh, topology)
+                or summary.requested_size_mm not in (0.0, summary.size_mm)
+                or summary.order not in (1, 2)
+                or not 1 <= summary.fineness <= 10
+                or summary.element_type != ("C3D4" if summary.order == 1 else "C3D10")
+            ):
+                raise ValueError
+        except (OSError, ValueError, LookupError, ArithmeticError) as exc:
+            raise Conflict("原始 STEP、网格、拓扑或冻结版本不一致。") from exc
+        return ticket, model, summary, mesh, topology
+
+    def precision(self, job_id: str) -> dict[str, object]:
+        """只读指定作业，复算归档结果与原票据一致后才提取精度指标。"""
+        if self.kind not in ("gap", "clamp") or not re.fullmatch(
+            "job-[a-f0-9]{32}", job_id
+        ):
+            raise LookupError
+        archive = self._precision_archive(job_id)
+        ticket, frozen, summary, mesh, topology = archive
+        if not 0 < summary.requested_size_mm <= 1e9:
+            raise InvalidModel("精度复核仅支持手动设置尺寸的网格。")
+        adapter = cast(_Precision, self.adapter)
+        if not callable(getattr(adapter, "precision", None)):
+            raise Conflict(f"{self.name}精度读取器不可用。")
+        try:
+            model, deck = self._rebuild(frozen, summary, mesh, topology)
+            run = self.root / ticket.job_id / "run"
+            for path in (self.root, run.parent, run):
+                r05.check_path(path, directory=True)
+            results = adapter.extract(run, model, deck)
+            if (
+                not isinstance(results, adapter.Results)
+                or _strict_json(results.model_dump(mode="json"))
+                != _strict_json(ticket.results)
+                or self.read(job_id) != [ticket]
+            ):
+                raise ValueError
+            report = adapter.precision(run, model, deck)
+            if (
+                not isinstance(report, dict)
+                or not report
+                or json.loads(_strict_json(report)) != report
+                or self._precision_archive(job_id) != archive
+            ):
+                raise ValueError
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            LookupError,
+            ArithmeticError,
+            RecursionError,
+        ) as exc:
+            raise Conflict("本次精度指标、原始输出或冻结记录校验失败。") from exc
+        return {
+            "job": ticket.model_dump(mode="json"),
+            "precision": report,
+            "source_sha256": summary.input_sha256,
+            "mesh_size_mm": summary.requested_size_mm,
+            "mesh_options": summary.model_dump(
+                mode="json",
+                include={
+                    "order",
+                    "fineness",
+                    "element_type",
+                    "strategy",
+                    "source_unit",
+                    "gmsh_version",
+                },
+            ),
+        }
 
     def _replay(self, folder: Path, model_id: str, request_id: str) -> Ticket:
         ticket = self._ticket(folder)

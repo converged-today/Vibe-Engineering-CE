@@ -499,6 +499,9 @@ def test_absent_machine_data_stays_unverified(tmp_path: Path) -> None:
         "old_spatial",
         "old_multifriction",
         "old_joint",
+        "old_gap",
+        "old_clamp",
+        "old_statics",
     ],
 )
 def test_step_and_mesh_roles(tmp_path: Path, fault: str) -> None:

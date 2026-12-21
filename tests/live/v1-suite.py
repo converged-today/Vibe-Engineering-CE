@@ -16,7 +16,25 @@ KIT = Path(
 ARCHIVE = os.getenv("VE_CE_MODAL_ARCHIVE")
 CCX = os.getenv("VE_V1_CCX")
 GMSH = os.getenv("VE_V1_GMSH")
-COUPLED = ("v1-spatial", "v1-multifriction", "v1-joint")
+COUPLED = (
+    "v1-spatial",
+    "v1-multifriction",
+    "v1-joint",
+    "v1-gap",
+    "v1-clamp",
+    "v1-statics",
+    "v1-field",
+    "v1-materials",
+    "v1-library",
+    "v1-gap-series",
+    "v1-clamp-series",
+    "v1-gap-graded-series",
+    "v1-clamp-graded-series",
+    "v1-clamp-balanced-series",
+    "v1-clamp-fine-series",
+    "v1-mesh-quality",
+    "v1-quality-bore",
+)
 MECHANICS = ("v1-assembly", "v1-friction", "v1-connectors", *COUPLED)
 DECK = os.getenv("VE_V1_DECK")
 
@@ -68,11 +86,14 @@ def run(script: str, work: str, /, *, restart: bool = False) -> None:
                 time.sleep(0.1)
         else:
             raise TimeoutError(url)
+        timeout = 300 if script in {"v1-materials", "v1-library"} else 180
+        if script.endswith("-series"):
+            timeout = 900
         subprocess.run(
             ["node", str(Path(__file__).with_name(script + ".cjs"))],
             cwd=ROOT,
             check=True,
-            timeout=180,
+            timeout=timeout,
             env={
                 **os.environ,
                 "V1_URL": url,
@@ -104,14 +125,14 @@ def check(script: str) -> None:
     if evidence:
         Path(evidence).mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="ce-v1-", dir=evidence, delete=not evidence) as work:
-        if script == "v1-portable":
+        if script in {"v1-portable", "v1-mesh-quality"}:
             for device in ("source", "destination"):
                 folder = Path(work) / device
                 folder.mkdir()
                 run(script, str(folder), restart=device == "destination")
         else:
             run(script, work)
-        if script in {
+        if script != "v1-mesh-quality" and script in {
             "v1-real",
             "v1-models",
             "v1-recovery",

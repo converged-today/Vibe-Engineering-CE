@@ -1,0 +1,96 @@
+/* 与 V1 ce-shell、s-tree、s-editor、ce-post-inner 共用布局和控件样式。 */
+:is(.vs-statics,.vs-result) .vs-title{overflow:hidden;text-overflow:ellipsis;max-width:35%}
+:is(.vs-statics,.vs-result) .s-canvas{overflow:hidden;container-type:inline-size}
+:is(.vs-statics,.vs-result) .vs-render{position:absolute;inset:0}
+:is(.vs-statics,.vs-result) .s-vtools{max-width:100%}
+:is(.vs-statics,.vs-result) .s-isolate{max-width:100%}
+:is(.vs-statics,.vs-result) .s-cut{width:min(315px,100cqw);gap:3px}
+:is(.vs-statics,.vs-result) .s-cut output{white-space:nowrap;font-size:11px;color:var(--muted)}
+:is(.vs-statics,.vs-result) .s-cut select{flex:none;width:auto}
+:is(.vs-statics,.vs-result) .s-vbar select{width:auto}
+:is(.vs-statics,.vs-result) .s-cut input{flex:1}
+:is(.vs-statics,.vs-result) .s-vbar{background:#fffffff0}
+.vs-statics .s-tip{background:#ffffffdf;border-radius:5px;padding:3px 8px;max-width:96%;white-space:normal;text-align:center}
+.vs-statics .s-tip:empty{display:none}
+.vs-statics .s-eh .s-btn{flex:none}
+.vs-statics .s-tree .s-tit>.ve-ico{color:var(--accent)}
+.vs-statics .s-row .s-label>.ve-ico{flex:none}
+.vs-statics .s-state.good{display:grid;place-items:center}
+.vs-statics .s-editor .s-error{font-size:12px;padding:8px 12px;background:#fff4ef;margin:0;overflow-wrap:anywhere}
+.vs-statics .s-editor .s-foot{flex-wrap:wrap}
+.vs-statics .s-area .vs-review{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;margin:12px 0 5px}
+.vs-statics .s-area .vs-review input{flex:none;margin-top:3px;accent-color:var(--accent)}
+.vs-statics .s-field input:invalid:not(:focus){border-bottom-color:#d18e67}
+.vs-statics .vs-face{display:flex;align-items:center;gap:3px}
+.vs-statics .vs-face>.s-btn:first-child{flex:1;text-align:left;white-space:normal}
+.vs-statics .vs-face>.s-btn:last-child{width:auto;padding:6px}
+.vs-statics .s-area [data-clear-statics]{color:#b23e3e}
+.vs-statics .s-pick select{max-width:100%}
+.vs-statics .vs-coverage details{max-height:120px;overflow:auto;font-size:12px;overflow-wrap:anywhere;scrollbar-width:thin}
+.vs-statics .vs-coverage summary{color:var(--blue);padding-block:4px}
+.vs-statics .s-kv,.vs-statics .s-opt small,.vs-statics .s-issue{overflow-wrap:anywhere}
+.vs-statics .s-side{max-height:calc(100% - 100px)}
+.vs-statics .s-scroll{min-height:0}
+.vs-statics .s-scroll .s-opt{border-radius:5px;background:#f5f8fb;margin-bottom:4px}
+.vs-statics .s-scroll .s-opt small{flex:1.4}
+.vs-statics .s-toast{bottom:auto;top:56px;left:71%;max-width:50%;font-size:12px}
+.vs-statics .s-narrow .s-toast{left:50%;max-width:90%}
+.vs-statics .vs-glyphs{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.vs-statics .vs-glyphs span{position:absolute;font-size:11px;white-space:nowrap;padding:2px 5px;transform:translate(-50%,0);background:#fffffff2;color:#1658af;border:1px solid #9dbdec;border-radius:4px}
+.vs-statics .vs-glyphs .vs-load{color:#9d4304;border-color:#efac68}
+.vs-statics .vs-glyphs svg{position:absolute;overflow:visible;pointer-events:none}
+.vs-result .ds.st27{flex:1;min-width:0}
+.vs-result .ce-post-inner{font-size:13px;scrollbar-width:thin;overflow-wrap:anywhere}
+.vs-result .ce-post-inner h4{font-size:13px}
+.vs-result .ce-post-inner details{margin:8px 0}
+.vs-result .ce-post-inner summary{color:var(--blue);cursor:pointer}
+.vs-result .ce-post-inner article .ce-row{gap:8px;align-items:baseline;padding:5px 0;min-height:28px}
+.vs-result .ce-post-inner article .vs-value{max-width:62%;font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.vs-result .ce-row label{align-items:center;gap:4px;white-space:nowrap;min-width:0}
+.vs-result .ce-row [name=shape]{width:42%;flex:none}
+.vs-result .ce-row input{min-width:0}
+.vs-result .ce-post-inner>.ce-row,.vs-result [data-detail]>.ce-row{flex-wrap:nowrap;gap:6px}
+.vs-result .ce-post-inner .ce-row>label,.vs-result .ce-post-inner .ce-row>[name=node]{flex:1}
+.vs-result .ce-post-inner .ce-row>button{margin:3px 0;flex:none}
+.vs-result .vs-peak{color:var(--blue);font-weight:650;font-size:21px}
+.vs-result .vs-peak small{font-size:12px;font-weight:500;color:var(--sub)}
+.vs-result .vs-title{font-variant-numeric:tabular-nums}
+.vs-result .vs-alert:not(:empty){padding:8px 0}
+.vs-result .ce-row button{white-space:nowrap}
+.vs-result .vs-alert{color:#aa3636}
+.vs-result .vs-run,.vs-result .vs-probe-help{color:var(--sub);font-size:12px;line-height:1.6}
+.vs-result [data-probe-value]{background:var(--pale);border-radius:6px;padding:7px 9px;margin:7px 0;font-size:12px}
+.vs-result [data-probe-value] :is(strong,b){font-variant-numeric:tabular-nums}
+.vs-result [data-probe-value]>b{color:var(--blue)}
+.vs-result .vs-legend{position:absolute;bottom:55px;right:8px;padding:8px 11px;width:min(242px,95%);font-size:12px;border:1px solid var(--rule);border-radius:7px;background:#fffffff0;color:var(--ink)}
+.vs-result .mv-ramp{height:9px;margin:6px 0 3px}
+.vs-result.vs-uniform .mv-ramp{background:#7bc37e}
+.vs-result.vs-uniform :is(.mv-canvas,.mv-ramp){filter:saturate(.18)}
+.vs-result .mv-ticks{gap:4px;overflow-wrap:anywhere}
+.vs-result .mv-ticks{font-size:11px}
+.vs-result .vs-mark{position:absolute;pointer-events:none;transform:translate(8px,-50%);padding:3px 7px;border-radius:5px;background:#132f50ed;color:white;font-size:11px}
+.vs-result .vs-mark:before{content:"";display:block;position:absolute;left:-13px;top:calc(50% - 5px);width:10px;height:10px;border-radius:50%;border:2px solid white;background:#142c50;box-shadow:0 0 0 1px #142c50}
+@container (max-width:735px){
+  .vs-result .vs-legend{top:4px;bottom:auto;right:4px;width:32%;padding:4px 6px;font-size:11px}
+  .vs-result .mv-ticks span:nth-child(2){display:none}
+}
+@container (max-width:370px){
+  :is(.vs-statics,.vs-result) .s-vtools .s-btn{padding:4px}
+  :is(.vs-statics,.vs-result) .s-vbar{left:auto;right:0;transform:none}
+  .vs-result .vs-legend{bottom:46px;top:auto;right:1px;width:76%;padding:4px 7px}
+  .vs-statics .s-tip{font-size:11px}
+}
+.vs-statics .vs-curve table{table-layout:fixed}
+.vs-statics .vs-curve th:last-child{width:25px}
+.vs-statics .vs-curve :is(th,td){font-size:11px;padding:3px 1px;text-align:right}
+.vs-statics .vs-curve th:last-child,.vs-statics .vs-curve td:last-child{text-align:center}
+.vs-statics .vs-curve td input{min-width:0;padding-inline:1px;font-size:12px}
+.vs-statics .vs-curve td .s-btn{padding:2px;min-height:23px}
+.vs-statics .s-pick .s-field{padding-inline:6px}
+.vs-statics .s-pick .s-field .s-frow{width:100%}
+.vs-statics .s-pick .s-field .s-input{flex:0 0 62%}
+.vs-statics .s-pick small{color:var(--sub);padding:2px 5px}
+.vs-statics [data-material-source] b{overflow-wrap:anywhere}
+:is(.ce-modal,.vs-result) .vs-table{max-width:100%;overflow:auto}
+:is(.ce-modal,.vs-result) .vs-table table{font-size:12px;white-space:nowrap;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+:is(.ce-modal,.vs-result) .vs-table th{background:#edf3f6;font-weight:500;padding:4px 2px}

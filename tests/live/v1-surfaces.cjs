@@ -108,8 +108,40 @@ scenario('surfaces',async({page,mesh,act,waitMesh,shot,flush,backup,restart,subm
   await page.click('[data-mesh-index="1"]')
   await waitMesh(info.mesh_sha256)
   assert.equal(await page.inputValue('[name=support]'),'faces')
+  // AC-030 · 选择个人库常量副本，切换材料和移除密度均不能沿用旧值求解。
+  const saveMaterial=async material=>{
+    const reply=await fetch(api+'materials',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({material})})
+    const item=await reply.json()
+    assert.ok(reply.ok,item.detail)
+    return item
+  }
+  const constant={name:'铝板试样',source:'回归试样',young_mpa:70000,poisson:.33}
+  await saveMaterial(constant)
+  const pick=async name=>{
+    await page.locator('.vs-library [data-material]').filter({hasText:name}).click()
+    await page.click('[data-lib-use]')
+  }
+  const entry=await saveMaterial({...constant,name:'铝板含密度',density_kg_m3:2700})
+  await page.click('[data-modal-library]')
+  await pick('铝板试样')
+  await page.locator('[data-lib-status]').filter({hasText:'需要密度'}).waitFor()
+  assert.equal(await page.inputValue('[name=young]'),'')
+  await shot('missing-property')
+  await pick('铝板含密度')
   for(const [k,v] of Object.entries({young:70000,poisson:.33,density:2700,modes:6}))
-    await page.fill('[name='+k+']',String(v))
+    assert.equal(await page.inputValue('[name='+k+']'),String(v))
+  assert.ok((await page.innerText('[data-modal-material]')).includes(entry.id))
+  const preflights=[]
+  page.on('request',req=>{if(req.url()===api+'surface-models')preflights.push(req.url())})
+  await page.fill('[name=density]','')
+  await page.click('[data-preflight]')
+  assert.match(await page.innerText('[data-modal-setup] [role=alert]'),/实体 1.*密度/)
+  assert.equal(await page.innerText('[data-modal-material]'),'')
+  assert.deepEqual(preflights,[])
+  assert.deepEqual(await jobs(),[])
+  await shot('removed-density')
+  await page.click('[data-modal-library]')
+  await pick('铝板含密度')
   await click('清空')
   await page.click('[data-preflight]')
   assert.match(await page.innerText('[data-modal-setup] [role=alert]'),/尚未应用/)
@@ -119,6 +151,9 @@ scenario('surfaces',async({page,mesh,act,waitMesh,shot,flush,backup,restart,subm
   const result=await response,model=await result.json()
   assert.ok(result.ok(),model.detail)
   assert.equal(model.constrained_dofs,labels.length*3)
+  await page.locator('[data-modal-source]').filter({hasText:entry.id}).waitFor()
+  assert.equal(preflights.length,1)
+  await shot('material-source')
   assert.deepEqual(await jobs(),[])
   assert.equal(submits.length,0)
   await page.click('#ccx-confirm')

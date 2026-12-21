@@ -83,6 +83,12 @@ export async function openSession(view) {
   return {
     state, workspace, queue, status,
     hasMesh: response.headers.get('X-VE-Mesh') === '1',
+    hasMechanicsV3: response.headers.get('X-VE-Mechanics-V3') === '1',
+    hasMeshQuality: response.headers.get('X-VE-Mesh-Quality') === '1',
+    hasBalancedMesh: response.headers.get('X-VE-Balanced-Mesh') === '1',
+    hasGradedMesh: response.headers.get('X-VE-Graded-Mesh') === '1',
+    hasMaterialLibrary: response.headers.get('X-VE-Material-Library') === '1',
+    hasMechanicsV4: response.headers.get('X-VE-Mechanics-V4') === '1',
     hasMechanicsV2: response.headers.get('X-VE-Mechanics-V2') === '1',
     hasMechanics: response.headers.get('X-VE-Mechanics') === '1',
     hasConnectors: response.headers.get('X-VE-Connectors') === '1',

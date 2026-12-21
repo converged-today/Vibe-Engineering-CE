@@ -3,7 +3,7 @@
 import math
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 MAX_INPUT = 2 * 1024 * 1024
@@ -48,6 +48,7 @@ class Deck:
     cells: list[tuple[str, list[int]]]
     fixed: set[Dof]
     loads: dict[Dof, float]
+    ignored_materials: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 def _number(token: str) -> float:
@@ -447,18 +448,26 @@ class _Input:
             lines.append(",".join(map(str, [len(cells), *conn])))
         if len(used) != len(ids):
             raise InvalidModel("存在未连接到实体单元的孤立节点。")
+        # V1 第 04 章只要求已赋给实体的材料具备本分析必需的物性。
+        # 完整的未赋材料沿用原编号和导出，以便重建旧作业的字节与摘要。
+        assigned = set(applied.values())
+        ignored = tuple(name for name in self.materials if name not in assigned)
         for name, mat in self.materials.items():
             if mat.elastic is None or (
                 self.analysis == "frequency" and mat.density is None
             ):
-                raise InvalidModel("缺少各向同性弹性参数或模态密度。")
+                if name not in assigned:
+                    continue
+                element = next(i for i, material in applied.items() if material == name)
+                missing = "各向同性弹性参数" if mat.elastic is None else "模态密度"
+                raise InvalidModel(f"单元 {element} 的材料 {name} 缺少{missing}。")
             tag = materials[name]
             lines.extend(
                 [f"*MATERIAL,NAME={tag}", "*ELASTIC", ",".join(map(_fmt, mat.elastic))]
             )
             if mat.density is not None:
                 lines.extend(["*DENSITY", _fmt(mat.density)])
-            if name in self.sections.values():
+            if name in assigned:
                 lines.append(f"*SOLID SECTION,ELSET=E{tag},MATERIAL={tag}")
         fixed = {(ids[node], axis) for node, axis in self.fixed}
         loads = {(ids[node], axis): f for (node, axis), f in self.loads.items()}
@@ -484,6 +493,7 @@ class _Input:
             cells,
             fixed,
             loads,
+            ignored_materials=ignored,
         )
 
 

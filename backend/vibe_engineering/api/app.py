@@ -13,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
 from vibe_engineering.api.personal import personal_router
 from vibe_engineering.api.portable import portable_router
@@ -59,14 +60,17 @@ def create_app(
     project = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
     app.include_router(personal_router(workspace))
+    app.include_router(material_library_router(workspace))
 
     app.include_router(portable_router(workspace))
     if gmsh is not None:
         from vibe_engineering.api.connector import connector_router
+        from vibe_engineering.api.mesh_quality import quality_router
         from vibe_engineering.api.step_mesh import check_gmsh, step_mesh_router
 
         check_gmsh(gmsh)
         app.include_router(step_mesh_router(workspace, gmsh))
+        app.include_router(quality_router(workspace))
         app.include_router(connector_router(workspace))
     if deck is not None and solver is None:
         raise ValueError("八孔输入需要同时指定 CalculiX。")
@@ -141,10 +145,16 @@ def create_app(
             response.headers["X-VE-Workspace"] = project
         if path == "/api/personal/session":
             response.headers["X-VE-Recovery"] = "1"
+            response.headers["X-VE-Material-Library"] = "1"
+            response.headers["X-VE-Mesh-Quality"] = "1" if gmsh else "0"
+            response.headers["X-VE-Balanced-Mesh"] = "1" if gmsh else "0"
+            response.headers["X-VE-Graded-Mesh"] = "1" if gmsh else "0"
             response.headers["X-VE-Mesh"] = "1" if gmsh else "0"
             response.headers["X-VE-Connectors"] = "1" if gmsh else "0"
             response.headers["X-VE-Mechanics"] = "1" if gmsh and solver else "0"
             response.headers["X-VE-Mechanics-V2"] = "1" if gmsh and solver else "0"
+            response.headers["X-VE-Mechanics-V3"] = "1" if gmsh and solver else "0"
+            response.headers["X-VE-Mechanics-V4"] = "1" if gmsh and solver else "0"
             response.headers["X-VE-Contact"] = "1" if gmsh and solver else "0"
             response.headers["X-VE-Models"] = "1" if solver else "0"
             response.headers["X-VE-Kit"] = "1" if personal_kit else "0"

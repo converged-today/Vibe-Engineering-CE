@@ -30,6 +30,12 @@ _EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
 _TOO_FINE = f"网格预计或实际超过 {MAX_NODES} 节点或 {MAX_ELEMENTS} 单元预算，请增大尺寸或降低精细度。"
 
 
+class _BadCells(InvalidStep):
+    """保留一次实际划分的单元，不与重试得到的另一套编号混用。"""
+
+    report: dict[str, Any] | None = None
+
+
 class _OverBudget(InvalidStep):
     """首轮已超过规模限制时不再加密。"""
 
@@ -149,12 +155,12 @@ def _quality(mesh: Any, tags: list[int], volume: float) -> dict[str, float | int
             raise InvalidStep("缺少单元质量指标。")
         for number, value in enumerate(values, 1):
             if not math.isfinite(value) or value <= 0:
-                raise InvalidStep(f"单元 {number} 退化或倒置，{metric} 无效。")
+                raise _BadCells(f"单元 {number} 退化或倒置，{metric} 无效。")
         if metric == "minSICN":
             worst = min(values)
             index = values.index(worst) + 1
             if worst < 0.01:
-                raise InvalidStep(
+                raise _BadCells(
                     f"单元 {index} 的 minSICN 低于 0.01，请调整几何或网格尺寸。"
                 )
             result.update(min_quality=worst, worst_element=index)
@@ -181,7 +187,24 @@ def _write_mesh(model: Any, order: int, volumes: list[float]) -> dict[str, Any]:
     if len(tags) * width != len(flat) or len(set(tags)) != len(tags):
         raise InvalidStep("单元数量或编号异常。")
     bodies = element_bodies(model, tags)
-    quality = _quality(mesh, tags, math.fsum(volumes))
+    try:
+        quality = _quality(mesh, tags, math.fsum(volumes))
+    except _BadCells as exc:
+        from vibe_engineering.solver.mesh_quality import from_worker
+
+        try:
+            exc.report = from_worker(
+                labels,
+                coords,
+                flat,
+                bodies,
+                width,
+                mesh.getElementQualities(tags, "minSICN"),
+            )
+        except (ValueError, ArithmeticError, TypeError, IndexError, KeyError):
+            # 坐标或连接关系不足以形成独立报告，仍按原始错误拒绝生成。
+            pass
+        raise
     if len(volumes) > 1:
         # 小实体的体积偏差不能被总成中较大的实体掩盖。
         measures: list[list[float]] = [[] for _ in volumes]
@@ -283,17 +306,61 @@ def _import_solids(gmsh: Any) -> list[float]:
 
 
 def discretize(
-    gmsh: Any, requested: float, order: int, fineness: int
+    gmsh: Any, requested: float, order: int, fineness: int, profile: str | None = None
 ) -> dict[str, Any]:
     volumes = _import_solids(gmsh)
     volume = math.fsum(volumes)
     size = _size(gmsh.model, volume, requested, fineness)
+    if profile is not None:
+        if order != 1 or not requested or len(volumes) != 2:
+            raise InvalidStep("局部加密只支持双实体、手动尺寸和一次四面体。")
+        if profile == "gap-refined":
+            from vibe_engineering.solver.gap_meshing import generate as refine_gap
+
+            refine = refine_gap
+        elif profile == "clamp-refined":
+            from vibe_engineering.solver.clamp_meshing import generate as refine_clamp
+
+            refine = refine_clamp
+        elif profile == "gap-graded":
+            from vibe_engineering.solver.gap_graded import generate as grade_gap
+
+            refine = grade_gap
+        elif profile == "clamp-graded":
+            from vibe_engineering.solver.clamp_graded import generate as grade_clamp
+
+            refine = grade_clamp
+        elif profile == "clamp-balanced":
+            from vibe_engineering.solver.clamp_balanced import generate as balance_clamp
+
+            refine = balance_clamp
+        else:
+            raise InvalidStep("未知的网格设置。")
+        try:
+            refine(gmsh, size)
+        except InvalidStep:
+            raise
+        except Exception as exc:
+            raise InvalidStep("局部加密失败，请核对曲面、圆边和网格尺寸。") from exc
+        mesh = gmsh.model.mesh
+        _check_count(mesh)
+        kinds, tags, _ = mesh.getElements(3)
+        if list(kinds) != [4] or not tags[0] or len(tags[0]) > MAX_ELEMENTS:
+            raise InvalidStep("局部加密未生成符合预算的一次四面体网格。")
+        return {
+            "strategy": profile,
+            "size_mm": size,
+            "solids": len(volumes),
+            "volume_mm3": volume,
+            **_write_mesh(gmsh.model, order, volumes),
+        }
     # 首轮沿用 B4。小孔允许更小的局部边长，薄壁曲面增加圆周分段。
     # 各次使用同一子进程的 60 秒总预算，设置的最大边长和质量阈值不变。
     strategies = [_DEFAULT, _LOCAL, _DENSE]
     if find_cones(gmsh.model):
         strategies.insert(1, _CONE)
     failures: list[str] = []
+    diagnostic: tuple[int, dict[str, Any]] | None = None
     for strategy in strategies:
         if failures:
             # Gmsh 抛出 overlapping facets 后，仅 mesh.clear() 仍可能产生空网格。
@@ -314,8 +381,19 @@ def discretize(
             if not failures and isinstance(exc, _OverBudget):
                 raise
             failures.append(str(exc))
+            if isinstance(exc, _BadCells) and exc.report is not None:
+                diagnostic = len(failures), exc.report
     reasons = " ".join(dict.fromkeys(failures))
-    raise InvalidStep(f"已尝试 {len(strategies)} 种网格策略。{reasons}")
+    message = f"已尝试 {len(strategies)} 种网格策略。{reasons}"
+    if diagnostic:
+        attempt, report = diagnostic
+        error = _BadCells(
+            f"已尝试 {len(strategies)} 种网格策略。"
+            f"以下为第 {attempt} 次划分。{failures[attempt - 1]}"
+        )
+        error.report = report
+        raise error
+    raise InvalidStep(message)
 
 
 def main() -> int:
@@ -327,10 +405,17 @@ def main() -> int:
         return 3
     try:
         result = discretize(
-            gmsh, float(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+            gmsh,
+            float(sys.argv[1]),
+            int(sys.argv[2]),
+            int(sys.argv[3]),
+            sys.argv[4] if len(sys.argv) > 4 else None,
         )
     except InvalidStep as exc:
         Path("error.txt").write_text(str(exc), encoding="utf-8")
+        if isinstance(exc, _BadCells) and exc.report is not None:
+            with Path("rejected.json").open("x", encoding="ascii") as out:
+                json.dump(exc.report, out, allow_nan=False, separators=(",", ":"))
         return 2
     finally:
         gmsh.finalize()

@@ -165,6 +165,12 @@ class ModelQueue:
             yield db
 
     def freeze(self, name: str, content: str) -> FrozenModel:
+        return self.freeze_for_review(name, content)[0]
+
+    def freeze_for_review(
+        self, name: str, content: str
+    ) -> tuple[FrozenModel, tuple[str, ...]]:
+        """仅预检回执增加未指派材料提示，保持已冻结格式和票据身份。"""
         deck = parse_model(content)
         source = content.encode("utf-8")
         model = FrozenModel.describe("model-" + uuid4().hex, name, source, deck)
@@ -174,7 +180,7 @@ class ModelQueue:
                 "INSERT INTO models VALUES (?,?,?,?,?)",
                 (model.model_id, raw, sha256(raw).digest(), source, deck.normalized),
             )
-            return _frozen(db, model.model_id)[0]
+            return _frozen(db, model.model_id)[0], deck.ignored_materials
 
     def _folder(self, ticket: ModelTicket) -> Path:
         path = self.root / ticket.job_id

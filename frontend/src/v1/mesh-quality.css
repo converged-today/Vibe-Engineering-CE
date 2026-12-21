@@ -1,0 +1,70 @@
+.mq-host { container-type:inline-size; }
+.mq-panel { font-variant-numeric:tabular-nums; }
+.mq-panel .ve-note { margin-top:0; }
+.mq-panel svg { vertical-align:middle; }
+.mq-panel .mq-summary { font-size:12px; color:var(--sub); }
+.mq-panel .mq-summary b { color:var(--ink); }
+.mq-grid { display:grid; grid-template-columns:minmax(0,1fr) 334px; gap:14px; margin-block:10px; }
+.mq-grid main,.mq-grid aside { min-width:0; }
+.mq-grid aside { display:flex; flex-direction:column; gap:6px; }
+.mq-grid aside label { padding:0; justify-content:space-between; }
+.mq-grid aside label input { width:94px; padding-block:4px; }
+.mq-search,.mq-pages { display:flex; gap:6px; align-items:center; justify-content:space-between; }
+.mq-search input { flex:1; }
+.mq-panel .ve-sub { line-height:1.55; font-size:12px; }
+.mq-distribution { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); align-items:center; gap:4px; margin-bottom:8px; }
+.mq-distribution small { display:block; font-weight:400; color:var(--sub); }
+.mq-distribution button { position:relative; flex-direction:column; gap:4px; font-size:11.5px; color:var(--sub); padding:4px 2px; }
+.mq-distribution strong { font-size:12px; color:var(--ink); }
+.mq-distribution button span { width:100%; border-radius:3px; background:#e7ecf5; }
+.mq-distribution i { display:block; height:5px; background:var(--blue); border-radius:3px; }
+.mq-distribution button:enabled i { min-width:2px; }
+.mq-distribution [data-quality-bin="0"] i { background:var(--red); }
+.mq-distribution [data-quality-bin="1"] i { background:var(--orange); }
+.mq-panel button[aria-pressed=true]:is(.btn,[data-quality-bin]) { background:var(--pale); color:var(--blue); }
+.mq-panel .mq-stage { height:clamp(310px,calc(94vh - 474px),505px); border:1px solid var(--line); border-radius:8px; }
+.mq-panel[data-status="rejected"] .mq-stage { height:clamp(310px,calc(94vh - 496px),505px); }
+.mq-trace,.mq-empty { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; fill:none; }
+.mq-empty { display:grid; place-items:center; color:var(--sub); }
+.mq-stage .s-tip { padding:3px 8px; border-radius:5px; background:#fffffff0; max-width:100%; white-space:normal; }
+.mq-stage .s-tip:empty { display:none; }
+.mq-panel .mq-results { flex:1; min-height:250px; height:auto; border-radius:8px; border:1px solid var(--line); }
+.mq-results .s-area { padding:0; flex-direction:column; gap:0; background:white; }
+.mq-results .s-pool { flex:1 1 0; position:relative; height:0; scrollbar-gutter:stable; }
+.mq-results .s-area .mq-cols { display:grid; grid-template-columns:1fr .65fr 1.3fr; gap:5px; text-align:right; align-items:center; }
+.mq-results .mq-cols span:first-child { text-align:left; }
+.mq-results .s-area>div.mq-cols { color:var(--sub); font-size:12px; padding:5px 28px 5px 13px; border-bottom:1px solid var(--line); }
+.mq-pages { padding:4px 6px; border-top:1px solid var(--line); font-size:12px; }
+.mq-panel .mq-tools { margin-bottom:6px; }
+.mq-tools .btn { padding:4px 8px; }
+.mq-panel [data-quality-detail] { min-height:70px; }
+.mq-values { margin-block:4px; gap:4px 12px; font-size:12px; }
+.mq-values b { font-weight:600; }
+.mq-panel summary { color:var(--blue); cursor:pointer; font-size:12px; }
+.mq-panel details[open] { max-width:100%; }
+.mq-panel .ve-act { margin-top:8px; padding-top:10px; }
+.mq-panel .ve-act details { margin-right:auto; }
+.mq-panel .ve-act details[open] { flex-basis:100%; }
+.mq-panel .ve-table { table-layout:fixed; }
+.mq-panel .ve-table :is(td,th) { padding:5px; overflow-wrap:anywhere; }
+@container (width<1030px) {
+  .mq-distribution { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  .mq-grid { grid-template-columns:minmax(0,1fr) 296px; }
+}
+@container (width<730px) {
+  .mq-grid { grid-template-columns:minmax(0,1fr); }
+  .mq-panel .mq-results { height:320px; flex:auto; }
+  .mq-panel[data-status] .mq-stage { height:330px; }
+  .mq-panel [data-quality-detail] { min-height:0; }
+  .mq-panel .mq-tools { justify-content:flex-start; }
+}
+@container (width<440px) {
+  .mq-panel .mq-stage .s-vbar { right:0; left:auto; transform:none; }
+  .mq-distribution button { font-size:10.5px; }
+  .mq-meta .btn { white-space:normal; text-align:left; max-width:100%; }
+  .mq-panel .mq-summary { justify-content:flex-start; }
+  .mq-panel .mq-results .s-selector { flex-wrap:wrap; }
+  .mq-panel .mq-results .s-selector .s-btn { padding-inline:4px; font-size:12px; }
+  .mq-panel .ve-act details { flex-basis:100%; }
+  .mq-panel .mq-values span { min-width:0; overflow-wrap:anywhere; }
+}

@@ -1,6 +1,7 @@
 """从备份原文复核设置。无本机归档依赖，不保存冻结输入、签发票据或派发作业。"""
 
 import json
+from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 from vibe_engineering.workspace.portable import Invalid
@@ -9,15 +10,39 @@ if TYPE_CHECKING:
     from vibe_engineering.solver import assembly, friction_input
 
 type Record = dict[str, Any]
-_APPLIED = frozenset({"spatial", "multifriction", "joint"})
+_PAIRED = frozenset({"spatial", "multifriction", "gap", "clamp"})
+_CONNECTED = frozenset({"joint", "clamp"})
+_APPLIED = _PAIRED | _CONNECTED | {"statics"}
 MODES = _APPLIED | {"assembly", "friction", "contact"}
 
 
 def _conditions(raw: Record, *, validate: bool = False) -> Record:
-    # 原文不能携带任何复核状态。B7 的纯校验函数需要完整请求形状，仅临时副本补位。
+    # 原文不能携带任何复核状态。纯校验函数需要完整请求形状，仅临时副本补位。
     if not isinstance(raw, dict) or "confirmed" in raw:
-        raise Invalid("不能从备份继承接触复核或确认状态。")
+        raise Invalid("不能从备份继承工况复核或确认状态。")
     return {**raw, "confirmed": validate}
+
+
+def _static_materials(raw: Record, solids: int) -> None:
+    # solids 已逐体核对拓扑。保留原始行序和曲线，不按下标补配、排序或回填材料。
+    if "materials" not in raw:
+        if solids != 1 or "temperature_c" in raw or "gravity" in raw:
+            raise Invalid("旧版静力材料只能用于单实体且不能附带温度或重力。")
+        return
+    materials = raw["materials"]
+    if "young_mpa" in raw or "poisson" in raw:
+        raise Invalid("逐体材料不能混入旧版全局材料参数。")
+    if (
+        not isinstance(materials, list)
+        or len(materials) != solids
+        or {
+            m["body"]
+            for m in materials
+            if isinstance(m, dict) and type(m.get("body")) is int
+        }
+        != set(range(1, solids + 1))
+    ):
+        raise Invalid("静力材料必须按当前拓扑的实体编号逐体指定，每体恰有一条。")
 
 
 class Mechanics:
@@ -92,14 +117,19 @@ class Mechanics:
         from vibe_engineering.solver.connector import ConnectorSet, validate_mesh
 
         mesh_id = version["mesh_id"]
-        contact = version[mode] if mode and mode != "joint" else None
+        connectors = version["connectors"]
+        if mode == "statics" and any(c.get("enabled") is True for c in connectors):
+            raise Invalid("静力工况不能同时启用连接器。")
+        contact = version[mode] if mode and mode not in {"joint", "statics"} else None
         pairs = contact.get("pairs", [contact]) if contact else []
         support = list(version.get("support", {}).get("ids", []))
         if contact:
             support.append(contact["support_face"])
+        if mode == "statics":
+            support.extend(version["statics"]["support_faces"])
         raw = {
             "mesh_id": mesh_id,
-            "connectors": version["connectors"],
+            "connectors": connectors,
             "support_ids": support,
             "contact_ids": sorted(
                 {i for pair in pairs for i in (pair["master_face"], pair["slave_face"])}
@@ -113,14 +143,18 @@ class Mechanics:
             self._checked.add(key)
 
     def _applied(self, mode: str, version: Record) -> None:
-        """B7 调用只读校验模块核对原网格和参数，不调用求解或持久化接口。"""
+        """仅调用白名单模块的只读校验接口，不调用求解或持久化接口。"""
         mesh_id = version["mesh_id"]
         raw = version[mode]
         if not isinstance(raw, dict) or raw.get("mesh_id") != mesh_id:
             raise Invalid("应用的工况与网格版本不符。")
-        if mode == "joint":
-            if "connectors" in raw or version.get("support", {}).get("ids"):
-                raise Invalid("连接器工况只能引用本版连接器且不能叠加固定支承。")
+        if mode in {"joint", "statics"} and version.get("support", {}).get("ids"):
+            raise Invalid("本工况不能叠加模态固定支承。")
+        if mode == "statics":
+            _static_materials(raw, version["solids"])
+        if mode in _CONNECTED:
+            if "connectors" in raw:
+                raise Invalid("连接器工况只能引用本版连接器。")
             connectors = version.get("connectors")
             if not isinstance(connectors, list) or not any(
                 c.get("enabled") is True for c in connectors
@@ -131,43 +165,24 @@ class Mechanics:
         if key in self._checked:
             return
         data = _conditions(raw, validate=True)
-        if mode != "joint":
+        if mode in _PAIRED:
             if not isinstance(data["pairs"], list) or not data["pairs"]:
                 raise Invalid("接触工况必须包含本版的全部接触对。")
             data["pairs"] = [_conditions(pair, validate=True) for pair in data["pairs"]]
-        if mode == "spatial":
-            from vibe_engineering.solver import spatial
-
-            spatial.validate_settings(
-                mesh_id,
-                self.mesh,
-                self.topology,
-                spatial.Conditions.model_validate(data, strict=True),
-            )
-        elif mode == "multifriction":
-            from vibe_engineering.solver import multifriction
-
-            multifriction.validate_settings(
-                mesh_id,
-                self.mesh,
-                self.topology,
-                multifriction.Conditions.model_validate(data, strict=True),
-            )
-        else:
-            from vibe_engineering.solver import joint
-
-            joint.validate_settings(
-                mesh_id,
-                self.mesh,
-                self.topology,
-                joint.Conditions.model_validate(data, strict=True),
-            )
+        # mode 仅来自 check 中 MODES 与 _APPLIED 的白名单交集，按需载入对应模块。
+        adapter = import_module("vibe_engineering.solver." + mode)
+        adapter.validate_settings(
+            mesh_id,
+            self.mesh,
+            self.topology,
+            adapter.Conditions.model_validate(data, strict=True),
+        )
         self._checked.add(key)
 
     def check(self, version: Record) -> None:
         modes = version.keys() & MODES
         if len(modes) > 1:
-            raise Invalid("同一版本不能同时应用多种接触或连接器工况。")
+            raise Invalid("同一版本不能同时应用多种工况。")
         mode = next(iter(modes), "")
         try:
             if mode == "assembly":
@@ -181,8 +196,9 @@ class Mechanics:
         except Invalid:
             raise
         except ImportError as exc:
-            raise Invalid("缺少对应版本的离线接触或连接器核验模块。") from exc
+            raise Invalid("缺少对应版本的离线工况或连接器核验模块。") from exc
         except (
+            OSError,
             ValueError,
             KeyError,
             TypeError,
@@ -191,4 +207,4 @@ class Mechanics:
             AttributeError,
         ) as exc:
             # 不回显未经信任的输入值或异常里的本机路径。
-            raise Invalid("接触或连接器设置与当前网格不符，无法迁移。") from exc
+            raise Invalid("工况或连接器设置与当前网格不符，无法迁移。") from exc

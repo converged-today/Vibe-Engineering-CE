@@ -65,6 +65,16 @@ def client_for(workspace: Path, gmsh: Path) -> TestClient:
     "query",
     [
         "file=source.step",
+        "size_mm=2&profile=unknown",
+        "size_mm=0&profile=clamp-balanced",
+        "size_mm=1.3&profile=clamp-balanced&order=2",
+        "size_mm=0&profile=gap-graded",
+        "size_mm=1.6&profile=clamp-graded&order=2",
+        "size_mm=1&profile=clamp-graded&profile=clamp-refined",
+        "size_mm=0&profile=gap-refined",
+        "size_mm=1&profile=gap-refined&profile=gap-refined",
+        "size_mm=1&profile=clamp-refined&order=2",
+        "size_mm=1&profile=../other",
         "size_mm=1&size_mm=0",
         "order=2&order=1",
         "order=0",
@@ -240,6 +250,23 @@ def test_stopped_process_never_publishes(tmp_path: Path) -> None:
         assert not list((tmp_path / "step-mesh").iterdir())
 
 
+def test_profile_identity_is_stable_and_versioned() -> None:
+    digest = sha256(HEADER).hexdigest()
+    options = {
+        None: "step-v3",
+        **{key: "step-v4-" + key for key in ("gap-refined", "clamp-refined")},
+        "clamp-balanced": "step-v6-clamp-balanced",
+        **{key: "step-v5-" + key for key in ("gap-graded", "clamp-graded")},
+    }
+    for profile, schema in options.items():
+        args = [schema, step_mesh.GMSH_VERSION, digest, 1.2, 1, 5]
+        identity = step_mesh._identity(digest, 1.2, 1, 5, strategy=profile)
+        assert identity == sha256(json.dumps(args).encode("ascii")).hexdigest()
+        if profile:
+            with pytest.raises(step_mesh.DamagedMesh):
+                step_mesh._identity(digest, 1.2, 1, 5, strategy=profile, legacy=True)
+
+
 @pytest.fixture(scope="module")
 def gmsh_root() -> Path:
     if not os.environ.get("VE_STEP_GMSH"):
@@ -247,6 +274,63 @@ def gmsh_root() -> Path:
     root = Path(os.environ["VE_STEP_GMSH"]).absolute()
     check_gmsh(root)
     return root
+
+
+@pytest.mark.parametrize("order", [1, 2])
+def test_failed_attempt_is_diagnostic_only(
+    tmp_path: Path, gmsh_root: Path, order: int
+) -> None:
+    data = (
+        Path(__file__).parents[2] / "examples/personal-v1/quality-sliver.step"
+    ).read_bytes()
+    url = f"{PATH}?size_mm=2&order={order}"
+    with client_for(tmp_path, gmsh_root) as client:
+        response = client.post(url, content=data, headers={"X-VE-Mesh-Quality": "1"})
+        assert response.status_code == 422
+        quality = response.json()["quality"]
+        assert quality["status"] == "rejected"
+        assert quality["reason"] == response.json()["detail"]
+        assert "第 3 次划分。单元 595 " in quality["reason"]
+        assert quality["input_sha256"] == sha256(data).hexdigest()
+        assert all(
+            quality[key] is None
+            for key in ("mesh_id", "mesh_sha256", "topology_sha256")
+        )
+        assert quality["element_type"] == ("C3D4" if order == 1 else "C3D10")
+        assert quality["settings"] == {
+            "size_mm": 2,
+            "order": order,
+            "fineness": 5,
+            "profile": None,
+        }
+        cells = quality["cells"]
+        assert len(cells) == 1594
+        assert sum(c["min_sicn"] < 0.01 for c in cells) == 18
+        assert min(cells, key=lambda c: c["min_sicn"])["id"] == 595
+        assert not list(step_mesh.mesh_root(tmp_path).iterdir())
+        if order == 1:
+            legacy = client.post(url, content=data)
+            assert legacy.status_code == 422
+            assert legacy.json() == {"detail": quality["reason"]}
+        assert not list(step_mesh.mesh_root(tmp_path).iterdir())
+
+
+def test_bad_diagnostic_sidecar_never_published(tmp_path: Path) -> None:
+    from vibe_engineering.solver.mesh_quality import from_worker
+
+    (tmp_path / "error.txt").write_text("划分失败", encoding="utf-8")
+    report = from_worker(
+        [1, 2, 3, 4],
+        [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1],
+        [1, 2, 3, 4],
+        [1],
+        4,
+        [math.sqrt(2 / 3)],
+    )
+    for content in ("{", "null", json.dumps(report)):
+        (tmp_path / "rejected.json").write_text(content, encoding="utf-8")
+        with pytest.raises(step_mesh.DamagedMesh):
+            step_mesh._rejection(tmp_path, 1)
 
 
 @pytest.fixture(scope="module")

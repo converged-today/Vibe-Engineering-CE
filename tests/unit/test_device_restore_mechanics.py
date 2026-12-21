@@ -4,6 +4,7 @@ import json
 import math
 from copy import deepcopy
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -26,13 +27,15 @@ from vibe_engineering.workspace.portable_state import encode
 
 
 def _mesh(
-    solids: int, ring: bool, plate: bool = False
+    solids: int, ring: bool, plate: bool, gap_mm: float, flange: bool
 ) -> tuple[bytes, bytes, int, int]:
     # 每扇区按体对角线剖分成六个正向四面体。扇区内面和环间接触面分别处理。
     nodes: list[str] = []
     cells: list[str] = []
     faces: list[Row] = []
     sectors = 8 if ring else 1
+    layers = 2 if flange else 1
+    stride = 2 * (layers + 1)
     for body in range(1, solids + 1):
         base = len(nodes)
         group: list[Row] = []
@@ -40,12 +43,15 @@ def _mesh(
         if plate:
             # 内孔使用整圆柱，外缘压到正方形四侧，供连接器独立指定支承和加载平面。
             kinds = ["Cylinder", *(["Plane"] * 6)]
+        if flange:
+            # 只将远离贴合面的半幅外侧面作为支承/加载面，不与接触或孔边共节点。
+            kinds.append("Plane")
         for kind in kinds:
             face = {"id": len(faces) + 1, "body": body, "kind": kind, "sides": []}
             faces.append(face)
             group.append(face)
         for i in range(sectors if ring else 2):
-            for dz in (0, 1):
+            for dz in range(layers + 1):
                 for dr in (0, 1):
                     theta = i * math.tau / sectors
                     radius = 3.0 + 4 * dr
@@ -56,11 +62,11 @@ def _mesh(
                         if ring
                         else (10 * dr, 10 * i)
                     )
-                    z = (12 if plate else 10) * (body - 1) + 10 * dz
+                    z = (10 + gap_mm) * (body - 1) + 10 * dz // layers
                     nodes.append(f"{len(nodes) + 1},{x},{y},{z}")
-        for i in range(sectors):
-            first = base + 4 * i
-            last = base if ring and i == sectors - 1 else first + 4
+        for i, layer in product(range(sectors), range(layers)):
+            first = base + stride * i + 2 * layer
+            last = base + 2 * layer if ring and i == sectors - 1 else first + stride
             order = (
                 first + 1,
                 first + 2,
@@ -80,6 +86,8 @@ def _mesh(
             sides = group
             if plate:
                 outside = (1, 4, 5, 6)[((i + 1) // 2) % 4]
+                if flange and outside == 1 and layer == body - 1:
+                    outside = 7
                 sides = [group[0], group[outside], group[2], group[3]]
             for item, (a, b, side) in zip(
                 sides,
@@ -88,6 +96,10 @@ def _mesh(
                 ],
                 strict=True,
             ):
+                if (item is group[2] and layer) or (
+                    item is group[3] and layer < layers - 1
+                ):
+                    continue
                 item["sides"].extend([[start + a, side], [start + b, side]])
     lines = ["*NODE", *nodes, "*ELEMENT,TYPE=C3D4,ELSET=SOLID", *cells]
     mesh = ("\n".join(lines) + "\n").encode()
@@ -137,9 +149,14 @@ def _bolt(mesh_id: str) -> Row:
 
 
 def _mesh_version(
-    solids: int, ring: bool, plate: bool = False
+    solids: int,
+    ring: bool,
+    plate: bool = False,
+    *,
+    gap_mm: float = 0,
+    flange: bool = False,
 ) -> tuple[Row, dict[str, bytes]]:
-    mesh, topology, nodes, elements = _mesh(solids, ring, plate)
+    mesh, topology, nodes, elements = _mesh(solids, ring, plate, gap_mm, flange)
     step = sha256(STEP).hexdigest()
     digest = sha256(mesh).hexdigest()
     topo = sha256(topology).hexdigest()

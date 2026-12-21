@@ -17,7 +17,7 @@ type Id = Annotated[int, Field(gt=0, lt=2**31)]
 type Positive = Annotated[float, Field(gt=0)]
 type Motion = Literal["free", "rigid", "spring"]
 
-MESSAGE = "设置已复核，尚未转换为求解输入。请在连接器静力中确认支承与载荷。"
+MESSAGE = "设置已复核，尚未转换为求解输入。请在连接器静力或螺栓预紧与接触中复核工况。"
 
 _UNITS: dict[str, dict[str, float]] = {
     "stiffness": {"N/m": 1, "N/mm": 1000},

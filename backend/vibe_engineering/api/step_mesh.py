@@ -1,17 +1,21 @@
 """本机 STEP 实体网格。仅接收原始字节和尺寸参数，不启动求解。"""
 
 import re
+from hashlib import sha256
 from pathlib import Path
 from threading import Lock
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.requests import ClientDisconnect
+from starlette.responses import JSONResponse
 
 from vibe_engineering.solver.step_mesh import (
+    REFINED,
     CancelledMesh,
     DamagedMesh,
     MeshSummary,
+    RejectedMesh,
     check_gmsh,
     create_mesh,
     mesh_root,
@@ -29,8 +33,9 @@ def _settings(request: Request) -> tuple[float, int, int]:
         "size_mm",
         "order",
         "fineness",
+        "profile",
     }:
-        raise HTTPException(422, "仅允许 size_mm、order 和 fineness 各一次。")
+        raise HTTPException(422, "仅允许 size_mm、order、fineness 和 profile 各一次。")
     size = query.get("size_mm", "0")
     order = query.get("order", "1")
     fineness = query.get("fineness", "5")
@@ -47,6 +52,10 @@ def _settings(request: Request) -> tuple[float, int, int]:
         raise HTTPException(
             422, "尺寸须为 0（自动）或正数，阶次为 1 或 2，精细度为 1 至 10。"
         )
+    if "profile" in query and (
+        query["profile"] not in REFINED or order != "1" or float(size) <= 0
+    ):
+        raise HTTPException(422, "局部加密须选用已支持的算法、手动正边长和一次四面体。")
     return float(size), int(order), int(fineness)
 
 
@@ -65,8 +74,8 @@ def step_mesh_router(workspace: Path, gmsh: Path) -> APIRouter:
     gmsh = gmsh.absolute()
     active = Lock()
 
-    @router.post("")
-    async def generate(request: Request) -> MeshSummary:
+    @router.post("", response_model=MeshSummary)
+    async def generate(request: Request) -> MeshSummary | JSONResponse:
         size, order, fineness = _settings(request)
         if not active.acquire(blocking=False):
             raise HTTPException(429, "已有网格正在生成，请稍后重试。")
@@ -87,7 +96,36 @@ def step_mesh_router(workspace: Path, gmsh: Path) -> APIRouter:
                 return False
 
             return await create_mesh(
-                root, gmsh, source, size, order, fineness, disconnected
+                root,
+                gmsh,
+                source,
+                size,
+                order,
+                fineness,
+                disconnected,
+                profile=request.query_params.get("profile"),
+            )
+        except RejectedMesh as exc:
+            if request.headers.get("x-ve-mesh-quality") != "1":
+                raise HTTPException(422, str(exc)) from exc
+            detail = str(exc)
+            diagnostic = {
+                **exc.report,
+                "status": "rejected",
+                "reason": detail,
+                "input_sha256": sha256(source).hexdigest(),
+                "mesh_id": None,
+                "mesh_sha256": None,
+                "topology_sha256": None,
+                "settings": {
+                    "size_mm": size,
+                    "order": order,
+                    "fineness": fineness,
+                    "profile": request.query_params.get("profile"),
+                },
+            }
+            return await anyio.to_thread.run_sync(
+                JSONResponse, {"detail": detail, "quality": diagnostic}, 422
             )
         except InvalidStep as exc:
             raise HTTPException(422, str(exc)) from exc

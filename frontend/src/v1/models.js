@@ -52,6 +52,8 @@ export function describeModel(model,esc) {
   return `<div class="ve-row"><b class="ve-ellipsis">${esc(model.name)}</b><span class="ve-tag">本机实算</span></div>
     <p>${mesh}${analysisName(model)}${esc(modes)} · CalculiX 2.24</p>
     ${types?`<p class="ve-sub">${esc(types)} · ${esc(model.constrained_dofs)} 个约束自由度</p>`:''}
+    ${model.materialSummary?`<p class="ve-sub" data-modal-source>${esc(model.materialSummary)}</p>`:''}
+    ${model.ignored_materials?.length?`<p class="ve-note" data-unassigned>未指派材料 · ${esc(model.ignored_materials.slice(0,10).join('、'))}${model.ignored_materials.length>10?' 等 '+model.ignored_materials.length+' 项':''}。不参与本次计算。</p>`:''}
     ${model.supportSummary?`<p>${esc(model.supportSummary)}</p>`:''}
     <div class="ve-note">按文件中的单位制运行冻结模型。独立保存本次输出，未与当前设计建立区域映射，不自动采信。</div>
     <p class="ve-sub" style="overflow-wrap:anywhere">输入 SHA-256　${esc(model.input_sha256)}</p>

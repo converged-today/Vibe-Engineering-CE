@@ -64,6 +64,7 @@ def inspect(
                 summary.requested_size_mm,
                 summary.order,
                 summary.fineness,
+                strategy=summary.strategy,
             )
         ):
             raise InvalidModel("连接器的 STEP、网格或拓扑摘要不符。")

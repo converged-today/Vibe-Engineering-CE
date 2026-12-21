@@ -85,15 +85,23 @@ def _storage() -> Iterator[None]:
         raise HTTPException(503, "无法核对模型或作业存储，请检查本机工作区。") from exc
 
 
+class ModelReview(FrozenModel):
+    ignored_materials: list[str] | None = None
+
+
 def model_router(workspace: Path, solver: Path) -> APIRouter:
     """analysis 取 frequency 或 static。两份摘要分别对应原文和实际求解输入。"""
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = ModelQueue(workspace, solver)
 
-    @router.post("/models")
-    def freeze(upload: Annotated[tuple[str, str], Depends(_upload)]) -> FrozenModel:
+    @router.post("/models", response_model_exclude_none=True)
+    def freeze(upload: Annotated[tuple[str, str], Depends(_upload)]) -> ModelReview:
         with _storage():
-            return queue.freeze(*upload)
+            model, ignored = queue.freeze_for_review(*upload)
+            return ModelReview(
+                **model.model_dump(),
+                ignored_materials=list(ignored) if ignored else None,
+            )
 
     @router.post("/models/{model_id}/jobs")
     def submit(

@@ -1,9 +1,10 @@
 // 本机作业只读服务端票据。演示队列的计时器、工程备份和 Agent 均不接触这些记录。
+import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
 import {contactItem,contactReport,completeContact,isContact} from './contact-results.js'
 
 import {kinds,isMechanics,mechanicsItem,completeMechanics,mechanicsReport,mechanicsFields} from './mechanics-results.js'
-import {advanced,checkConnectors,same} from './mechanics-state.js'
+import {availableKind,checkConnectors,same} from './mechanics-state.js'
 
 const contactJob=j=>isContact(j)||isMechanics(j)
 const prefix=j=>isMechanics(j)?'/'+j.analysis:isContact(j)?'/contact':''
@@ -28,9 +29,9 @@ const modelInfo = j => ({
 })
 
 export function connectTickets(view) {
-  const {deck,workspace,hasModels,hasContact,hasMechanics} = view.session
+  const {deck,workspace,hasModels,hasContact} = view.session
   if (!deck && !hasModels) return null
-  const available=kinds.filter(k=>advanced.includes(k)?view.session.hasMechanicsV2:hasMechanics)
+  const available=kinds.filter(k=>availableKind(view.session,k))
   const {esc,button} = view
   const key = 've.ccx.' + workspace + '.' + deck
   const headers = {'X-VE-Workspace':workspace, ...(deck ? {'X-VE-Deck':deck} : {})}
@@ -56,9 +57,9 @@ export function connectTickets(view) {
     } catch {}
   }
 
-  async function request(suffix, json) {
+  async function request(suffix, json, timeoutMs=15000) {
     const response = await fetch(endpoint+suffix, {
-      cache:'no-store', signal:AbortSignal.timeout(15000),
+      cache:'no-store', signal:AbortSignal.timeout(timeoutMs),
       ...(json ? {method:'POST', body:JSON.stringify(json)} : {}),
       headers: json ? {...headers, 'Content-Type':'application/json'} : headers,
     })
@@ -163,6 +164,27 @@ export function connectTickets(view) {
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
         ${!busy() && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+      if (job.analysis==='statics' && validOutput(job)) {
+        const open=document.createElement('button')
+        open.type='button'
+        open.className='btn'
+        open.dataset.staticField=''
+        open.textContent='查看结果云图'
+        open.onclick=()=>{
+          view.close()
+          view.open('staticResult',job.job_id+'~'+job.run_id)
+        }
+        target.querySelector('.ve-act').prepend(open)
+      }
+      if (view.session.hasMechanicsV4 && ['gap','clamp'].includes(job.analysis) && validOutput(job)) {
+        const compare=document.createElement('button')
+        compare.type='button'
+        compare.className='btn'
+        compare.dataset.convergence=''
+        compare.textContent='网格收敛对比'
+        compare.onclick=()=>showConvergence(view,job,jobs.filter(j=>j.analysis===job.analysis&&validOutput(j)),request,()=>monitor(id))
+        target.querySelector('.ve-act').prepend(compare)
+      }
       const log = target.querySelector('#ccx-log')
       if (log) log.ontoggle = async () => {
         if (!log.open) return
@@ -205,7 +227,7 @@ export function connectTickets(view) {
 
   function checkMesh(model,source) {
     if (source) source()
-    if (model?.analysis==='joint') return
+    if (model?.analysis==='joint'||model?.analysis==='clamp') return
     if (!model?.mesh_id) return
     for (const node of view.s.nodes) {
       for (const version of node.stepMesh?.versions||[]) {
@@ -239,7 +261,7 @@ export function connectTickets(view) {
         else remember(requestId)
         try {
           const path = model ? prefix(model)+'/models/'+encodeURIComponent(model.model_id)+'/jobs' : '/jobs'
-          const raw = await request(path,{request_id:requestId})
+          const raw = await request(path,{request_id:requestId},model&&isMechanics(model)?90000:15000)
           const job = normalize(model,raw)
           if (isMechanics(model) && !same(job.model,model.model)) throw Error('冻结设置已变化，请核对票据。')
           if (job.request_id!==requestId || job.input_sha256!==(model?.input_sha256 || deck) ||
@@ -275,20 +297,38 @@ export function connectTickets(view) {
       if (!hasModels || retry || busy()) throw Error('请先到本机作业核对当前请求。')
       return request('/surface-models',spec)
     },
+    materials(data) {
+      if (!view.session.hasMaterialLibrary) throw Error('本机未配置个人材料库。')
+      return request('/materials',data)
+    },
     contact(path,data) {
       if (!hasContact) throw Error('本机未配置接触求解。')
       if (path==='/preflight' && (retry || busy())) throw Error('请先到本机作业核对当前请求。')
       return request('/contact'+path,data)
     },
+    async staticField(id,run) {
+      if (!available.includes('statics') || !/^job-[a-f0-9]{32}$/.test(id)) throw Error('未找到该静力作业。')
+      const path='/statics/jobs/'+id
+      const job=mechanicsItem('statics',await request(path))
+      if (!validOutput(job) || job.job_id!==id || job.run_id!==run) throw Error('运行身份不符或结果不完整。')
+      const envelope=await request(path+'/field')
+      const {field,frd_sha256:sha}=envelope
+      if (['job_id','run_id','model_id','mesh_id','input_sha256'].some(k=>job[k]!==envelope[k]) ||
+          sha!==job.outputs_sha256?.['mod.frd'] || sha!==job.results.frd_sha256 || sha!==field?.frd_sha256 ||
+          field.nodes!==job.model.nodes || field.elements!==job.model.elements || field.element_type!==job.model.element_type)
+        throw Error('原始场与本次运行的输入、网格或输出摘要不符。')
+      return {job,field}
+    },
+    staticJobs:meshId=>jobs.filter(j=>j.analysis==='statics' && j.mesh_id===meshId),
     mechanics(kind,path,data) {
-      if (!available.includes(kind)) throw Error('本机未配置该接触求解。')
+      if (!available.includes(kind)) throw Error('本机未配置该类型的求解。')
       if (path==='/preflight' && (retry || busy())) throw Error('请先到本机作业核对当前请求。')
-      return request('/'+kind+path,data)
+      return request('/'+kind+path,data,['gap','clamp','statics'].includes(kind)?90000:15000)
     },
     confirmMechanics:(kind,frozen,source)=>submit(mechanicsItem(kind,frozen),null,source),
     confirmContact:frozen=>submit(contactItem(frozen)),
     confirmModel:model=>submit(model),
-    launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送接触请求':'重送 INP 请求'):'打开 INP','file-input','btn',busy()&&!retry?'disabled':''):'')+
+    launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',busy()&&!retry?'disabled':''):'')+
       (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',busy()&&!pending?'disabled':''):''),
     count:status=>jobs.filter(j=>j.status===status).length,
     get unavailable(){return unavailable},

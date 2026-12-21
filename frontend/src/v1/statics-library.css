@@ -1,0 +1,16 @@
+.vs-library .ce-lib button{height:auto;flex:none;text-align:left}
+.vs-library .ce-lib article{min-width:0;max-height:300px;overflow:auto}
+.vs-library .vs-copy-name{font-size:12px;margin:6px 0;color:var(--sub)}
+.vs-library .ce-lib button span{min-width:0}
+.vs-library .ce-lib button small{display:block;color:var(--sub);font-size:11px;font-weight:400;font-variant-numeric:tabular-nums}
+.vs-library [data-legacy-option]{font-size:13px}
+.vs-library [data-legacy-option] input{width:auto;accent-color:var(--accent)}
+.vs-library :is([data-lib-status],[data-lib-version]){font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.vs-library [data-lib-version]{color:var(--sub)}
+.vs-library .vs-library-actions{margin-top:10px;flex-wrap:wrap}
+.vs-library [data-lib-use]{margin-left:auto}
+@media(max-width:500px){
+  .vs-library .ce-lib{grid-template-columns:minmax(0,1fr)}
+  .vs-library .ce-lib>div{max-height:126px;border-right:0;border-bottom:1px solid var(--line)}
+  .vs-library .ce-lib article{padding:10px}
+}

@@ -11,7 +11,7 @@ from functools import partial
 from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Any, Literal
 
 import anyio
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +24,8 @@ from .step_topology import MAX_TOPOLOGY
 
 TIMEOUT = 60.0
 GMSH_VERSION = "4.15.2"
+GRADED = ("gap-graded", "clamp-graded")
+REFINED = ("gap-refined", "clamp-refined", *GRADED, "clamp-balanced")
 # 已核验 Windows gmsh-local 环境。uv 可将包文件硬链接到缓存，逐文件核对摘要。
 _GMSH = {
     "Scripts/python.exe": "0b471133e110cfb53a061cad528ce8e517d7b9ac41a0a396c39ad795a487fc14",
@@ -36,6 +38,14 @@ type Disconnected = Callable[[], Awaitable[bool]]
 
 class CancelledMesh(Exception):
     """浏览器已取消请求。"""
+
+
+class RejectedMesh(InvalidStep):
+    """质量未通过，只允许将失败尝试的坐标和指标用于一次诊断。"""
+
+    def __init__(self, reason: str, report: dict[str, Any]):
+        super().__init__(reason)
+        self.report = report
 
 
 class DamagedMesh(Exception):
@@ -115,10 +125,24 @@ def _read(path: Path, limit: int) -> bytes:
 
 
 def _identity(
-    digest: str, size: float, order: int, fineness: int, *, legacy: bool = False
+    digest: str,
+    size: float,
+    order: int,
+    fineness: int,
+    *,
+    legacy: bool = False,
+    strategy: str | None = None,
 ) -> str:
+    schema = "step-v2" if legacy else "step-v3"
+    if strategy in REFINED:
+        if legacy or order != 1 or size <= 0:
+            raise DamagedMesh
+        generation = (
+            6 if strategy == "clamp-balanced" else 5 if strategy in GRADED else 4
+        )
+        schema = f"step-v{generation}-{strategy}"
     config = [
-        "step-v2" if legacy else "step-v3",
+        schema,
         GMSH_VERSION,
         digest,
         float(size),
@@ -146,6 +170,10 @@ def _read_bundle(root: Path, mesh_id: str) -> tuple[MeshSummary, bytes, bytes | 
         mesh = _read(folder / "mesh.inp", MAX_INPUT)
         if (
             mesh_id != summary.mesh_id
+            or (
+                summary.strategy in REFINED
+                and (summary.solids != 2 or summary.element_type != "C3D4")
+            )
             or summary.input_sha256 != sha256(source).hexdigest()
             or summary.mesh_sha256 != sha256(mesh).hexdigest()
             or _identity(
@@ -154,6 +182,7 @@ def _read_bundle(root: Path, mesh_id: str) -> tuple[MeshSummary, bytes, bytes | 
                 summary.order,
                 summary.fineness,
                 legacy=summary.topology_sha256 is None,
+                strategy=summary.strategy,
             )
             != mesh_id
         ):
@@ -191,6 +220,26 @@ def read_topology(root: Path, mesh_id: str) -> bytes:
     return topology
 
 
+def _rejection(folder: Path, order: int) -> InvalidStep:
+    reason = _read(folder / "error.txt", 4096).decode("utf-8")
+    path = folder / "rejected.json"
+    if not os.path.lexists(path):
+        return InvalidStep(reason)
+    from .mesh_quality import validate_report
+
+    try:
+        report = json.loads(_read(path, 12 * 1024**2))
+        validate_report(report)
+        if report["element_type"] != ("C3D4" if order == 1 else "C3D10") or not any(
+            cell["min_sicn"] < 0.01 or cell["det_jac_mm3"] <= 0
+            for cell in report["cells"]
+        ):
+            raise DamagedMesh
+    except (ValueError, TypeError, KeyError, ArithmeticError, RecursionError) as exc:
+        raise DamagedMesh from exc
+    return RejectedMesh(reason, report)
+
+
 async def _run(
     gmsh: Path,
     folder: Path,
@@ -198,6 +247,7 @@ async def _run(
     order: int,
     fineness: int,
     disconnected: Disconnected,
+    profile: str | None = None,
 ) -> _Metrics:
     env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
     env.update(TEMP=str(folder), TMP=str(folder), OMP_NUM_THREADS="1")
@@ -211,6 +261,8 @@ async def _run(
         str(order),
         str(fineness),
     ]
+    if profile is not None:
+        args.append(profile)
     with worker_job() as job:
         env["VE_STEP_JOB"] = job
         deadline = time.monotonic() + TIMEOUT
@@ -237,7 +289,7 @@ async def _run(
                     process.kill()
                     process.wait()
     if process.returncode == 2:
-        raise InvalidStep(_read(folder / "error.txt", 1024).decode("utf-8"))
+        raise await anyio.to_thread.run_sync(_rejection, folder, order)
     if process.returncode == 3:
         raise OSError("无法启动受限子进程")
     if process.returncode:
@@ -256,10 +308,14 @@ async def create_mesh(
     order: int,
     fineness: int,
     disconnected: Disconnected,
+    *,
+    profile: str | None = None,
 ) -> MeshSummary:
+    if profile is not None and (profile not in REFINED or order != 1 or size <= 0):
+        raise InvalidStep("请选择手动正边长和一次四面体进行局部加密。")
     source_unit = await anyio.to_thread.run_sync(inspect_source, source)
     digest = sha256(source).hexdigest()
-    mesh_id = _identity(digest, size, order, fineness)
+    mesh_id = _identity(digest, size, order, fineness, strategy=profile)
     try:
         summary, _ = await anyio.to_thread.run_sync(read_mesh, root, mesh_id)
         return summary
@@ -275,7 +331,12 @@ async def create_mesh(
         (folder / "source.step").write_bytes(
             source.removeprefix(b"\xef\xbb\xbf").strip()
         )
-        result = await _run(gmsh, folder, size, order, fineness, disconnected)
+        args = (gmsh, folder, size, order, fineness, disconnected)
+        result = await _run(*args, profile=profile) if profile else await _run(*args)
+        if (profile or result.strategy in REFINED) and (
+            result.strategy != profile or result.solids != 2
+        ):
+            raise DamagedMesh
         mesh = _read(folder / "mesh.inp", MAX_INPUT)
         topology = _read(folder / "topology.json", MAX_TOPOLOGY)
     with TemporaryDirectory(dir=root, prefix=".pending-") as pending:

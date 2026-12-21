@@ -35,19 +35,25 @@ async function scenario(label,test,expectedSubmits=1) {
     await page.locator('.vm-stage canvas').waitFor()
     await flush()
   }
-  const mesh=async (file,length=0,order=1)=>{
+  const mesh=async (file,length=0,order=1,profile='')=>{
     if (file) {
       await act('plus')
       await act('import')
       await page.locator('#stepfile').setInputFiles(file)
     } else await page.click('[data-settings]')
-    await page.selectOption('[name=sizing]',length?'manual':'auto')
+    if (profile) {
+      await page.selectOption('[name=profile]',profile)
+      assert.equal(await page.inputValue('[name=sizing]'),'manual')
+      assert.equal(await page.inputValue('[name=order]'),'1')
+      assert.ok(await page.locator('[name=order]').isDisabled())
+    } else await page.selectOption('[name=sizing]',length?'manual':'auto')
     if (length) await page.fill('[name=length]',String(length/1000))
-    await page.selectOption('[name=order]',String(order))
+    if (!profile) await page.selectOption('[name=order]',String(order))
     const res=page.waitForResponse(r=>r.url().startsWith(api+'step-mesh?'),{timeout:75000})
     await page.click('#step-generate')
     const response=await res,info=await response.json()
     assert.ok(response.ok(),info.detail)
+    if (profile) assert.equal(info.strategy,profile)
     await waitMesh(info.mesh_sha256)
     if(file) assert.equal(info.input_sha256,sha(readFileSync(file)))
     assert.equal(await page.textContent('[data-topology-hash]'),info.topology_sha256)
