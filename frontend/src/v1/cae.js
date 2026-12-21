@@ -1,3 +1,5 @@
+import {same as sameInput} from './mechanics-state.js'
+
 (()=>{const VE=window.VE;
 function engineBlock(model,rib,id,gap){
  // Render IDs for the example's named sets. Preserve them when decimating.
@@ -2039,7 +2041,7 @@ function schemas(kind,n,part,rev){
   ...(kind==='harmonic'?[selectF('response','响应表示',['幅值与相位','实部与虚部'])]:[]),
   {id:'notes',label:'工况说明',type:'text',value:'',placeholder:'载荷、单位与设计假设'}
  ],{fixed:true,hint:({frequency:'自由模态可以不施加支承。切换为约束模态后需指派约束。',dynamic:'设置初始条件与随时间变化的载荷，在仿真控制中定义时间区间。',marc:'打开热效应后可配置热边界。',thermomech:'顺序热应力仅做温度到力学的单向传递。动态惯性需选择瞬态热场，并核对无应力参考温度。',harmonic:'在边界条件下添加激励，在仿真控制中定义扫频。'})[kind]||'请复核求解器是否支持所选物理模式。'})
- const model=make('geometry','geometry','几何输入','Geometry',[pickField('bodies','参与分析的体','body',{value:View27.list(part.id,'body').map(e=>e.id)})],{fixed:true,hint:'几何来自 '+part.name+' · '+rev+'。子集变动后重新核对材料、约束和网格。'})
+ const model=make('geometry','geometry','几何输入','Geometry',[pickField('bodies','参与分析的体','body',{value:part.unmapped?[]:View27.list(part.id,'body').map(e=>e.id)})],{fixed:true,hint:'几何来自 '+part.name+' · '+rev+'。子集变动后重新核对材料、约束和网格。'})
  const basic=[
  make('point','primitive','参考点','Point',[geomFields('center','坐标')]),
  make('plane','primitive','参考平面','Plane',[geomFields('center','基准点'),geomFields('normal','法向',[0,0,1],'')],{validate:v=>dir(v,'normal')}),
@@ -2240,10 +2242,11 @@ function mount(host,opt){
  const vtSnap=node.vtSnap
  const identity=vtSnap&&/-T\d+$/.test(rev)?[vtSnap]:[]
  const scope=JSON.stringify([branch,pid,rev,a.member||'',modelRib,...identity])
- const key=JSON.stringify([branch,a.id,pid,kind,rev,a.member||'',modelRib,...identity])
+ const target=a.externalCase||node
+ const key=JSON.stringify([branch,a.id,pid,kind,rev,a.externalCase?.id||a.member||'',modelRib,...identity])
  node.vtCaeKey=key
  const prior=tabs.get(key)||{}
- const objects=Object.fromEntries(View27.list(pid).map(e=>[e.id,e]))
+ const objects=part.unmapped?{}:Object.fromEntries(View27.list(pid).map(e=>[e.id,e]))
  const defs=schemas(kind,a,part,rev),specs=Object.values(defs)
  const fresh=()=>({version:0,nodes:specs.filter(s=>s.fixed).map(s=>blank(s,s.id,0)),mesh:'',runs:[],sets:[]})
  const cfg=db.configs[key]||fresh()
@@ -2265,23 +2268,25 @@ function mount(host,opt){
    const v={...n.v}
    if(v.region)v.region=input.config.find(o=>o.id==='box'&&o.uid===v.region)?.v||v.region
    for(let f of defs[n.id]?.fields||[])if(f.type==='pick'&&Array.isArray(v[f.id]))v[f.id]=[...v[f.id]].sort()
-   return JSON.stringify([n.id,v])
+   // 本机存储会按键名重排 JSON 对象。仅规范化对象键，保留数组次序及原有选集语义。
+   return JSON.stringify([n.id,v],(_key,x)=>x&&typeof x==='object'&&!Array.isArray(x)
+    ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x)
   }).sort()
   return {...input,config}
  }
- const compatible=m=>!!m&&same(comparable(m.input),comparable(meshInputs()))
+ const compatible=m=>!!m&&sameInput(comparable(m.input),comparable(meshInputs()))
  const meshOK=()=>compatible(findMesh(cfg.mesh))
  const curVersion=()=>cfg.version?'草稿 D'+cfg.version:'未保存配置'
  const showHistory=!!(a.src||a.actual&&a.actual!=='—')
  function persist(change=true){
   if(change)cfg.version++
   db.configs[key]=cfg
- state.key=key;state.mesh=meshOK()?cfg.mesh:'';node.solver=root().solver;state.issues=issues().map(q=>q.msg)
+ state.key=key;state.mesh=meshOK()?cfg.mesh:'';target.solver=root().solver;state.issues=issues().map(q=>q.msg)
   if(kind==='thermal')node.kind=get('root').v.time+'传热'
-  if(state.mesh&&!node.mappingIssue)node.mesh=state.mesh
+  if(state.mesh&&!node.mappingIssue)target.mesh=state.mesh
   if(change){
-   node.value='';delete node.vtRun;node.status=state.issues.length?'待配置':'已配置'
-   if(node.cases?.[0])Object.assign(node.cases[0],{rev,value:''})
+   target.value='';delete target.vtRun;target.status=state.issues.length?'待配置':'已配置'
+   if(!a.externalCase&&node.cases?.[0])Object.assign(node.cases[0],{rev,value:''})
    if(priorApplied){archiveApplied(d,priorApplied);priorApplied=null}
    archiveApplied(d,historicalInput())
   }
@@ -2301,6 +2306,7 @@ function mount(host,opt){
  const objectList=()=>Object.values(objects).filter(o=>o.entity===entity)
  function notify(text,bad=false){if(disposed)return;let msg=$('.s-toast');clearTimeout(feedbackTimer);msg.hidden=false;msg.textContent=text;msg.classList.toggle('bad',bad);feedbackTimer=setTimeout(()=>msg.hidden=true,3800)}
  function example(install=false){
+  if(part.unmapped)return
   const add=(id,v={})=>{
    if(!defs[id])return
    const n=blank(defs[id],uid(),1)
@@ -2355,12 +2361,15 @@ function mount(host,opt){
   if(a.description26&&!inherit)get('root').v.notes=a.description26
  }
  function inheritGeometry(source,sourcePid,promoted=false){
-  const canMap=sourcePid===pid&&(promoted||node.mesh==='待重划')&&!node.mappingIssue&&source.nodes.every(n=>defs[n.id]?.fields.every(f=>f.type!=='pick'||(n.v[f.id]||[]).every(k=>objects[k])))
+  const canMap=!part.unmapped&&sourcePid===pid&&(promoted||node.mesh==='待重划')&&!node.mappingIssue&&source.nodes.every(n=>defs[n.id]?.fields.every(f=>f.type!=='pick'||(n.v[f.id]||[]).every(k=>objects[k])))
   copyTemplate({...source,scope:canMap?scope:source.scope||''},true)
   if(canMap&&source.mesh&&!cfg.mesh)cfg.remesh=true
  }
  if(!db.configs[key]){
-  const last=db.configs[state.key]
+  let last=db.configs[state.key]
+  if(last&&part.unmapped){
+   try{if(JSON.parse(state.key)[5]!== (a.externalCase?.id||''))last=null}catch{last=null}
+  }
   const promoted=node.vtRun&&d.runs.find(r=>r.id===node.vtRun&&r.vtSnap===vtSnap&&r.sourceRun)
   if(promoted?.sourceSnap){
    const source=VE.caePriorTemplate(a.id,promoted.sourceSnap)
@@ -2386,9 +2395,9 @@ function mount(host,opt){
   cfg.version=1
   persist(false)
  }
- if(cfg.remesh&&!node.mappingIssue&&VE.s.enabled.Gmsh!==false){exampleMesh();delete cfg.remesh}
- state.key=key;state.mesh=meshOK()?cfg.mesh:'';state.pid=pid;state.scope=scope;state.rev=rev;state.issues=issues().map(x=>x.msg);node.solver=root().solver
- if(state.mesh&&!node.mappingIssue)node.mesh=state.mesh
+ if(!part.unmapped&&cfg.remesh&&!node.mappingIssue&&VE.s.enabled.Gmsh!==false){exampleMesh();delete cfg.remesh}
+ state.key=key;state.mesh=meshOK()?cfg.mesh:'';state.pid=pid;state.scope=scope;state.rev=rev;state.issues=issues().map(x=>x.msg);target.solver=root().solver
+ if(state.mesh&&!node.mappingIssue)target.mesh=state.mesh
  function fromLibrary(cat){
   let n=list('materials').find(live)
   prepare(n?.uid||'material',!n)
@@ -2408,7 +2417,7 @@ function mount(host,opt){
 
  // Keep UI edits separate from the immutable job input.
  function historicalInput(){
-  const r=root(),m=meshOK()?findMesh(cfg.mesh):null,first=node.cases?.[0],refs=new Set(cfg.sets.flatMap(x=>x.ids||[]))
+  const r=root(),m=meshOK()?findMesh(cfg.mesh):null,first=a.externalCase||node.cases?.[0],refs=new Set(cfg.sets.flatMap(x=>x.ids||[]))
   const nodes=cfg.nodes.filter(live).map(n=>{
    const def=spec(n),x=effective(def,n,r)
    x.group=def.group
@@ -2435,7 +2444,11 @@ function mount(host,opt){
  host.classList.add('st27')
  host.innerHTML=head()+'<div class="s-bar"></div><div class="s-area"><div class="s-left"><nav class="s-tree" aria-label="仿真树"></nav><div class="s-job"></div></div><aside class="s-editor" aria-label="对象设置"></aside><section class="s-canvas"><canvas aria-label="结构模型 · 旋转、缩放与拾取"></canvas><div class="s-vtools"></div><div class="s-isolate"></div><div class="s-compass"></div><div class="s-vbar"></div><div class="s-side"></div><div class="s-tip"></div></section><div class="s-menu" hidden></div><div class="s-toast" role="status" hidden></div><dialog class="s-dialog"></dialog></div><div class="s-status"></div>'
  const canvas=$('canvas')
- const scene=View27.mount(canvas,{pid,rib:modelRib,root:pid==='drive',entity,selected:[],mesh:false,onPick:id=>chooseEntity(id),onHover:id=>{if(!disposed)$('.s-tip').textContent=objects[id]?.name||''},onCamera:c=>{if(!disposed&&c?.zoom){zoom=c.zoom;const l=$('[data-zoom27]');if(l)l.textContent=Math.round(zoom*100)+'%'}}})
+ const scene=part.unmapped?null:View27.mount(canvas,{pid,rib:modelRib,root:pid==='drive',entity,selected:[],mesh:false,onPick:id=>chooseEntity(id),onHover:id=>{if(!disposed)$('.s-tip').textContent=objects[id]?.name||''},onCamera:c=>{if(!disposed&&c?.zoom){zoom=c.zoom;const l=$('[data-zoom27]');if(l)l.textContent=Math.round(zoom*100)+'%'}}})
+ if(!scene){
+  canvas.insertAdjacentHTML('afterend','<div class="ce-empty" data-unmapped><h3>尚未映射几何</h3><p>可先编辑分析设置。实算前请导入模型并核对几何与网格。</p></div>')
+  canvas.remove()
+ }
  function prepare(id,add=false,copyNode=null){
   errors={};newNode=add;pick='';selection=[];active27=''
   const info=defs[id]
@@ -2631,6 +2644,7 @@ const val=(x,f)=>x===''?'':fmt(Number(x)/ratio(f,draft))
  }
  function issues(){
   const result=audit(cfg.nodes,defs,kind,objects).items
+  if(part.unmapped)result.unshift({target:'geometry',title:'几何输入',msg:'尚未映射几何'})
   if(!meshOK())result.push({target:'mesh',title:'网格',msg:cfg.mesh?'网格已过期，请更新':'请先生成或引用兼容的网格版本'})
   if(VE.s.enabled[root().solver]===false)result.push({target:'root',title:'求解器',msg:'请在插件页启用 '+root().solver})
   if(node.mappingIssue)result.push({target:'geometry',title:'几何输入',msg:'请在变更影响中修复约束选区映射'})
@@ -2669,6 +2683,10 @@ const val=(x,f)=>x===''?'':fmt(Number(x)/ratio(f,draft))
   view()
  }
  function view(){
+  if(!scene){
+   $('.s-status').textContent=dirty()?'有未应用的更改':curVersion()
+   return
+  }
   const f=pickSpec(),rendering=draft&&category(spec(draft),draftRoot())&&!draft.disabled
   const markers=[]
   if(rendering&&spec(draft).group==='bc'&&['fixed','force','pressure','displacement','imposed','surfaceLoad','remoteForce','heatFlux','convection','temperature','nodal','base','remoteDisplacement'].includes(draft.id)){
@@ -2855,7 +2873,7 @@ let nested=[],lastMsg=''
    if(op==='pool')showObjects=!showObjects
    if(!wide()&&(op==='pool'||op==='pick'))drawer='canvas'
    editor(true);layout();view()
-   if(op==='focusPick'){scene.set({selected:[b]});notify(scene.focus(b)===false?'当前剖切或隐藏状态下不可见':objects[b]?.name||b)}
+   if(op==='focusPick'&&scene){scene.set({selected:[b]});notify(scene.focus(b)===false?'当前剖切或隐藏状态下不可见':objects[b]?.name||b)}
    return
   }
   if(op==='commitSet'){
@@ -2906,11 +2924,11 @@ let nested=[],lastMsg=''
   if(['manual','cases','lab'].includes(op))return opt.reference(op)
   if(['meshImport','meshQA','fileCheck','diagnose','inspect','impact','vendor','assemblyCheck'].includes(op))return guard(()=>opt.more(op))
   if(op==='hide')hidden=!hidden
-  else if(op==='fit'){scene.fit();zoom=scene.camera().zoom}
+  else if(op==='fit'&&scene){scene.fit();zoom=scene.camera().zoom}
   else if(op==='select'||op==='pan')tool=op
   else if(op==='wire')wire=!wire
   else if(op==='meshView')meshView=!meshView
-  else if(op==='in'||op==='out'){zoom=Math.min(12,Math.max(.18,zoom*(op==='in'?1.2:1/1.2)));scene.set({zoom})}
+  else if(op==='in'||op==='out'){zoom=Math.min(12,Math.max(.18,zoom*(op==='in'?1.2:1/1.2)));scene?.set({zoom})}
   else if(op==='cut')cut=!cut
   else if(op==='flip')sign*=-1
   else return fullAction(op)
@@ -3013,7 +3031,7 @@ let nested=[],lastMsg=''
   if(disposed)return
   if((dirty()||nested.length)&&!meshBusy)drafts.set(key,clone({draft,base,newNode,panel,pick,selection,entity,nested}))
   tabs.set(key,{panel,folded:[...folded],groups:[...openGroups]})
-  disposed=true;clearTimeout(jobTimer);clearTimeout(feedbackTimer);watch.disconnect();document.removeEventListener('keydown',press,true);scene.dispose()
+  disposed=true;clearTimeout(jobTimer);clearTimeout(feedbackTimer);watch.disconnect();document.removeEventListener('keydown',press,true);scene?.dispose()
  }
  return {newContact:p=>{
    const id=defs.bonded?'bonded':'touching'
@@ -3051,8 +3069,10 @@ VE.caeInventory=()=>Object.entries(types).filter(([k])=>k!=='瞬态传热').map(
 VE.check=id=>{
  const node=VE.node(id)
  if(!node||node.type!=='analysis')return []
- if(node.cases?.slice(1).some(x=>x.id===VE.s.activeCase?.[id]))return ['历史工况只读，请返回主工况后提交']
- if(VE.s.enabled?.[node.solver]===false)return ['请在插件页启用 '+node.solver]
+ const chosen=node.cases?.slice(1).find(x=>x.id===VE.s.activeCase?.[id])
+ if(chosen&&(!chosen.externalCase||chosen.historic))return ['历史工况只读，请返回主工况后提交']
+ const solver=chosen?.solver||node.solver
+ if(VE.s.enabled?.[solver]===false)return ['请在插件页启用 '+solver]
  if(!types[node.kind])return ['自定义分析需要先选择物理类型']
  VE.cae(null,id)
  return VE.s.cae[id].issues
@@ -3066,7 +3086,7 @@ VE.caeTemplate=id=>{
  const c=cfgFor(id)
  return c?copy({nodes:c.nodes,sets:c.sets,scope:VE.s.cae[id].scope,mesh:c.mesh,vendor:c.vendor?.status==='returned'?c.vendor.review:undefined}):copy(VE.s.cae?.[id]?.template||{example:['modal','stress','engmode'].includes(id)})
 }
-function archivedConfig(id,snap,s){
+function archivedConfig(id,snap,s,caseId){
  if(!snap)return
  const db=s.ceData
  for(const [key,c] of Object.entries(db?.configs||{})){
@@ -3074,13 +3094,15 @@ function archivedConfig(id,snap,s){
   try{q=JSON.parse(key)}catch{continue}
   if(!Array.isArray(q)||q[1]!==id||q[7]!==snap||!c.nodes)continue
   const [branch,,pid,,rev,member,modelRib]=q
-  const scope=JSON.stringify([branch,pid,rev,member,modelRib,snap])
+  // 自建分析在配置索引中按工况分开，几何范围仍然按原始对象和快照匹配。
+  if(!s.systemKey&&member!==(caseId&&caseId!=='default'?caseId:''))continue
+  const scope=JSON.stringify([branch,pid,rev,s.systemKey?member:'',modelRib,snap])
   return {c,scope}
  }
 }
 VE.caeVersionAt=(id,snap,s=VE.s)=>archivedConfig(id,snap,s)?.c.version
-VE.caePriorTemplate=(id,snap)=>{
- const saved=archivedConfig(id,snap,VE.s)
+VE.caePriorTemplate=(id,snap,caseId)=>{
+ const saved=archivedConfig(id,snap,VE.s,caseId)
  if(!saved)return
  const {c,scope}=saved
  return copy({nodes:c.nodes,sets:c.sets,scope,mesh:c.mesh})
@@ -3293,19 +3315,29 @@ VE.cae=(el,id,snapshot=false)=>{
  const s=VE.s,n=VE.node(id)
  if(!n)return
  s.cae??={}
- const state=s.cae[id]??={},source=VE.node(n.input)||VE.node(n.parent)||VE.node('block')||{},pid=source.id==='engine'?'drive':source.id||'block'
- const part={id:pid,name:source.name||'独立几何'},rev=n.rev||source.rev||'V8'
+ const state=s.cae[id]??={},source=VE.node(n.input)||VE.node(n.parent)||VE.node('block')||{}
+ // 示例几何仅来自内置系统。已保存的分析保留原设置索引，禁止把占位几何当作可拾取的实体。
+ const unmapped=!s.systemKey
+ let legacy=false
+ if(unmapped&&state.key){
+  try{legacy=JSON.parse(state.key)?.[6]!=null}catch{ /* 未识别的旧索引不能作为示例输入 */ }
+ }
+ const pid=unmapped&&!legacy?source.id||'':source.id==='engine'?'drive':source.id||'block'
+ const part={id:pid,name:source.name||'独立几何',unmapped},rev=n.rev||source.rev||(unmapped&&!legacy?'':'V8')
  const ask=s.request;if(el)s.request=''
  if(!types[n.kind]){
   el.innerHTML='<div class="ce-empty"><h3>将问题匹配到分析类型</h3><p>'+html(n.desc||n.name)+'</p><select>'+Object.keys(types).map(k=>'<option>'+k+'</option>').join('')+'</select>'+tap('bind','载入专业设置','arrow-right','primary')+'</div>'
   el.querySelector('button').onclick=()=>{n.kind=el.querySelector('select').value;n.solver=n.kind==='疲劳分析'?'疲劳计算':'CalculiX';VE.render()}
   return
  }
- const a={...n,type:'cae',sw:n.kind==='疲劳分析'?'疲劳计算':n.solver||'CalculiX',kind26:types[n.kind],description26:n.desc||'',src:n.value}
+ const selfManaged=unmapped&&!n.standalone&&!n.counterpart&&['静力分析','模态分析'].includes(n.kind)
+ const selectedCase=selfManaged?n.cases?.slice(1).find(c=>c.externalCase&&!c.historic&&c.id===s.activeCase?.[id]):null
+ const target=selectedCase||n
+ const a={...n,type:'cae',externalCase:selectedCase,sw:n.kind==='疲劳分析'?'疲劳计算':target.solver||'CalculiX',kind26:types[n.kind],description26:n.desc||'',src:target.value}
  const kind=Struct27.kindOf(a)
  const trial=/-T\d+$/.test(rev)
  const version=trial?VE.vt?.current?.(source.id):null
- const modelRib=pid==='block'?(version?.key===rev?version.rib:null)??s.cadVersions?.find(v=>v.rev===rev)?.rib??s.rib??4:pid==='drive'&&source.rev===rev?s.cadVersions?.find(v=>v.rev===s.assembly)?.rib||4:source.rib||4
+ const modelRib=unmapped&&!legacy?null:pid==='block'?(version?.key===rev?version.rib:null)??s.cadVersions?.find(v=>v.rev===rev)?.rib??s.rib??4:pid==='drive'&&source.rev===rev?s.cadVersions?.find(v=>v.rev===s.assembly)?.rib||4:source.rib||4
  if(!el)return Struct27.mount(null,{a,part,rev,pid,kind,modelRib,branch:s.projectId||'local',headless:true,snapshot})
  let inst,mode='',job,disposePost=()=>{}
  const names=[['geometry','几何处理','box'],['setup','前处理','sliders-horizontal'],['mesh','网格','grid-3x3'],['solve','求解','play'],['result','后处理','chart-no-axes-combined']]
@@ -3327,17 +3359,19 @@ VE.cae=(el,id,snapshot=false)=>{
  top.querySelector('[data-ce=solver]').insertAdjacentHTML('afterend',tap('vendor','原厂编辑','external-link'))
  const vendorBtn=top.querySelector('[data-ce=vendor]')
  if(n.standalone)top.querySelector('i').insertAdjacentHTML('afterend',tap('join','加入 Flow','workflow','primary'))
+ if(selfManaged)top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend',
+  tap('addCase','新建工况','plus')+tap('copyCase','复制工况','copy')+tap('externalHistory','实算记录','history'))
  if(n.cases?.length>1){
   const active=s.activeCase??={},idx=Math.max(0,n.cases.findIndex(x=>x.id===active[id]))
   active[id]=n.cases[idx].id
-  top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend','<select aria-label="切换工况" class="ce-case">'+n.cases.map((x,i)=>'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+html(x.name)+(i?' · 只读':' · 主工况')+'</option>').join('')+'</select>')
+  top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend','<select aria-label="切换工况" class="ce-case">'+n.cases.map((x,i)=>'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+html(x.name)+(!i?' · 主工况':selfManaged&&x.externalCase&&!x.historic?'':' · 只读')+'</option>').join('')+'</select>')
   const cases=top.querySelector('.ce-case')
   cases.onchange=()=>{
    const next=n.cases[+cases.value];cases.value=String(idx)
    const apply=()=>{active[id]=next.id;VE.render()}
    if(inst)inst.guard(apply);else apply()
   }
-  if(idx>0){
+  if(idx>0&&!selectedCase){
    const item=n.cases[idx]
    top.querySelectorAll('button').forEach(b=>b.hidden=true)
    versionBtn.hidden=false;versionLabel(null,item.rev)
@@ -3350,9 +3384,9 @@ VE.cae=(el,id,snapshot=false)=>{
  }
  function mark(panel,ok,mesh){
   versionLabel(cfgFor(id)?.version,rev)
-  vendorBtn.hidden=n.solver!=='Abaqus'
+  vendorBtn.hidden=target.solver!=='Abaqus'
   vendorBtn.innerHTML=ic('external-link')+(cfgFor(id)?.vendor?.status==='editing'?'原厂回传':'原厂编辑')
-  top.querySelector('[data-ce=solver]').innerHTML=ic('cpu')+html(n.solver||a.sw)
+  top.querySelector('[data-ce=solver]').innerHTML=ic('cpu')+html(target.solver||a.sw)
   $('.ce-tabs span').textContent=ok?mesh+' · 已绑定':mesh?'网格已过期':'未绑定网格'
   if(mode==='result')return
   const k=cfgFor(id)?.nodes.find(z=>z.uid===panel)?.id||panel
@@ -3365,8 +3399,9 @@ VE.cae=(el,id,snapshot=false)=>{
   body.hidden=mode==='result';result.hidden=!body.hidden
   refresh()
  }
+ const forCase=r=>!selfManaged||(r.caseId||r.input?.caseId||'default')===(selectedCase?.id||'default')
  function refresh(){
-  const exists=j=>j.node===id&&sameGeometry(j,n)&&(!j.key||j.key===VE.fingerprint(n,s))
+  const exists=j=>j.node===id&&forCase(j)&&sameGeometry(j,n)&&(!j.key||j.key===VE.fingerprint(n,s))
   job=s.jobs.find(j=>exists(j)&&['running','queued'].includes(j.status))||s.jobs.find(exists)
   progress.hidden=mode==='result'||!job||mode!=='solve'&&!['running','queued','blocked'].includes(job.status)
   if(progress.hidden)return
@@ -3381,9 +3416,14 @@ VE.cae=(el,id,snapshot=false)=>{
  }
  function plans(){
   const original=n.counterpart||id
-  const other=n.solver==='Abaqus'?'CalculiX':'Abaqus'
-  const list=s.nodes.filter(x=>x.id===original||x.counterpart===original)
-  const rows=list.map((x,i)=>'<div class="ce-row"><div><b>'+html(x.name)+'</b>　'+html(x.solver)+'</div>'+(x.id===id?'<span>当前使用</span>':tap('choose'+i,'切换','arrow-right','btn'))+'</div>').join('')
+  const other=target.solver==='Abaqus'?'CalculiX':'Abaqus'
+  const condition=unmapped&&(selectedCase||n.cases?.[0])
+  const caseId=condition?.id||'default'
+  const primary=VE.node(original)
+  const primaryCase=primary?.cases?.find(c=>c.id===caseId)
+  const list=s.nodes.filter(x=>x.id===original?(!unmapped||caseId==='default'||primaryCase):
+   x.counterpart===original&&(!unmapped||(x.cases?.[0]?.id||'default')===caseId))
+  const rows=list.map((x,i)=>'<div class="ce-row"><div><b>'+html(x.name)+'</b>　'+html(x.id===original&&unmapped?primaryCase?.solver||x.solver:x.solver)+'</div>'+(x.id===id?'<span>当前使用</span>':tap('choose'+i,'切换','arrow-right','btn'))+'</div>').join('')
   VE.modal('求解方案 · 同一工况','<section class="ce-modal"><p>各方案分别保存配置，共用几何与兼容网格。复制将产生关联分析节点，原始结果保留。切换前请核对单位、模型与输出定义。</p>'+rows+'<hr><div class="ce-row">'+tap('edit','当前设置','sliders-horizontal','btn')+tap('compare','运行对比','columns-2','btn')+'</div>'+(kind==='fatigue'?'<p>疲劳计算使用独立的应力寿命路径。</p>':'<div class="ce-row"><b>'+other+' · '+(s.enabled[other]?'插件已启用':'插件未启用')+'</b>'+tap('create','复制为对算方案','copy-plus','primary')+'</div>')+'<p>插件未启用时仅能配置。V2.7 的 Code_Aster、Marc 等原版候选保留为设置来源，适配能力待验证，首版未接入。</p></section>',dlg=>{
    dlg.onclick=e=>{
     const k=e.target.closest('[data-ce]')?.dataset.ce
@@ -3395,8 +3435,12 @@ VE.cae=(el,id,snapshot=false)=>{
     if(k==='create'){
      const name=(VE.node(original)?.name||n.name)+' · 对算 '+list.length
      s.nodes.push({id:key,name,parent:n.parent,type:'analysis',input:n.input,rev:n.rev,vtSnap:n.vtSnap,kind:n.kind,solver:other,value:'',status:'待配置',desc:n.desc,metric:n.metric,standalone:n.standalone,counterpart:original})
-     s.cae[key]={template:VE.caeTemplate(id)}
+     if(condition)VE.node(key).cases=[{id:condition.id,name:condition.name,rev:n.rev,status:'待配置',value:''}]
+     const template=VE.caeTemplate(id)
+     if(unmapped)delete template.vendor
+     s.cae[key]={template}
     }
+    if(unmapped&&key===original)s.activeCase[original]=caseId
     VE.open('cae',key)
     VE.toast('已打开 '+VE.node(key).name+'，请复核后再提交')
    }
@@ -3404,7 +3448,7 @@ VE.cae=(el,id,snapshot=false)=>{
  }
  function template(){
   const list=templates().filter(t=>t.kind===n.kind&&t.config?.nodes)
-  VE.modal('分析模板 · '+n.kind,'<section class="ce-modal"><p>保存已应用的设置与输出定义。跨几何使用时，需重新核对全部选区与网格。</p><div class="ce-row"><input aria-label="模板名称" value="'+html(n.name+' 模板')+'">'+tap('save','保存模板','bookmark-plus','primary')+'</div><h4>我的模板</h4>'+(list.map((t,i)=>'<div class="ce-row"><b>'+html(t.name)+'</b>'+tap('load'+i,'使用模板','arrow-right','btn')+'</div>').join('')||'<p>同类型模板暂为空。</p>')+'<hr><div class="ce-row"><div><b>演示工况</b><p>用样例替换当前配置，保留运行历史。参数只供交互验证。</p></div>'+tap('fixture','填入示例','wand-sparkles','btn')+'</div><div class="ce-confirm"></div></section>',dlg=>{
+  VE.modal('分析模板 · '+n.kind,'<section class="ce-modal"><p>保存已应用的设置与输出定义。跨几何使用时，需重新核对全部选区与网格。</p><div class="ce-row"><input aria-label="模板名称" value="'+html(n.name+' 模板')+'">'+tap('save','保存模板','bookmark-plus','primary')+'</div><h4>我的模板</h4>'+(list.map((t,i)=>'<div class="ce-row"><b>'+html(t.name)+'</b>'+tap('load'+i,'使用模板','arrow-right','btn')+'</div>').join('')||'<p>同类型模板暂为空。</p>')+(unmapped?'':'<hr><div class="ce-row"><div><b>演示工况</b><p>用样例替换当前配置，保留运行历史。参数只供交互验证。</p></div>'+tap('fixture','填入示例','wand-sparkles','btn')+'</div>')+'<div class="ce-confirm"></div></section>',dlg=>{
    const input=dlg.querySelector('input')
    let apply
    dlg.onclick=e=>{
@@ -3488,7 +3532,7 @@ VE.cae=(el,id,snapshot=false)=>{
   const files=run?run.input:VE.caeTemplate(id)
   const footer=run?tap('back','返回后处理','arrow-left','btn'):tap('run','预检查','list-checks','primary')
   dialog(run?'只读输入 · '+run.id:k==='diagnose'?'诊断 · 定位与修复':'输入文件 · 配置核对',
-   rows([['分析',n.name],['几何修订',run?.rev||rev],['求解器',run?.solver||n.solver],['网格',run?.mesh||(inst.meshOK()?cfg().mesh:'未绑定或已过期')],['来源',run?'运行时记录':'已应用的设置 · D'+cfg().version]])+
+   rows([['分析',n.name],['几何修订',run?.rev||rev],['求解器',run?.solver||target.solver],['网格',run?.mesh||(inst.meshOK()?cfg().mesh:'未绑定或已过期')],['来源',run?'运行时记录':'已应用的设置 · D'+cfg().version]])+
    (errors.length?'<h4>待解决 '+errors.length+' 项</h4>'+errors.map((x,i)=>tap('err'+i,x.title+' · '+x.msg,'circle-alert','ce-blocker')).join(''):run?'':'<p>表单预检无阻断项。仍需核对实际输入文件、许可、材料来源和选区覆盖。</p>')+
    (files?'<p>以下为演示配置 JSON。完整求解器文件、外部依赖和场数据不包含在内。</p><pre>'+html(JSON.stringify(files,null,2))+'</pre>':'<p>该条历史记录未附输入快照，不从当前设置补齐。</p>')+
    '<div class="ce-row">'+(files?tap('export','下载配置','download','btn'):'')+(run?'':tap('jobs','后台作业','activity','btn'))+footer+'</div>',act=>{
@@ -3501,7 +3545,7 @@ VE.cae=(el,id,snapshot=false)=>{
  }
  function vendor(){
   const c=cfg(),copyState=c.vendor,editing=copyState?.status==='editing'
-  const enabled=s.enabled.Abaqus&&n.solver==='Abaqus'
+  const enabled=s.enabled.Abaqus&&target.solver==='Abaqus'
   const stale=editing&&(copyState.version!==c.version||copyState.rev!==rev||copyState.mesh!==c.mesh)
   const actions=editing?tap('discard','放弃副本','x','btn')+(stale||!enabled?'':tap('return','回传并保留差异','check','primary')):enabled?tap('start','建立工作副本','copy','primary'):tap('plugin','查看插件','puzzle','btn')
   dialog('Abaqus · '+(editing?'原厂回传':'原厂编辑'),'<p>本地交接演练，不启动 Abaqus，不读取 CAE 或 ODB 文件。编辑副本与原工程、运行记录分开保存。</p>'+
@@ -3596,7 +3640,45 @@ VE.cae=(el,id,snapshot=false)=>{
   }
   return {count:elements.size,points:pts.size,bad,minDet,worst}
  }
- function meshImport(){
+ async function caseAction(action){
+  if(!selfManaged)return
+  const current=()=>el.isConnected&&VE.s===s&&VE.node(id)===n&&VE.active()?.id===id&&!VE.active()?.vtLook
+  try{
+   if(action==='externalHistory'){
+    const {openExternalHistory}=await import('./external-mesh-binding.js')
+    if(current())openExternalHistory(VE,n,current)
+    return
+   }
+   const {addExternalCase}=await import('./external-analysis.js')
+   const duplicate=action==='copyCase',chosen=s.activeCase?.[id],snap=n.vtSnap
+   if(!current())return
+   VE.modal(duplicate?'复制工况':'新建工况','<section class="ce-modal"><label class="ve-field">工况名称<input name="caseName" maxlength="80"></label><p>'+
+    (duplicate?'复制已应用的设置和原件摘要。材料、支承和载荷需重新绑定，原工况的冻结输入、作业和结果保留在原处。':'使用空白设置，单独绑定原件和求解条件。')+
+    '</p><p role="alert" class="ve-red"></p><div class="ve-act">'+tap('confirm-case','确认创建','check','primary')+'</div></section>',dlg=>{
+    const field=dlg.querySelector('[name=caseName]')
+    const confirm=dlg.querySelector('[data-ce=confirm-case]')
+    confirm.onclick=async()=>{
+     if(confirm.disabled)return
+     confirm.disabled=true
+     try{
+      if(!current()||s.activeCase?.[id]!==chosen||n.vtSnap!==snap)throw Error('工况或设计已变化，请重新核对。')
+      await addExternalCase(VE,n,field.value,duplicate)
+      if(dlg.isConnected)VE.close()
+      if(current())VE.render()
+     }catch(error){confirm.disabled=false;dlg.querySelector('[role=alert]').textContent=error.message}
+    }
+    field.focus()
+   },450)
+  }catch(error){VE.toast(error.message)}
+ }
+ async function meshImport(){
+  if(unmapped&&VE.session.hasModels&&['静力分析','模态分析'].includes(n.kind)){
+   try{
+    const {openExternalMesh}=await import('./external-mesh.js')
+    if(el.isConnected&&VE.s===s&&VE.node(id)===n)openExternalMesh(VE,{node:n,analysisPage:el})
+   }catch(error){VE.toast(error.message)}
+   return
+  }
   dialog('导入外部网格 · 只读检查','<p>演示读取不超过 2 MiB 的 UTF-8 文本，识别 *NODE 和 *ELEMENT, TYPE=C3D4。核对节点编号、连接、方向及边长。导入的摘要留在当前分析，未建立区域映射前禁止用于求解。</p>'+
    '<input type="file" aria-label="选择 INP 网格" accept=".inp,.txt"><div class="ce-row"><label>长度单位 <select name="unit"><option>mm</option><option>m</option><option>cm</option></select></label>'+tap('sample','载入单元样例','file','btn')+'</div><article aria-live="polite"></article><div class="ce-row">'+tap('quality','查看质量','scan','btn')+tap('register','保存检查摘要','check','primary')+'</div>',
    ()=>{},640)
@@ -3629,7 +3711,7 @@ VE.cae=(el,id,snapshot=false)=>{
  function meshQA(){
   const c=cfg(),m=mesh(),external=c.external
   const available=inst.db.meshes.filter(x=>x.scope===inst.scope)
-  const related=s.runs.filter(x=>x.node===id&&sameGeometry(x,n))
+  const related=s.runs.filter(x=>x.node===id&&forCase(x)&&sameGeometry(x,n))
   const samples=c.conv||[['粗','',''],['中','',''],['细','','']]
   dialog('网格质量与收敛','<p>生成预览只保留参数和示意网格线。真实单元质量、节点覆盖及求解精度须另行验算。</p>'+
    rows([['绑定',inst.meshOK()?c.mesh+' · 配置兼容':'无兼容绑定'],['同几何网格',available.map(x=>x.id).join('、')||'无'],['当前网格',m?.summary||'待生成'],['同修订运行',related.map(x=>x.mesh+' · '+x.value).join('、')||'无']])+
@@ -3655,9 +3737,9 @@ VE.cae=(el,id,snapshot=false)=>{
  function post(){
   disposePost()
   const rootId=n.counterpart||id
-  const related=s.runs.filter(r=>(VE.node(r.node)?.counterpart||r.node)===rootId&&sameGeometry(r,n))
+  const related=s.runs.filter(r=>(VE.node(r.node)?.counterpart||r.node)===rootId&&forCase(r)&&sameGeometry(r,n))
   const primary=related.filter(r=>r.node===id)
-  if(!primary.length&&n.value&&n.vtSnap&&VE.vt?.records){
+  if(!primary.length&&!selectedCase&&n.value&&n.vtSnap&&VE.vt?.records){
    const inherited=VE.vt.records(source.id,n.vtSnap,id).filter(r=>r.node===id&&!r.frozen&&r.value===n.value&&r.accepted)
    primary.push(...inherited)
   }
@@ -3785,7 +3867,8 @@ VE.cae=(el,id,snapshot=false)=>{
   if(k==='trialHistory')return history()
   if(k==='jobs')return VE.jobs()
   inst.guard(()=>{
-   if(k==='new')VE.newAnalysis(n.parent)
+   if(['addCase','copyCase','externalHistory'].includes(k))caseAction(k)
+   else if(k==='new')VE.newAnalysis(n.parent)
    else if(k==='join')VE.actions.join(id)
    else if(k==='compare')VE.compare(id)
    else if(k==='solver')plans()

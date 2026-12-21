@@ -19,10 +19,12 @@ from vibe_engineering.solver.contact_geometry import (
     unique_keys,
 )
 from vibe_engineering.solver.contact_jobs import Conflict, ContactQueue, Ticket
+from vibe_engineering.solver.job_summary import JobSummary
 from vibe_engineering.solver.model_input import InvalidModel
+from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.step_mesh import DamagedMesh
 
-from .tickets import _no_query, _request_id
+from .tickets import _no_query, _request_id, register_cancel
 
 _FIELDS = {
     "mesh_id": "需要本机网格版本号，请重新选择网格。",
@@ -85,11 +87,15 @@ def _storage() -> Iterator[None]:
         raise HTTPException(503, "无法读取接触模型或作业，请检查本机工作区。") from exc
 
 
-def contact_router(workspace: Path, solver: Path) -> APIRouter:
+def contact_router(
+    workspace: Path, solver: Path, *, scheduler: LocalScheduler | None = None
+) -> APIRouter:
     router = APIRouter(
         prefix="/api/personal/contact", dependencies=[Depends(_no_query)]
     )
     queue = ContactQueue(workspace, solver)
+    queue.scheduler = scheduler
+    register_cancel(router, "/jobs", queue.cancel, Ticket)
 
     @router.post("/candidates")
     def candidates(data: Annotated[dict[str, object], Depends(_body)]) -> Candidate:
@@ -113,6 +119,11 @@ def contact_router(workspace: Path, solver: Path) -> APIRouter:
     ) -> Ticket:
         with _storage():
             return queue.submit(model_id, request_id)
+
+    @router.get("/job-summaries")
+    def job_summaries() -> dict[str, list[JobSummary]]:
+        with _storage():
+            return {"jobs": queue.summaries()}
 
     @router.get("/jobs")
     def jobs() -> dict[str, list[Ticket]]:

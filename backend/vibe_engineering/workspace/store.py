@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal
 
 from pydantic import ValidationError
 
@@ -15,30 +16,44 @@ from vibe_engineering.flow.verification import evaluate
 
 
 class FlowStore:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, initialize: bool = True) -> None:
         self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "flow.sqlite3"
-        with self._transaction() as db:
-            # 在同一写锁下检查并初始化空库。已有库缺项目记录时由 _read 拒绝。
-            db.execute("BEGIN IMMEDIATE")
-            if db.execute("PRAGMA schema_version").fetchone()[0] != 0:
-                return
-            db.execute(
-                "CREATE TABLE project(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)"
-            )
-            db.execute(
-                "INSERT INTO project VALUES(1, ?)",
-                (example_project().model_dump_json(),),
-            )
+        # 合成样本需要显式建库。服务与 CLI 仅在首次写入时创建旧库。
+        self._opened = False
+        if initialize:
+            self._ensure_database()
+
+    def _ensure_database(self) -> None:
+        if not self._opened:
+            # 初次建库独立提交。首条写命令被拒时也不会遗留空表或空文件。
+            with self._transaction("rwc") as db:
+                self._initialize(db)
+            self._opened = True
+
+    @staticmethod
+    def _initialize(db: sqlite3.Connection) -> None:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("PRAGMA schema_version").fetchone()[0] != 0:
+            return
+        db.execute(
+            "CREATE TABLE project(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO project VALUES(1, ?)", (example_project().model_dump_json(),)
+        )
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(
+        self, mode: Literal["ro", "rw", "rwc"]
+    ) -> Iterator[sqlite3.Connection]:
         if not self.path.resolve().is_relative_to(self.root):
             raise Refused(
                 "INVALID_PATH", "工程文件指向工作区外。", "请使用独立的本地工作区。"
             )
-        db = sqlite3.connect(self.path)
+        if mode == "rwc":
+            self.root.mkdir(parents=True, exist_ok=True)
+        db = sqlite3.connect(self.path.as_uri() + "?mode=" + mode, uri=True)
         try:
             with db:
                 yield db
@@ -64,11 +79,16 @@ class FlowStore:
         )
 
     def read(self) -> Project:
-        with self._transaction() as db:
-            return self._read(db)
+        if not self._opened and not self.path.exists() and not self.path.is_symlink():
+            return example_project()
+        with self._transaction("ro") as db:
+            project = self._read(db)
+            self._opened = True
+            return project
 
     def commit(self, command: Change) -> Project:
-        with self._transaction() as db:
+        self._ensure_database()
+        with self._transaction("rw") as db:
             db.execute("BEGIN IMMEDIATE")
             changed = apply(self._read(db), command)
             db.execute(

@@ -12,7 +12,7 @@ const formal=(id,s=S())=>id==='block'?s.cadVersions:(s.cadLedger[id]??=[])
 const valueMass=rib=>Number((28.4+(Number(rib)-4)*.25).toFixed(3))
 const order=(p)=>Object.values(p.entries).sort((a,b)=>Number(b.base.match(/\d+$/)?.[0]||0)-Number(a.base.match(/\d+$/)?.[0]||0)||parseInt(a.trial.slice(1)||0)-parseInt(b.trial.slice(1)||0))
 const editable=['scDraft','scDirty','emptySC','modelRef','rib','mass','vtSnap','scDemo']
-const changing=['rev','vtSnap','inputVersion','mappingIssue','solver','status','value','mesh','cases','vtCaeKey','vtRun','vtSource']
+const changing=['rev','vtSnap','inputVersion','mappingIssue','solver','status','value','mesh','cases','vtCaeKey','vtRun','vtSource','externalMesh','externalBinding']
 const grab=(o,keys)=>Object.fromEntries(keys.filter(k=>o[k]!==undefined).map(k=>[k,copy(o[k])]))
 const assign=(o,keys,data)=>{for(const k of keys)if(Object.hasOwn(data,k))o[k]=copy(data[k]);else delete o[k]}
 const keyOf=(id,rev)=>'base-'+id+'-'+rev
@@ -42,7 +42,11 @@ function records(id,snapId,analysisId){
 function blank(n,rev,snap){
  n.value='';n.mesh='待重划';n.status='待复算';n.rev=rev;n.vtSnap=snap;n.inputVersion=(n.inputVersion||0)+1
  delete n.vtRun;delete n.vtCaeKey;delete n.vtSource
- for(const c of n.cases||[]){if(!c.historic){c.value='';c.rev=rev}}
+ delete n.externalBinding
+ for(const c of n.cases||[])if(!c.historic){
+  c.value='';c.rev=rev
+  if(c.externalCase){delete c.externalBinding;delete c.mesh;c.status='待配置'}
+ }
 }
 // A V reference keeps the original frozen input. Its geometry belongs to the source T.
 function validSource(id,r){
@@ -148,7 +152,9 @@ function remember(id){
  e.cad=grab(n,editable)
  e.ops=copy(s.ops)
  for(const a of rows(id)){
-  const z=e.states[a.id]=copy(a)
+  // 票据只归原分析请求。切换方案时不创建第二份可被迟到回执污染的副本。
+  const {externalSubmissions,...state}=a
+  const z=e.states[a.id]=copy(state)
   e.cache[a.id]=copy(s.cae[a.id]||{})
   z.vtCaeKey=e.cache[a.id].key||z.vtCaeKey
   e.focus[a.id]=s.activeCase?.[a.id]
@@ -171,6 +177,11 @@ function project(id,key){
   const t=e.states[a.id]
   if(t&&t.rev===key&&t.vtSnap===n.vtSnap)assign(a,changing,t)
   else{
+   // 目标方案从未保存此分析时，不能把刚离开的工况或原件显示成目标方案的数据。
+   if(a.externalCaseSchema||a.externalMesh||a.cases?.some(c=>c.externalCase)){
+    delete a.externalMesh
+    if(a.cases?.some(c=>c.externalCase))delete a.cases
+   }
    blank(a,key,n.vtSnap)
    const r=records(id,n.vtSnap,a.id).find(x=>x.accepted&&validSource(id,x)&&!a.counterpart)
    if(r){
@@ -195,6 +206,14 @@ function fork(id,name,source){
  e.cad={vtSnap:uid(),rib:source?source.rib:(id==='block'?S().rib:n.rib),mass:source?source.mass:n.mass,modelRef:source?source.ref:(n.scDraft||n.modelRef)}
  e.ops=copy(S().ops)
  inheritCache(id,e)
+ for(const a of rows(id)){
+  if(!a.externalMesh&&!a.cases?.some(c=>c.externalCase))continue
+  if(source&&source.id!==n.vtSnap){delete e.cache[a.id];continue}
+  const {externalSubmissions,...state}=a
+  const inherited=e.states[a.id]=copy(state)
+  blank(inherited,key,e.cad.vtSnap)
+  e.focus[a.id]=S().activeCase?.[a.id]
+ }
  p.entries[key]=e
  return e
 }
@@ -229,10 +248,10 @@ function changed(id){
  const e=entry(id)
  if(id==='block'){n.rib=s.rib;n.mass=valueMass(n.rib);s.cadDirty=true}
  const previous=snapshot(id,n.vtSnap)
- if(previous||!n.vtSnap||rows(id).some(a=>a.value||s.cae?.[a.id]?.key)||s.jobs.some(j=>j.vtSnap===n.vtSnap))n.vtSnap=uid()
+ if(previous||!n.vtSnap||rows(id).some(a=>a.value||a.externalBinding||a.cases?.some(c=>c.externalBinding)||s.cae?.[a.id]?.key)||s.jobs.some(j=>j.vtSnap===n.vtSnap))n.vtSnap=uid()
  n.scDirty=true
  for(const a of rows(id)){
-  const template=(e.parent&&V.caePriorTemplate?.(a.id,e.parent))||V.caeTemplate?.(a.id)||s.cae?.[a.id]?.template
+  const template=(e.parent&&V.caePriorTemplate?.(a.id,e.parent,s.activeCase?.[a.id]))||V.caeTemplate?.(a.id)||s.cae?.[a.id]?.template
   blank(a,e.key,n.vtSnap)
   s.cae[a.id]=template?{template:copy(template)}:{}
  }

@@ -15,7 +15,7 @@ from .pending import inspect_pending
 
 type Record = dict[str, Any]
 
-# 固定公开模板。两次独立导出均得到这些 STEP 字节，见 docs/r05-validation.md。
+# 固定公开模板。两次独立导出均得到这些 STEP 字节，历史记录见 git show b57ce0a:docs/r05-validation.md。
 # 仅绑定实际几何，生成器及采集报告随本次改参保存。
 _BASE = "78c23af60eb371e5fedc1af54e87915d61d9b86b5f89644ee9d005d5017ef429"
 _R05 = "d8b890cf430ec0296f7e1c5a4450580d92e2ef5629485fce84b1e23126428340"

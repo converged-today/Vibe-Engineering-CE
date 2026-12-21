@@ -3,7 +3,7 @@
 import math
 import os
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -202,16 +202,28 @@ def _static(dat: bytes, deck: Deck, vectors: list[Vector]) -> tuple[float, list[
     return peak, reaction
 
 
-def extract(folder: Path, deck: Deck) -> Result:
+def _output_files(folder: Path) -> Iterator[Path]:
     run = folder / "run"
     for path in (folder.parent, folder, run):
         r05.check_path(path, directory=True)
-    outputs: dict[str, bytes] = {}
     for name, limit in (("mod.dat", 8), ("mod.frd", 32), ("ccx.log", 4)):
         path = run / name
         if not 0 < r05.check_path(path).st_size <= limit * 1024 * 1024:
-            raise ValueError
-        outputs[name] = path.read_bytes()
+            raise ValueError("原始求解文件为空或超出读取上限。")
+        yield path
+
+
+def output_digests(folder: Path) -> dict[str, str]:
+    """独立于 DAT/FRD 解析，先固定有界原始产物的完整摘要。"""
+    return {path.name: r05.digest(path) for path in _output_files(folder)}
+
+
+class ExtractionError(ValueError):
+    """只向票据写入固定的阶段诊断，不带出模型原文或本地路径。"""
+
+
+def extract(folder: Path, deck: Deck) -> Result:
+    outputs = {path.name: path.read_bytes() for path in _output_files(folder)}
     log = outputs["ccx.log"]
     if (
         b"CalculiX Version 2.24," not in log
@@ -220,15 +232,26 @@ def extract(folder: Path, deck: Deck) -> Result:
         or b"*ERROR" in log.upper()
         or b"*WARNING" in log.upper()
     ):
-        raise ValueError
+        raise ExtractionError(
+            "求解日志版本、分析类型或完成标志不符，或存在警告与错误。"
+        )
     hashes = {key: sha256(value).hexdigest() for key, value in outputs.items()}
     dat = outputs["mod.dat"]
-    values = _frequencies(dat, deck.modes) if deck.modes else []
-    vectors = _fields(outputs["mod.frd"], deck, values)
+    try:
+        values = _frequencies(dat, deck.modes) if deck.modes else []
+    except (ValueError, ArithmeticError, LookupError) as exc:
+        raise ExtractionError("DAT 频率表或模态阶次校验失败。") from exc
+    try:
+        vectors = _fields(outputs["mod.frd"], deck, values)
+    except (ValueError, ArithmeticError, LookupError) as exc:
+        raise ExtractionError("FRD 网格、位移场或振型校验失败。") from exc
     if values:
         message = f"已核对 {len(values)} 阶频率与位移场，未采信。"
         if not deck.fixed or values[0] <= 1e-4 * values[-1]:
             message += "频率列为实部，须结合振型复核刚体运动及近零阶。"
         return Result(values, None, [], hashes, message)
-    peak, reaction = _static(dat, deck, vectors)
+    try:
+        peak, reaction = _static(dat, deck, vectors)
+    except (ValueError, ArithmeticError, LookupError) as exc:
+        raise ExtractionError("DAT 与 FRD 位移或支承反力平衡校验失败。") from exc
     return Result([], peak, reaction, hashes, "位移场和反力平衡已核对，未采信。")

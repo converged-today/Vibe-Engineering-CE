@@ -1,10 +1,13 @@
 // 本机作业只读服务端票据。演示队列的计时器、工程备份和 Agent 均不接触这些记录。
+import {checkReceipt} from './external-analysis.js'
 import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
+import {mountExtraction} from './model-extraction.js'
+import {prepareReport,showReport} from './model-reports.js'
 import {contactItem,contactReport,completeContact,isContact} from './contact-results.js'
 
 import {kinds,isMechanics,mechanicsItem,completeMechanics,mechanicsReport,mechanicsFields} from './mechanics-results.js'
-import {availableKind,checkConnectors,same} from './mechanics-state.js'
+import {availableKind,checkConnectors,mechanicsName,same} from './mechanics-state.js'
 
 const contactJob=j=>isContact(j)||isMechanics(j)
 const prefix=j=>isMechanics(j)?'/'+j.analysis:isContact(j)?'/contact':''
@@ -16,6 +19,7 @@ const labels = {
   starting: '正在启动', unknown: '待核实',
 }
 const live = job => ['queued','starting','running'].includes(job.status)
+const pendingCheck = job => job.summary && job.status==='completed'
 const validModes = job => job.status === 'completed' && !!job.run_id &&
   (job.model_id ? job.frequencies_hz?.length > 0 && job.frequencies_hz.length === job.modes :
     job.frequencies_hz?.length === 6) && job.frequencies_hz.every(v=>Number.isFinite(v) && (job.model_id ? v >= 0 : v > 0))
@@ -28,8 +32,25 @@ const modelInfo = j => ({
   element_types:j.element_types,constrained_dofs:j.constrained_dofs,
 })
 
+// 摘要只允许列表身份与执行状态进入本地记录，详情单独向完整校验接口读取。
+function ticketSummary({job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status}) {
+  if (!/^job-[a-f0-9]{32}$/.test(job_id) || !/^ticket-[a-f0-9]{32}$/.test(ticket_id) ||
+      !/^[a-f0-9]{64}$/.test(input_sha256) || !request_id || !submitted_at ||
+      !Object.hasOwn(labels,status)) throw Error('作业摘要缺少有效票据。')
+  return {summary:true,job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status}
+}
+
+function modelSummary(j) {
+  const {model_id,normalized_sha256,analysis,name}=j
+  if (!/^model-[a-f0-9]{32}$/.test(model_id) || !/^[a-f0-9]{64}$/.test(normalized_sha256) ||
+      !['frequency','static'].includes(analysis) || typeof name!=='string') throw Error('作业摘要与输入模型不匹配。')
+  const report_plan_sha256=j.report_plan_sha256
+  if (report_plan_sha256!=null&&!/^[a-f0-9]{64}$/.test(report_plan_sha256)) throw Error('报告计划摘要无效。')
+  return {...ticketSummary(j),model_id,normalized_sha256,analysis,name,report_plan_sha256}
+}
+
 export function connectTickets(view) {
-  const {deck,workspace,hasModels,hasContact} = view.session
+  const {deck,workspace,hasModels,hasContact,hasJobSummaries,hasDeckSummaries,hasModelSummaries} = view.session
   if (!deck && !hasModels) return null
   const available=kinds.filter(k=>availableKind(view.session,k))
   const {esc,button} = view
@@ -49,6 +70,13 @@ export function connectTickets(view) {
   }
   let jobs = [], sending = false, unavailable = false, generation = 0, timeout
   const busy = () => sending || jobs.some(live)
+  const blocked = previous => {
+    if (sending) return true
+    if (!view.session.hasScheduler) return !previous && busy()
+    if (previous && (previous===retry?.requestId || previous===pending)) return false
+    return !!(retry || pending)
+  }
+  const associated=j=>j.request_id?.startsWith('inp.')
   function remember(id) {
     pending = id
     try {
@@ -69,14 +97,34 @@ export function connectTickets(view) {
     return data
   }
 
+  async function summaryList(path,project) {
+    const list=await request(path)
+    return {jobs:list.jobs.map(project)}
+  }
+
+  async function summaries(analysis) {
+    if (!hasJobSummaries) {
+      return summaryList('/'+analysis+'/jobs',j=>normalize({analysis},j))
+    }
+    return summaryList('/'+analysis+'/job-summaries',j=>{
+      const {model_id,candidate_sha256,mesh_id}=j
+      if (!new RegExp('^'+analysis+'-[a-f0-9]{64}$').test(model_id) ||
+          ![candidate_sha256,mesh_id].every(v=>/^[a-f0-9]{64}$/.test(v))) throw Error('作业摘要与模型不匹配。')
+      return {...ticketSummary(j),analysis,name:mechanicsName(analysis)+' · '+model_id.slice(-8),
+        model_id,candidate_sha256,mesh_id}
+    })
+  }
+
   async function refresh() {
     clearTimeout(timeout)
     const sequence = ++generation
+    if (view.scheduler) void Promise.resolve(view.scheduler.refresh()).catch(()=>{})
     try {
       const lists = await Promise.allSettled([
-        deck ? request('/jobs') : null, hasModels ? request('/model-jobs') : null,
-        ...available.map(k=>request('/'+k+'/jobs').then(list=>({jobs:list.jobs.map(j=>mechanicsItem(k,j))}))),
-        hasContact ? request('/contact/jobs').then(list=>({jobs:list.jobs.map(contactItem)})):null,
+        deck ? (hasDeckSummaries ? summaryList('/job-summaries',ticketSummary) : request('/jobs')) : null,
+        hasModels ? (hasModelSummaries ? summaryList('/model-job-summaries',modelSummary) : request('/model-jobs')) : null,
+        ...available.map(summaries),
+        hasContact ? summaries('contact'):null,
       ])
       const missing=lists.some(r=>r.status==='rejected')
       const updated=lists.flatMap(r=>r.status==='fulfilled'?r.value?.jobs||[]:[])
@@ -86,7 +134,8 @@ export function connectTickets(view) {
       jobs = updated
       unavailable = missing
       if (pending && jobs.some(j=>!j.model_id && j.request_id === pending)) remember('')
-      if (retry && jobs.some(j=>j.model_id === retry.model.model_id && j.request_id === retry.requestId)) rememberModel(null)
+      if (retry && jobs.some(j=>j.model_id === retry.model.model_id && j.request_id === retry.requestId &&
+          j.input_sha256===retry.model.input_sha256&&(j.report_plan_sha256??null)===(retry.plan?.plan_sha256??null))) rememberModel(null)
       if (changed) view.jobRender()
       const monitor = document.getElementById('ticket-monitor')
       if (monitor && (changed || monitor.dataset.live === 'true')) await inspect(monitor)
@@ -102,26 +151,70 @@ export function connectTickets(view) {
   }
 
   function describe(j) {
+    if (pendingCheck(j)) return '已执行 · 输出待核验'
     if (j.status === 'completed' && !validOutput(j)) return '输出不完整'
     return labels[j.status] || '待核实'
   }
 
   function rows() {
     const warning = unavailable ? '<div class="ve-note ve-red">部分本机票据暂不可读，请检查服务。仅显示本次核对成功的记录。</div>' : ''
-    return warning + (jobs.map(j=>{
+    const pending=view.session.hasSchedulerResources&&view.scheduler?.status?.pending
+    const queue=new Map(pending?pending.map((p,index)=>[p.ticket_id,{...p,index}]):[])
+    const position=j=>j.status==='queued' && queue.get(j.ticket_id)?.job_id===j.job_id ? queue.get(j.ticket_id):null
+    const rank=j=>position(j)?.index ?? (live(j)?-1:queue.size)
+    const ordered=queue.size?[...jobs].sort((a,b)=>rank(a)-rank(b)):jobs
+    return warning + (ordered.map(j=>{
+      const item=position(j)
+      const resources=item?'排队第 '+(item.index+1)+' 项 · 申请 '+item.cpu_threads+' 线程 · 内存 '+item.memory_mib+
+        ' MiB · 磁盘 '+item.disk_mib+' MiB'+(item.reason?' · '+esc(item.reason):''):''
       const name = j.model_id ? esc(j.name) : '前端盖 · 八孔固定'
       const id = esc(j.job_id)
-      const state = validOutput(j)?'ve-chip':live(j)?'ve-tag':'ve-red'
+      const state = validOutput(j)?'ve-chip':live(j)||pendingCheck(j)?'ve-tag':'ve-red'
       return `<div class="ve-job" data-real-job="${id}" data-status="${esc(j.status)}">
         <div class="ve-job-name ve-ellipsis"><b>${name}</b><br><small class="ve-sub" title="${esc(j.ticket_id)}">${j.model_id ? analysisName(j) : 'R05'} · CalculiX · 本机实算</small></div>
         <span class="${state}">${describe(j)}</span>
-        ${live(j)?'<progress aria-label="求解进度"></progress>':''}
+        ${item?'<small class="ve-sub" data-resources>'+resources+'</small>':live(j)?'<progress aria-label="求解进度"></progress>':''}
         <small class="ve-sub ve-ellipsis">${esc(j.run_id || j.ticket_id)}</small>
         <div class="ve-fill"></div>
+        ${item?.index>0?button('ccxOrder:up:'+id+':'+j.ticket_id,'上移','arrow-up')+button('ccxOrder:top:'+id+':'+j.ticket_id,'置顶','arrow-up-to-line'):''}
+        ${j.report_plan_sha256?view.session.hasModelReports?button('ccxReport:'+id,'报告项','file-text'):''
+          :view.session.hasJobCancel && j.status==='queued'?button('ccxCancel:'+j.job_id,'撤销排队','square'):''}
         ${button('ccxMonitor:'+j.job_id,'监控','chart-line')}
-        ${validOutput(j)?button('ccxResult:'+j.job_id,'查看输出','arrow-right','ve-blue'):''}
+        ${validOutput(j)||pendingCheck(j)?button('ccxResult:'+j.job_id,'查看输出','arrow-right','ve-blue'):''}
       </div>`
     }).join(''))
+  }
+
+  const routeFor=j=>contactJob(j)?prefix(j)+'/jobs/':j.model_id?'/model-jobs/':'/jobs/'
+  async function readTicket(expected) {
+    const raw=await request(routeFor(expected)+encodeURIComponent(expected.job_id))
+    return verifyTicket(expected,raw)
+  }
+
+  function verifyTicket(expected,raw) {
+    const job=normalize(expected,raw)
+    const keys=['job_id','ticket_id','request_id','model_id','input_sha256','submitted_at']
+    if (contactJob(expected)) keys.push('candidate_sha256','mesh_id')
+    else if (expected.model_id) keys.push('normalized_sha256','analysis','name')
+    if ((expected.report_plan_sha256??null)!==(job.report_plan_sha256??null)) throw Error('报告计划与原票据不匹配。')
+    if (expected.run_id || expected.status==='completed') keys.push('run_id')
+    if (keys.some(k=>expected[k]!==job[k]) ||
+        (isMechanics(expected) && !expected.summary && !same(expected.model,job.model))) throw Error('票据与请求不匹配。')
+    return job
+  }
+
+  // 仅在打开已存结果或选择收敛对比时读取候选作业，逐个核验以限制原始场的并发读取。
+  async function checkedJobs(kind,select,active=()=>true) {
+    const list=await summaries(kind)
+    if (!hasJobSummaries) return list.jobs.filter(j=>select(j) && validOutput(j))
+    const checked=[]
+    for (const j of list.jobs) {
+      if (!active()) return []
+      if (!pendingCheck(j) || !j.run_id || !select(j)) continue
+      const job=await readTicket(j)
+      if (validOutput(job)) checked.push(job)
+    }
+    return checked
   }
 
   async function inspect(target) {
@@ -129,13 +222,8 @@ export function connectTickets(view) {
       const id = target.dataset.id
       const expected = jobs.find(j=>j.job_id === id)
       if (!expected) throw Error('未找到本机票据。')
-      const route=contactJob(expected)?prefix(expected)+'/jobs/':expected.model_id?'/model-jobs/':'/jobs/'
-      const raw=await request(route+encodeURIComponent(id))
-      const job=normalize(expected,raw)
+      const job=await readTicket(expected)
       if (!target.isConnected) return
-      if ((isMechanics(expected) && (!same(expected.model,job.model) || expected.candidate_sha256!==job.candidate_sha256 || expected.mesh_id!==job.mesh_id)) ||
-          id !== job.job_id || expected.ticket_id !== job.ticket_id ||
-          expected.model_id !== job.model_id || expected.input_sha256 !== job.input_sha256) throw Error('票据与请求不匹配。')
       target.dataset.live = String(live(job))
       const fields = [
         ['票据',job.ticket_id],['作业',job.job_id],['运行号',job.run_id || '尚未启动'],
@@ -163,7 +251,8 @@ export function connectTickets(view) {
         ${((!job.model_id && validModes(job)) || (contactJob(job) && validOutput(job)))?'<details id="ccx-log"><summary>求解日志</summary><pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
-        ${!busy() && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+        ${!blocked() && !associated(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+      mountExtraction({view,target,job,request,refresh,monitor})
       if (job.analysis==='statics' && validOutput(job)) {
         const open=document.createElement('button')
         open.type='button'
@@ -182,7 +271,14 @@ export function connectTickets(view) {
         compare.className='btn'
         compare.dataset.convergence=''
         compare.textContent='网格收敛对比'
-        compare.onclick=()=>showConvergence(view,job,jobs.filter(j=>j.analysis===job.analysis&&validOutput(j)),request,()=>monitor(id))
+        compare.onclick=async ()=>{
+          compare.disabled=true
+          try {
+            const other=await checkedJobs(job.analysis,j=>j.mesh_id!==job.mesh_id,()=>compare.isConnected)
+            if (compare.isConnected) showConvergence(view,job,other,request,()=>monitor(id))
+          } catch (e) {view.toast(e.message)}
+          finally {compare.disabled=false}
+        }
         target.querySelector('.ve-act').prepend(compare)
       }
       const log = target.querySelector('#ccx-log')
@@ -191,7 +287,7 @@ export function connectTickets(view) {
         const text = log.querySelector('pre')
         text.textContent = '正在核对本次运行…'
         try {
-          const record = await request(route+encodeURIComponent(id)+'/log')
+          const record = await request(routeFor(job)+encodeURIComponent(id)+'/log')
           if (record.job_id !== id || record.run_id !== job.run_id || typeof record.text !== 'string') {
             throw Error('日志与所选运行不匹配。')
           }
@@ -201,6 +297,51 @@ export function connectTickets(view) {
     } catch (error) {
       target.textContent = '无法读取指定作业。' + error.message
     }
+  }
+  async function orderQueued(command) {
+    const [action,id,ticket]=command.split(':')
+    const item=jobs.find(j=>j.job_id===id && j.ticket_id===ticket && j.status==='queued')
+    if (!view.scheduler || !item) return view.toast('排队状态已变化，请重新核对。')
+    try {
+      await view.scheduler.prioritize(item,action)
+    } catch (error) {
+      view.toast(error.message)
+      void refresh()
+    }
+  }
+
+  function openReport(id) {
+    const job=jobs.find(j=>j.job_id===id)
+    if (view.session.hasModelReports&&job?.report_plan_sha256) showReport(view,job,readTicket,request,refresh)
+  }
+
+  function cancelQueued(id) {
+    const queued = jobs.find(j=>j.job_id===id)
+    if (!view.session.hasJobCancel || queued?.status!=='queued'||queued.report_plan_sha256) return
+    view.modal('撤销排队',`<p>${esc(queued.name || '前端盖 · 八孔固定')}</p>
+      <p class="ve-sub">票据　${esc(queued.ticket_id)}</p>
+      <div class="ve-note">只撤销这项尚未领取的作业。已启动的求解会继续运行，原票据保留。</div>
+      <p class="ve-red" role="alert"></p>
+      <div class="ve-act">${button('close','返回','','btn')}<button class="btn primary" data-cancel-queued>确认撤销</button></div>`,body=>{
+      const confirm=body.querySelector('[data-cancel-queued]')
+      confirm.onclick=async()=>{
+        if (confirm.disabled || !body.isConnected) return
+        confirm.disabled=true
+        try {
+          const current=jobs.find(j=>j.job_id===id)
+          if (current?.status!=='queued' || !same(queued,current)) throw Error('排队状态已变化，请重新核对。')
+          const {ticket_id,request_id,input_sha256}=queued
+          const raw=await request(routeFor(queued)+encodeURIComponent(id)+'/cancel',{ticket_id,request_id,input_sha256})
+          const result=verifyTicket(queued,raw)
+          if (result.status!=='canceled' || result.run_id) throw Error('未核实撤销回执，请检查作业状态。')
+          if (body.isConnected) {view.close();view.toast('已撤销排队，原票据保留。')}
+        } catch (error) {
+          if (body.isConnected) body.querySelector('[role=alert]').textContent=error.message
+        } finally {
+          void refresh()
+        }
+      }
+    })
   }
   function monitor(id) {
     const item = jobs.find(j=>j.job_id===id)
@@ -215,14 +356,19 @@ export function connectTickets(view) {
 
   function input() {
     if (!hasModels) return
-    if (retry) submit(retry.model,retry.requestId)
+    if (retry) submit(retry.model,retry.requestId,null,null,retry.plan)
     else selectModel(view,request,model=>submit(model))
   }
 
-  function rerun(id) {
-    const item = jobs.find(j=>j.job_id===id && j.model_id)
+  async function rerun(id) {
+    const expected = jobs.find(j=>j.job_id===id && j.model_id)
+    if (!expected) return view.toast('未找到本机票据。')
+    if (associated(expected)) return view.toast('请回到原分析重新核对绑定与冻结输入。')
     if (retry) return view.toast('请先核对上次 INP 请求的回执。')
-    if (item) submit(isMechanics(item)?mechanicsItem(item.analysis,item.model):isContact(item)?item:modelInfo(item))
+    try {
+      const item=expected.summary?await readTicket(expected):expected
+      if (!retry) submit(isMechanics(item)?mechanicsItem(item.analysis,item.model):isContact(item)?item:modelInfo(item))
+    } catch (e) {view.toast(e.message)}
   }
 
   function checkMesh(model,source) {
@@ -237,37 +383,53 @@ export function connectTickets(view) {
     }
   }
 
-  function submit(model,previous,source) {
+  function submit(model,previous,source,link,savedPlan) {
+    if (savedPlan&&!view.session.hasModelReports) return view.toast('本机服务暂不支持重送报告计划。')
     try {checkMesh(model,source)} catch (error) {view.toast(error.message);return}
-    if (busy() && !previous) {
+    if (blocked(previous)) {
       view.toast('当前已有求解任务，请在本机作业中查看。')
       return
     }
     const action = previous ? '重送原请求' : '运行'
     // 对话框从首次提交至确认回执始终使用同一请求号。轮询可能先于 POST 回执到达。
-    const requestId = previous || crypto.randomUUID()
+    const requestId = previous || link?.requestId || crypto.randomUUID()
     view.modal('运行 · '+(model?analysisName(model):'安装模态分析'),(model?describeModel(model,esc):`
       <div class="ve-row"><b>前端盖 · R05</b><span class="ve-tag">本机实算</span></div>
       <p>八孔固定 · 六阶模态 · CalculiX 2.24</p>
       <div class="ve-note">使用已冻结的 R05 输入，启动本机求解。新结果独立保存，不更改示例、历史振型或采用值。</div>
       <p class="ve-sub" style="overflow-wrap:anywhere">输入 SHA-256　${esc(deck)}</p>`)+`
+      ${link?`<p class="ve-sub" data-analysis-scope style="overflow-wrap:anywhere">${esc(link.summary)}<br>请求号　${esc(requestId)}</p>`:''}
       <div role="alert" class="ve-red"></div>
       <div class="ve-act">${button('close','取消','','btn')}<button id="ccx-confirm" class="primary">${action}</button></div>`,body=>{
       const go = body.querySelector('#ccx-confirm')
+      const selectPlan=view.session.hasModelReports&&model&&!contactJob(model)&&!source&&!link&&(!previous||savedPlan)
+        ? prepareReport(body,model,request,previous,savedPlan):null
       go.onclick = async () => {
-        if (sending || go.disabled) return
+        if (sending || go.disabled || body.isConnected===false) return
+        if (blocked(requestId))return view.toast('请先到本机作业核对当前请求。')
         try {checkMesh(model,source)} catch (error) {body.querySelector('[role=alert]').textContent=error.message;return}
         sending = go.disabled = true
-        if (model) rememberModel({requestId,model})
-        else remember(requestId)
         try {
-          const path = model ? prefix(model)+'/models/'+encodeURIComponent(model.model_id)+'/jobs' : '/jobs'
-          const raw = await request(path,{request_id:requestId},model&&isMechanics(model)?90000:15000)
+          const plan=selectPlan?.()
+          if (link) {
+            await link.prepare()
+            if (!body.isConnected) return
+            checkMesh(model,source)
+          } else if (model) rememberModel({requestId,model,plan})
+          else remember(requestId)
+          const path = model ? prefix(model)+'/models/'+encodeURIComponent(model.model_id)+(plan?'/report-jobs':'/jobs') : '/jobs'
+          const data={request_id:requestId}
+          if (plan) Object.assign(data,{input_sha256:model.input_sha256,normalized_sha256:model.normalized_sha256,
+            plan_sha256:plan.plan_sha256,targets:plan.targets})
+          const raw = await request(path,data,model&&isMechanics(model)?90000:15000)
           const job = normalize(model,raw)
+          if ((job.report_plan_sha256??null)!==(plan?.plan_sha256??null)||plan&&!same(job.report_targets,plan.targets))
+            throw Error('报告计划与提交不符，请核对原作业。')
           if (isMechanics(model) && !same(job.model,model.model)) throw Error('冻结设置已变化，请核对票据。')
           if (job.request_id!==requestId || job.input_sha256!==(model?.input_sha256 || deck) ||
               (model && (job.model_id!==model.model_id || (contactJob(model)?job.candidate_sha256!==model.candidate_sha256||job.mesh_id!==model.mesh_id:job.normalized_sha256!==model.normalized_sha256))) || !job.ticket_id) throw Error('返回的票据与请求不匹配。')
-          if (model) rememberModel(null)
+          if (link) await link.receipt(job)
+          else if (model) rememberModel(null)
           else remember('')
           jobs = [job, ...jobs.filter(j=>j.job_id!==job.job_id)]
           if (body.isConnected) {view.close();view.jobsShown=true}
@@ -284,18 +446,18 @@ export function connectTickets(view) {
     })
   }
 
-  Object.assign(view.actions,{modelOpen:input,modelRerun:rerun,ccxMonitor:monitor,ccxResult:monitor,ccxSubmit:confirm})
+  Object.assign(view.actions,{modelOpen:input,modelRerun:rerun,ccxReport:openReport,ccxOrder:orderQueued,ccxCancel:cancelQueued,ccxMonitor:monitor,ccxResult:monitor,ccxSubmit:confirm})
   window.addEventListener('focus', refresh)
   void refresh()
   return {
     deck, confirm, rows, refresh,
     async freezeModel(name,content) {
       if (!hasModels) throw Error('请用 --ccx 配置 CalculiX。')
-      if (retry || busy()) throw Error('请先到本机作业核对当前请求。')
+      if (retry || blocked()) throw Error('请先到本机作业核对当前请求。')
       return request('/models',{name,content})
     },
     freezeSurface(spec) {
-      if (!hasModels || retry || busy()) throw Error('请先到本机作业核对当前请求。')
+      if (!hasModels || retry || blocked()) throw Error('请先到本机作业核对当前请求。')
       return request('/surface-models',spec)
     },
     materials(data) {
@@ -304,7 +466,7 @@ export function connectTickets(view) {
     },
     contact(path,data) {
       if (!hasContact) throw Error('本机未配置接触求解。')
-      if (path==='/preflight' && (retry || busy())) throw Error('请先到本机作业核对当前请求。')
+      if (path==='/preflight' && (retry || blocked())) throw Error('请先到本机作业核对当前请求。')
       return request('/contact'+path,data)
     },
     async staticField(id,run) {
@@ -320,18 +482,44 @@ export function connectTickets(view) {
         throw Error('原始场与本次运行的输入、网格或输出摘要不符。')
       return {job,field}
     },
-    modelJobs:modelId=>jobs.filter(j=>j.model_id===modelId),
-    staticJobs:meshId=>jobs.filter(j=>j.analysis==='statics' && j.mesh_id===meshId),
+    // 显式关联只按当次请求查找，模型相同的其他作业不得作为候选。
+    async modelTicket(ref,active=()=>true) {
+      if (!active())return
+      if (ref.job_id) {
+        if (!/^job-[a-f0-9]{32}$/.test(ref.job_id)) throw Error('无效的本机作业编号。')
+        const job=await request('/model-jobs/'+ref.job_id)
+        checkReceipt(ref,job)
+        return job
+      }
+      const list=await request(hasModelSummaries?'/model-job-summaries':'/model-jobs')
+      const matches=list.jobs.filter(j=>j.request_id===ref.request_id)
+      if (!active()||!matches.length)return
+      if (matches.length!==1)throw Error('本次请求没有唯一票据。')
+      const expected=modelSummary(matches[0])
+      checkReceipt(ref,expected)
+      const job=await readTicket(expected)
+      checkReceipt(ref,job)
+      return job
+    },
+    async modelJobs(modelId,active=()=>true) {
+      const matches=[]
+      for (const j of jobs) {
+        if (!active()) return []
+        if (j.model_id===modelId&&!associated(j)) matches.push(j.summary?await readTicket(j):j)
+      }
+      return matches
+    },
+    staticJobs:(meshId,active)=>checkedJobs('statics',j=>j.mesh_id===meshId,active),
     mechanics(kind,path,data) {
       if (!available.includes(kind)) throw Error('本机未配置该类型的求解。')
-      if (path==='/preflight' && (retry || busy())) throw Error('请先到本机作业核对当前请求。')
+      if (path==='/preflight' && (retry || blocked())) throw Error('请先到本机作业核对当前请求。')
       return request('/'+kind+path,data,['gap','clamp','statics'].includes(kind)?90000:15000)
     },
     confirmMechanics:(kind,frozen,source)=>submit(mechanicsItem(kind,frozen),null,source),
     confirmContact:(frozen,source)=>submit(contactItem(frozen),null,source),
-    confirmModel:(model,source)=>submit(model,null,source),
-    launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',busy()&&!retry?'disabled':''):'')+
-      (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',busy()&&!pending?'disabled':''):''),
+    confirmModel:(model,source,link)=>submit(model,null,source,link),
+    launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
+      (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',blocked(pending)?'disabled':''):''),
     count:status=>jobs.filter(j=>j.status===status).length,
     get unavailable(){return unavailable},
     get hasRows(){return unavailable || jobs.length>0},

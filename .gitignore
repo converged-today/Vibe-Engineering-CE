@@ -1,3 +1,12 @@
+# 本机编辑器与系统文件
+.idea/
+*.iml
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Python
 .venv/
 __pycache__/
 *.py[cod]
@@ -5,19 +14,34 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
+htmlcov/
 .uv-cache/
+*.egg-info/
+
+# 本机工程与验收产物，保留同名 Python 源码包
 workspace/
 !/backend/vibe_engineering/workspace/
 /run-evidence-*/
+/acceptance/
+/kit/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# 前端构建与浏览器测试
 node_modules/
 dist/
 test-results/
 playwright-report/
+blob-report/
+*.tsbuildinfo
+
+# 日志、环境变量与本机密钥
 *.log
 .env
 .env.*
 !.env.example
-*.sqlite3
-*.sqlite3-*
 *.pem
 *.key

@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -12,8 +12,15 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple, Self
 from uuid import UUID, uuid4
 
+from vibe_engineering.workspace.project_events import (
+    EventLog,
+    ResyncRequired,
+    SessionChanges,
+    changed_scope,
+)
 from vibe_engineering.workspace.project_files import (
     MAX_BODY_BYTES,
+    MAX_CHECKPOINT_BYTES,
     ProjectFiles,
     entry,
     publish_path,
@@ -21,15 +28,33 @@ from vibe_engineering.workspace.project_files import (
     transaction,
     write_file,
 )
-from vibe_engineering.workspace.project_state import decode, encode_state
+from vibe_engineering.workspace.project_objects import (
+    ObjectIndex,
+    describe,
+    resolve_nodes,
+)
+from vibe_engineering.workspace.project_state import (
+    Conflict,
+    SessionPatch,
+    decode,
+    encode_state,
+)
 
-
-class Conflict(Exception):
-    def __init__(self, revision: int) -> None:
-        self.revision = revision
+__all__ = [
+    "Checkpoint",
+    "CheckpointTooLarge",
+    "Conflict",
+    "MissingCheckpoint",
+    "ProjectStore",
+    "ResyncRequired",
+]
 
 
 class MissingCheckpoint(Exception):
+    pass
+
+
+class CheckpointTooLarge(Exception):
     pass
 
 
@@ -39,14 +64,17 @@ class Checkpoint(NamedTuple):
     size: int
     created_at: str
     request_id: str | None
+    patch_sha256: str | None = None
 
     def digest(self, project_id: str) -> bytes:
-        return sha256(json.dumps([project_id, *self]).encode()).digest()
+        # 原 PUT 和迁入保存点沿用原始校验格式，PATCH 另核对请求摘要。
+        fields = self[:-1] if self.patch_sha256 is None else self
+        return sha256(json.dumps([project_id, *fields]).encode()).digest()
 
     @classmethod
     def verified(
         cls,
-        row: tuple[int, str, int, str, str | None, bytes],
+        row: tuple[int, str, int, str, str | None, str | None, bytes],
         project_id: str,
         db: sqlite3.Connection,
     ) -> Self:
@@ -86,9 +114,26 @@ class _Project:
     project_id: str
     revision: int
 
-    _select = (
-        "SELECT revision, sha256, size, created_at, request_id, digest FROM checkpoint"
-    )
+    def __post_init__(self) -> None:
+        self.objects = ObjectIndex(self.db, self.project_id)
+        self._has_patch = any(
+            row[1] == "patch_sha256"
+            for row in self.db.execute("PRAGMA table_info(checkpoint)")
+        )
+
+    @property
+    def _select(self) -> str:
+        column = "patch_sha256" if self._has_patch else "NULL"
+        return (
+            "SELECT revision, sha256, size, created_at, request_id, "
+            f"{column}, digest FROM checkpoint"
+        )
+
+    def receipt(self, request_id: str) -> Checkpoint | None:
+        row = self.db.execute(
+            self._select + " WHERE request_id=?", (request_id,)
+        ).fetchone()
+        return Checkpoint.verified(row, self.project_id, self.db) if row else None
 
     def read(self, revision: int) -> bytes:
         row = self.db.execute(
@@ -103,14 +148,32 @@ class _Project:
         return self.files.read(point.sha256, point.size)
 
     def register(
-        self, revision: int, body: bytes, created_at: str, request_id: str | None
+        self,
+        revision: int,
+        body: bytes,
+        created_at: str,
+        request_id: str | None,
+        patch_sha256: str | None = None,
     ) -> None:
+        if patch_sha256 is not None and not self._has_patch:
+            # 旧库只在首次成功增量写入时扩展，列与回执一起提交或回滚。
+            self.db.execute("ALTER TABLE checkpoint ADD COLUMN patch_sha256 TEXT")
+            self._has_patch = True
         fingerprint = self.files.publish(body)
-        point = Checkpoint(revision, fingerprint, len(body), created_at, request_id)
-        self.db.execute(
-            "INSERT INTO checkpoint VALUES(?,?,?,?,?,?)",
-            (*point, point.digest(self.project_id)),
+        point = Checkpoint(
+            revision, fingerprint, len(body), created_at, request_id, patch_sha256
         )
+        columns = "revision, sha256, size, created_at, request_id, digest"
+        values = (*point[:-1], point.digest(self.project_id))
+        if self._has_patch:
+            self.db.execute(
+                f"INSERT INTO checkpoint({columns}, patch_sha256) VALUES(?,?,?,?,?,?,?)",
+                (*values, patch_sha256),
+            )
+        else:
+            self.db.execute(
+                f"INSERT INTO checkpoint({columns}) VALUES(?,?,?,?,?,?)", values
+            )
         updated = self.db.execute(
             "UPDATE project SET revision=? WHERE id=? AND revision=?",
             (revision, self.project_id, self.revision),
@@ -123,21 +186,39 @@ class _Project:
         ):
             raise OSError("工程回读不一致")
 
+    def commit_session(
+        self,
+        changes: SessionChanges,
+        body: bytes,
+        request_id: str | None,
+        patch_sha256: str | None = None,
+    ) -> int:
+        revision = self.revision + 1
+        stamp = datetime.now(UTC).isoformat()
+        if patch_sha256 is None:
+            self.register(revision, body, stamp, request_id)
+        else:
+            self.register(revision, body, stamp, request_id, patch_sha256)
+        objects = self.objects.append(revision, changes.objects)
+        EventLog(self.db, self.project_id).append(revision, changes.encode(objects))
+        return revision
+
     def save(self, expected: int, body: bytes, request_id: str | None) -> int:
-        if self.revision:
-            self.read(self.revision)
+        head = self.read(self.revision) if self.revision else None
         if request_id:
-            receipt = self.db.execute(
-                "SELECT revision FROM checkpoint WHERE request_id=?", (request_id,)
-            ).fetchone()
+            receipt = self.receipt(request_id)
             if receipt:
-                if receipt[0] != expected + 1 or self.read(receipt[0]) != body:
+                if (
+                    receipt.patch_sha256 is not None
+                    or receipt.revision != expected + 1
+                    or self.read(receipt.revision) != body
+                ):
                     raise Conflict(self.revision)
                 return expected + 1
         if expected != self.revision:
             raise Conflict(self.revision)
-        self.register(expected + 1, body, datetime.now(UTC).isoformat(), request_id)
-        return expected + 1
+        changes = changed_scope(head, body, initial=self.objects.start() is None)
+        return self.commit_session(changes, body, request_id)
 
     def recovery(self) -> dict[str, object]:
         points: list[dict[str, object]] = []
@@ -248,13 +329,17 @@ class ProjectStore:
             sync_directory(self.root)
 
     @contextmanager
-    def _open(self, *, write: bool = False) -> Iterator[_Project]:
+    def _open(
+        self, *, write: bool = False, expected_id: str | None = None
+    ) -> Iterator[_Project]:
         self.files.check()
         with transaction(self.files.database, mode="rw" if write else "query") as db:
             rows = db.execute("SELECT id, revision FROM project").fetchall()
             if len(rows) != 1:
                 raise OSError("工程标识缺失")
             project_id, revision = rows[0]
+            if expected_id is not None and expected_id != project_id:
+                raise ResyncRequired
             pending = self.files.staging / "project.vibe"
             # 首次建库若在目录发布和入口改名之间退出，已同步的临时入口仍可验证。
             info = entry(pending)
@@ -294,15 +379,197 @@ class ProjectStore:
             raise MissingCheckpoint
         return (previous[0].revision, previous[1]) if previous else (0, None)
 
-    def save(self, expected: int, body: bytes, request_id: str | None = None) -> int:
+    def snapshot(self) -> tuple[int, bytes | None, str | None, int]:
         if not self._exists():
+            previous = self._legacy()
+            return (
+                (previous[0].revision, previous[1], None, 0)
+                if previous
+                else (0, None, None, 0)
+            )
+        with self._open() as project:
+            revision = project.revision
+            head = project.read(revision) if revision else None
+            cursor = EventLog(project.db, project.project_id).cursor(revision)
+            return revision, head, project.project_id, cursor
+
+    def objects(
+        self,
+        system_id: str,
+        revision: int | None = None,
+        project_id: str | None = None,
+    ) -> dict[str, object]:
+        if not self._exists():
+            if project_id is not None:
+                raise ResyncRequired
+            previous = self._legacy()
+            current = previous[0].revision if previous else 0
+            if revision is not None and revision != current:
+                raise MissingCheckpoint
+            return describe(system_id, current, previous[1] if previous else None, None)
+        with self._open(expected_id=project_id) as project:
+            selected = project.revision if revision is None else revision
+            if selected == 0 and project.revision:
+                raise MissingCheckpoint
+            body = project.read(selected) if selected else None
+            return describe(system_id, selected, body, project.objects)
+
+    def object_history(
+        self,
+        system_id: str,
+        object_id: str,
+        project_id: str | None = None,
+        *,
+        after: int = 0,
+        limit: int = 50,
+    ) -> dict[str, object]:
+        if type(after) is not int or after < 0:
+            raise ResyncRequired
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("对象历史分页数量必须为正整数")
+        history: list[dict[str, object]]
+        if not self._exists():
+            if project_id is not None:
+                raise ResyncRequired
+            previous = self._legacy()
+            current = previous[0].revision if previous else 0
+            end, history = 0, []
+        else:
+            with self._open(expected_id=project_id) as project:
+                project_id, current = project.project_id, project.revision
+                end, history = project.objects.history(
+                    system_id, object_id, after, limit
+                )
+        if after > end:
+            raise ResyncRequired
+        cursor = after + len(history)
+        return {
+            "project_id": project_id,
+            "revision": current,
+            "system_id": system_id,
+            "object_id": object_id,
+            "cursor": cursor,
+            "has_more": cursor < end,
+            "history": history,
+        }
+
+    def events(
+        self, after: int, limit: int, project_id: str | None = None
+    ) -> dict[str, object]:
+        if type(after) is not int or after < 0:
+            raise ResyncRequired
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("事件分页数量必须为正整数")
+        if not self._exists():
+            if project_id is not None or after:
+                raise ResyncRequired
+            return {"project_id": None, "cursor": 0, "has_more": False, "events": []}
+        with self._open(expected_id=project_id) as project:
+            return EventLog(project.db, project.project_id).page(
+                project.revision, after, limit
+            )
+
+    def receipt(
+        self, request_id: str, project_id: str | None = None
+    ) -> dict[str, object] | None:
+        if not self._exists():
+            if project_id is not None:
+                raise ResyncRequired
+            return None
+        with self._open(expected_id=project_id) as project:
+            point = project.receipt(request_id)
+            if point is None:
+                return None
+            project.read(point.revision)
+            log = EventLog(project.db, project.project_id)
+            seq = log.sequence(point.revision) if log.cursor(project.revision) else None
+            return {
+                "project_id": project.project_id,
+                "revision": point.revision,
+                "request_id": request_id,
+                "method": "PATCH" if point.patch_sha256 else "PUT",
+                "event_seq": seq,
+                "fingerprint": point.patch_sha256 or point.sha256,
+            }
+
+    def save(
+        self,
+        expected: int,
+        body: bytes,
+        request_id: str | None = None,
+        *,
+        project_id: str | None = None,
+    ) -> int:
+        if not self._exists():
+            if project_id is not None:
+                raise ResyncRequired
             previous = self._legacy()
             current = previous[0].revision if previous else 0
             if current != expected:
                 raise Conflict(current)
             self._initialize(previous)
-        with self._open(write=True) as project:
+        with self._open(write=True, expected_id=project_id) as project:
             return project.save(expected, body, request_id)
+
+    def patch(
+        self,
+        patch: SessionPatch,
+        request_id: str,
+        validate: Callable[[bytes], None],
+        *,
+        project_id: str | None = None,
+    ) -> int:
+        # 不在 SQLite 写锁下读取大型 CAD。核验期间若已有其它提交，重新合并并复核。
+        for _ in range(8):
+            existing = self._exists()
+            if existing:
+                with self._open(expected_id=project_id) as project:
+                    project_id = project.project_id
+                    initial = project.objects.start() is None
+                    revision = project.revision
+                    head = project.read(revision) if revision else None
+                    receipt = project.receipt(request_id)
+                    if receipt:
+                        if receipt.patch_sha256 != patch.fingerprint:
+                            raise Conflict(revision)
+                        if receipt.revision != revision:
+                            project.read(receipt.revision)
+                        return receipt.revision
+                    try:
+                        resolved = resolve_nodes(
+                            patch, revision, head, project.read, project.objects
+                        )
+                        body = resolved.merge(revision, head, project.read)
+                    except MissingCheckpoint as exc:
+                        raise Conflict(revision) from exc
+                previous = None
+            else:
+                if project_id is not None:
+                    raise ResyncRequired
+                initial = True
+                previous = self._legacy()
+                revision = previous[0].revision if previous else 0
+                head = previous[1] if previous else None
+                if patch.expected != revision:
+                    raise Conflict(revision)
+
+                resolved = resolve_nodes(patch, revision, head)
+                body = resolved.merge(revision, head)
+            if len(body) > MAX_CHECKPOINT_BYTES:
+                raise CheckpointTooLarge
+            changes = changed_scope(head, resolved, initial=initial)
+            validate(body)
+            if not existing:
+                self._initialize(previous)
+            with self._open(write=True, expected_id=project_id) as project:
+                if project.revision != revision:
+                    continue
+                if revision and project.read(revision) != head:
+                    raise OSError("保存期间工程内容变更")
+                return project.commit_session(
+                    changes, body, request_id, patch.fingerprint
+                )
+        raise Conflict(project.revision)
 
     def recovery(self) -> dict[str, object]:
         if self._exists():

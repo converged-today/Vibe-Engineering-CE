@@ -145,3 +145,126 @@ def test_reject_forged_or_detached_binding(
         bad[key] = value
     snap["externalBinding"] = bad
     _reject(tmp_path, monkeypatch, state, {_DIGEST: _RAW_MESH})
+
+
+def test_analysis_restores_conditions_without_local_receipts(tmp_path: Path) -> None:
+    state = _state()
+    node = state["nodes"][2]
+    node.update(
+        kind="模态分析",
+        solver="CalculiX",
+        externalMesh=_report(),
+        externalBinding=_binding("frequency"),
+    )
+    _archive(tmp_path / ARCHIVE, state, files={_DIGEST: _RAW_MESH})
+    _run(tmp_path, *PACK)
+    _run(tmp_path, *RESTORE)
+    _run(tmp_path, *VERIFY)
+    restored = _session(tmp_path / DEST, tmp_path / ARCHIVE)["nodes"][2]
+    assert restored["externalBinding"] == node["externalBinding"]
+    assert "externalSubmissions" not in restored
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"kind": "静力分析"}, {"input": "engine"}, {"externalSubmissions": [{}]}],
+)
+def test_analysis_rejects_mismatched_binding_or_local_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changes: Row
+) -> None:
+    state = _state()
+    node = state["nodes"][2]
+    node.update(
+        kind="模态分析",
+        solver="CalculiX",
+        externalMesh=_report(),
+        externalBinding=_binding("frequency"),
+    )
+    node.update(changes)
+    _reject(tmp_path, monkeypatch, state, {_DIGEST: _RAW_MESH})
+
+
+def _with_external_case() -> Row:
+    state = _state()
+    node = state["nodes"][2]
+    node.update(kind="模态分析", solver="CalculiX")
+    node["externalCaseSchema"] = 1
+    node["cases"].append(
+        {
+            "id": "second",
+            "name": "独立工况",
+            "rev": "V8",
+            "value": "",
+            "externalCase": True,
+            "externalMesh": _report(),
+            "externalBinding": _binding("frequency"),
+        }
+    )
+    state["activeCase"] = {"modal": "second"}
+    return state
+
+
+def test_external_case_restores_its_own_binding(tmp_path: Path) -> None:
+    state = _with_external_case()
+    _archive(tmp_path / ARCHIVE, state, files={_DIGEST: _RAW_MESH})
+    _run(tmp_path, *PACK)
+    _run(tmp_path, *RESTORE)
+    _run(tmp_path, *VERIFY)
+    node = _session(tmp_path / DEST, tmp_path / ARCHIVE)["nodes"][2]
+    assert node["cases"][1]["externalBinding"] == _binding("frequency")
+    assert "externalBinding" not in node and "externalMesh" not in node["cases"][0]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"historic": True},
+        {"externalCase": False},
+        {"value": "100 Hz"},
+        {"externalBinding": _binding("static")},
+        {"externalSubmissions": [{}]},
+    ],
+)
+def test_external_case_refuses_borrowed_result_or_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changes: Row
+) -> None:
+    state = _with_external_case()
+    state["nodes"][2]["cases"][1].update(changes)
+    _reject(tmp_path, monkeypatch, state, {_DIGEST: _RAW_MESH})
+
+
+def _with_cached_cases() -> Row:
+    state = _with_external_case()
+    node = state["nodes"][2]
+    cached = deepcopy(node)
+    cached.update(externalMesh=_report(), externalBinding=_binding("frequency"))
+    state["vt"]["parts"]["block"]["entries"]["V8"]["states"]["modal"] = cached
+    return state
+
+
+def test_external_case_verifies_cached_versions(tmp_path: Path) -> None:
+    state = _with_cached_cases()
+    _archive(tmp_path / ARCHIVE, state, files={_DIGEST: _RAW_MESH})
+    assert _run(tmp_path, *PACK)["summary"]["files"][_DIGEST]["references"] == 3
+    _run(tmp_path, *RESTORE)
+    _run(tmp_path, *VERIFY)
+
+
+@pytest.mark.parametrize("damage", ["identity", "kind", "summary", "ticket", "schema"])
+def test_external_case_refuses_damaged_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    state = _with_cached_cases()
+    cached = state["vt"]["parts"]["block"]["entries"]["V8"]["states"]["modal"]
+    case = cached["cases"][1]
+    if damage == "identity":
+        case["id"] = cached["cases"][0]["id"]
+    elif damage == "kind":
+        cached["externalBinding"] = _binding("static")
+    elif damage == "schema":
+        cached["externalCaseSchema"] = True
+    elif damage == "ticket":
+        cached["externalSubmissions"] = [{}]
+    else:
+        case["externalMesh"]["count"] += 1
+    _reject(tmp_path, monkeypatch, state, {_DIGEST: _RAW_MESH})

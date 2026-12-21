@@ -4,6 +4,7 @@ import os
 import re
 import sqlite3
 import stat
+import sys
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from hashlib import sha256
@@ -11,8 +12,10 @@ from pathlib import Path
 from typing import Literal
 
 MAX_BODY_BYTES = 1024 * 1024
+# 每次传输仍限制为 1 MiB。保存点可以包含多次按系统提交的内容。
+MAX_CHECKPOINT_BYTES = 16 * MAX_BODY_BYTES
 
-if os.name == "nt":
+if sys.platform == "win32":
     import ctypes
     from ctypes import wintypes
 
@@ -61,7 +64,7 @@ def transaction(
 
 
 def sync_directory(path: Path) -> None:
-    if os.name != "nt":
+    if sys.platform != "win32":
         fd = os.open(path, os.O_RDONLY)
         try:
             os.fsync(fd)
@@ -71,13 +74,12 @@ def sync_directory(path: Path) -> None:
 
 def publish_path(source: Path, target: Path) -> None:
     """同卷改名。Windows 请求写穿，其他平台由调用方同步目录。"""
-    if os.name != "nt":
+    if sys.platform == "win32":
+        # 不允许跨卷复制和覆盖已有目标。
+        if not _move_file(str(source), str(target), _MOVEFILE_WRITE_THROUGH):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
         source.rename(target)
-        return
-
-    # 不允许跨卷复制和覆盖已有目标。
-    if not _move_file(str(source), str(target), _MOVEFILE_WRITE_THROUGH):
-        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def write_file(path: Path, body: bytes) -> str:
@@ -95,7 +97,7 @@ def write_file(path: Path, body: bytes) -> str:
 
 def _verify(path: Path, fingerprint: str, size: int) -> bytes:
     info = entry(path)
-    if info is None or not 0 < size <= MAX_BODY_BYTES or info.st_size != size:
+    if info is None or not 0 < size <= MAX_CHECKPOINT_BYTES or info.st_size != size:
         raise OSError("工程对象缺失或长度不符")
     content = path.read_bytes()
     if sha256(content).hexdigest() != fingerprint:
@@ -108,7 +110,7 @@ class ProjectFiles:
         self.data = data
         self.database = data / "project.sqlite"
         # 绝对路径加上完整指纹后可能超过 Windows 的 MAX_PATH。
-        if os.name == "nt" and not data.drive.startswith("\\\\"):
+        if sys.platform == "win32" and not data.drive.startswith("\\\\"):
             data = Path("\\\\?\\" + str(data))
         self.staging = data / "staging"
         self.objects = data / "objects" / "sha256"

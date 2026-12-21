@@ -77,15 +77,23 @@ def run(script: str, work: str, /, *, restart: bool = False) -> None:
     ]
     if dist := os.getenv("VE_V1_DIST"):
         command.extend(["--web-dist", dist])
-    if KIT.is_dir():
+    synthetic = script == "v1-analysis-external-mock"
+    if not synthetic and KIT.is_dir():
         command.extend(["--personal-kit", str(KIT)])
-    if ARCHIVE:
+    if not synthetic and ARCHIVE:
         command.extend(["--modal-archive", ARCHIVE])
     if script in {"v1-step", "v1-surfaces", "v1-contact", *MECHANICS}:
         if not GMSH:
             raise ValueError("网格联调需指定 VE_V1_GMSH")
         command.extend(["--gmsh-env", GMSH])
-    if script in {"v1-models", "v1-step", "v1-surfaces", "v1-contact", *MECHANICS}:
+    if script in {
+        "v1-models",
+        "v1-analysis-external",
+        "v1-step",
+        "v1-surfaces",
+        "v1-contact",
+        *MECHANICS,
+    }:
         if not CCX:
             raise ValueError("实机测试需指定 VE_V1_CCX")
         command.extend(["--ccx", CCX])
@@ -125,14 +133,16 @@ def run(script: str, work: str, /, *, restart: bool = False) -> None:
             timeout = 420
         if script.endswith("-series"):
             timeout = 900
+        scenario = "v1-analysis-external" if synthetic else script
         subprocess.run(
-            ["node", str(Path(__file__).with_name(script + ".cjs"))],
+            ["node", str(Path(__file__).with_name(scenario + ".cjs"))],
             cwd=ROOT,
             check=True,
             timeout=timeout,
             env={
                 **os.environ,
                 "V1_URL": url,
+                "V1_ANALYSIS_MOCK": str(int(synthetic)),
                 "VE_PERSONAL_KIT": str(KIT),
                 "V1_TEST_WORK": work,
                 "VE_MAPPING_FIXTURES": str(Path(work) / "fixtures"),
@@ -151,6 +161,7 @@ def check(script: str) -> None:
         in {
             "v1-real",
             "v1-models",
+            "v1-analysis-external",
             "v1-portable",
             "v1-step",
             "v1-surfaces",
@@ -195,6 +206,8 @@ def check(script: str) -> None:
         if script not in {"v1-mesh-quality", "v1-mesh-restore"} and script in {
             "v1-real",
             "v1-models",
+            "v1-analysis-external",
+            "v1-analysis-external-mock",
             "v1-recovery",
             "v1-contact",
             "v1-assembly",
@@ -208,11 +221,18 @@ def check(script: str) -> None:
 
 
 if __name__ == "__main__":
-    scripts = ["v1-flow", "v1-trials", "v1-session", "v1-panes", "v1-recovery"]
+    scripts = [
+        "v1-job-paths",
+        "v1-flow",
+        "v1-trials",
+        "v1-session",
+        "v1-panes",
+        "v1-recovery",
+    ]
     if KIT.is_dir():
         scripts.append("v1-portable")
     if CCX:
-        scripts.append("v1-models")
+        scripts.extend(["v1-models", "v1-analysis-external"])
     if CCX and GMSH:
         scripts.extend(["v1-step", "v1-surfaces", "v1-contact", *MECHANICS])
         if not os.getenv("VE_V1_A_STEP"):

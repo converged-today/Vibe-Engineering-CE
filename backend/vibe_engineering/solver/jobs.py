@@ -1,30 +1,144 @@
-"""R05 单工况的本机串行队列。每个工作区、每个请求最多派发一次。"""
+"""R05 单工况的本机队列。每个工作区、每个请求最多派发一次。"""
 
 import logging
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import RLock
 from typing import Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import r05
+from .job_summary import JobStatus, TicketSummary
+from .scheduler import DispatchKey, LocalScheduler, Resources
 
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r05")
-_dispatch = Lock()
+_dispatch = RLock()
 _active: set[Path] = set()
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    ticket_id: str = Field(pattern=r"^ticket-[0-9a-f]{32}$")
+    request_id: str = Field(pattern=r"^\w[\w.:-]{0,127}$")
+    input_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CancelConflict(ValueError):
+    pass
+
+
+def _key(folder: Path, ticket: BaseModel) -> DispatchKey:
+    return (
+        folder,
+        TicketSummary.model_validate(ticket).ticket_id,
+        sha256(ticket.model_dump_json().encode()).digest(),
+    )
+
+
+def _schedule[T: BaseModel](
+    scheduler: LocalScheduler | None,
+    active: set[Path],
+    lock: AbstractContextManager[object],
+    folder: Path,
+    execute: Callable[[T], None],
+    ticket: T,
+    *,
+    input_mib: int,
+    outputs_mib: int,
+    uses_temp: bool = False,
+) -> None:
+    """调用方已持有队列锁并登记回执。只有首次提交可以调用。"""
+
+    def abandon() -> None:
+        with lock:
+            active.discard(folder)
+
+    active.add(folder)
+    try:
+        if scheduler is None:
+            _worker.submit(execute, ticket)
+        else:
+            # r05.solve 和 model_run.solve 将 OMP 和 OpenBLAS 线程数设为 1。
+            # 内存 2048 MiB 是调度基准。文件回读上限仅用于估算，不能限制
+            # 求解器实际占用。接触与力学在系统 TEMP 运行，归档时两份并存。
+            copies = 2 if uses_temp else 1
+            # 在输入与输出之外再留一倍给重建输入、日志与临时文件。
+            reserve = 2 * copies * (input_mib + outputs_mib)
+            disk_mib = max(64, 1 << (reserve - 1).bit_length())
+            scheduler.submit(
+                lambda: execute(ticket),
+                abandon=abandon,
+                key=_key(folder, ticket),
+                resources=Resources(
+                    cpu_threads=1,
+                    memory_mib=2048,
+                    disk_mib=disk_mib,
+                    uses_temp=uses_temp,
+                ),
+            )
+    except (RuntimeError, ValueError) as exc:
+        active.discard(folder)
+        raise OSError("本机队列不可用。") from exc
 
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _cancel[T: BaseModel](
+    scheduler: LocalScheduler | None,
+    active: set[Path],
+    folder: Path,
+    records: list[T],
+    request: CancelRequest,
+    persist: Callable[[T, T], object],
+) -> T:
+    """持有原队列锁完成查回和条件写入。撤销写入失败也不重新排队。"""
+    if not records:
+        raise LookupError
+    ticket = records[0]
+    summary = TicketSummary.model_validate(ticket)
+    if (
+        summary.job_id != folder.name
+        or summary.ticket_id != request.ticket_id
+        or summary.request_id != request.request_id
+        or summary.input_sha256 != request.input_sha256
+    ):
+        raise CancelConflict("票据、请求号或输入摘要不匹配。")
+    if summary.status == "canceled":
+        return ticket
+    if summary.status == "unknown" or scheduler is None:
+        raise CancelConflict("作业状态待核实，无法撤销。")
+    if summary.status == "running":
+        raise CancelConflict("作业已领取，无法撤销。")
+    if summary.status != "queued" or summary.run_id:
+        raise CancelConflict("仅可撤销尚未领取的排队作业。")
+    result = scheduler.withdraw(_key(folder, ticket))
+    if result == "claimed":
+        raise CancelConflict("作业已领取，无法撤销。")
+    if result == "unknown":
+        raise CancelConflict("作业状态待核实，无法撤销。")
+    try:
+        canceled = ticket.model_copy(
+            update={
+                "status": "canceled",
+                "message": "已撤销排队，未启动求解。",
+                "finished_at": _now(),
+            }
+        )
+        persist(ticket, canceled)
+        return canceled
+    finally:
+        active.discard(folder)
 
 
 class Ticket(BaseModel):
@@ -38,9 +152,7 @@ class Ticket(BaseModel):
     solver_sha256: str
     revision: Literal["R05"] = "R05"
     condition: Literal["eight"] = "eight"
-    status: Literal[
-        "queued", "running", "completed", "failed", "incomplete", "unknown"
-    ] = "queued"
+    status: JobStatus = "queued"
     message: str = "R05 八孔输入已冻结，等待求解。"
     submitted_at: str = Field(default_factory=_now)
     started_at: str | None = None
@@ -90,7 +202,17 @@ def _load(row: sqlite3.Row) -> Ticket:
 
 
 class Queue:
-    def __init__(self, workspace: Path, solver: Path, deck: Path) -> None:
+    scheduler: LocalScheduler | None = None
+
+    def __init__(
+        self,
+        workspace: Path,
+        solver: Path,
+        deck: Path,
+        *,
+        scheduler: LocalScheduler | None = None,
+    ) -> None:
+        self.scheduler = scheduler
         self.root = workspace.resolve() / "jobs"
         self.solver = solver.absolute()
         self.deck = deck.absolute()
@@ -162,7 +284,7 @@ class Queue:
             ticket.frequencies_hz = []
         return ticket
 
-    def read(
+    def _records(
         self, *, job_id: str | None = None, request_id: str | None = None
     ) -> list[Ticket]:
         with _dispatch:
@@ -184,7 +306,28 @@ class Queue:
                 else:
                     rows = db.execute("SELECT * FROM tickets ORDER BY rowid DESC")
                 tickets = [self._current(row) for row in rows]
-        return [self._checked(ticket) for ticket in tickets]
+        return tickets
+
+    def summaries(self) -> list[TicketSummary]:
+        return [TicketSummary.model_validate(ticket) for ticket in self._records()]
+
+    def cancel(self, job_id: str, request: CancelRequest) -> Ticket:
+        with _dispatch:
+            ticket = _cancel(
+                self.scheduler,
+                _active,
+                self.root / job_id,
+                self._records(job_id=job_id),
+                request,
+                lambda old, new: self._save(new, old.model_dump_json().encode()),
+            )
+        return self._checked(ticket)
+
+    def read(
+        self, *, job_id: str | None = None, request_id: str | None = None
+    ) -> list[Ticket]:
+        records = self._records(job_id=job_id, request_id=request_id)
+        return [self._checked(ticket) for ticket in records]
 
     def _replay(self, ticket: Ticket) -> Ticket:
         if ticket.input_sha256 != self.snapshot:
@@ -239,12 +382,17 @@ class Queue:
                         else self._insert(db, request_id, frozen)
                     )
                 if old is None:
-                    _active.add(self.root / ticket.job_id)
-                    try:
-                        _worker.submit(self._execute, ticket.model_copy())
-                    except RuntimeError:
-                        _active.discard(self.root / ticket.job_id)
-                        raise OSError("派发服务不可用") from None
+                    _schedule(
+                        self.scheduler,
+                        _active,
+                        _dispatch,
+                        self.root / ticket.job_id,
+                        self._execute,
+                        ticket.model_copy(),
+                        # r05.read_input 和 r05._output 分别限制输入和每份结果。
+                        input_mib=1,
+                        outputs_mib=8 * len(r05.OUTPUTS),
+                    )
                     return ticket
         return self._replay(self._checked(ticket))
 

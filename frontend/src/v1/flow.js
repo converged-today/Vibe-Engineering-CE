@@ -101,7 +101,7 @@ const bounds=rs=>{
   const minX=Math.min(...rs.map(p=>p.x)),minY=Math.min(...rs.map(p=>p.y));
   return {x:minX,y:minY,w:Math.max(...rs.map(p=>p.x+p.w))-minX,h:Math.max(...rs.map(p=>p.y+p.h))-minY};
 };
-const rect=n=>({...W.s.graph.pos[n.id],w:wide,h:['engine','block','head','modal','stress'].includes(n.id)?125:n.type==='case'?60:68});
+const rect=n=>({...W.s.graph.pos[n.id],w:wide,h:(n.id==='engine'&&W.s.systemKey||['block','head','modal','stress'].includes(n.id))?125:n.type==='case'?60:68});
 function groupBox(c,expanded=false){
   const b=bounds(c.ids.map(i=>rect(by(i))));
   return {x:b.x-15,y:b.y-44,w:c.fold&&!expanded?wide+30:b.w+30,h:c.fold&&!expanded?78:b.h+61};
@@ -126,7 +126,7 @@ function hierarchy(){
      let id='@case/'+n.id+'/'+i;while(map.has(id))id+=':';
      const own=i>0||item.historic;
      const row={id,type:'case',name:item.name||'工况 '+(i+1),caseId:item.id??String(i),parent:n.id,rev:item.historic?item.rev:own?item.rev||n.rev:n.rev,
-       kind:n.kind,value:(own?item.value:n.value)??'',solver:n.solver,status:own?item.status||(item.value?'已完成':status(n)):status(n),historic:item.historic,projection:!n.cases?.length};
+       kind:n.kind,value:(own?item.value:n.value)??'',solver:item.solver||n.solver,status:own?item.status||(item.value?'已完成':status(n)):status(n),historic:item.historic,projection:!n.cases?.length};
      map.set(id,row);attach(row,n.id)
    })
  }
@@ -138,10 +138,9 @@ function hierarchy(){
 function status(n){
   if(n.type==='group')return '画布分组';
   if(n.type==='case')return n.historic?'历史记录':n.status;
-  if(n.type==='req'&&n.forAnalysis){const metric=W.s.lib?.req?.[n.id]?.list?.[0],v=parseFloat(by(n.forAnalysis)?.value);if(metric&&Number.isFinite(v))return (metric.mode==='上限'?v<=metric.lo:v>=metric.lo)?'达标':'未达标'}
   const j=live(n.id);
   if(j)return j.status==='running'?j.stage||'计算中':j.status==='blocked'?'等待输入':'排队中';
-  if(n.id==='req1'){const v=by('modal')?.value;return parseFloat(v)>=W.s.threshold?'达标':v?'未达标':'待验证'}
+  if(n.type==='req')return W.requirementStatus(n.id);
   if(n.type==='analysis'&&n.rev!==W.s.rev&&n.input==='block'&&design(by('block'))?.key!==n.rev)return '可更新';
   return n.status||({doc:'工程资料',assembly:'当前配置',part:'已保存',analysis:'待配置',req:'待验证',plugin:'待运行'}[n.type]||'')
 }
@@ -269,7 +268,7 @@ W.flow=(el,id)=>{
  const point=(x,y)=>{const r=view.getBoundingClientRect();return xy((x-r.left-view.clientWidth/2)/cam.k+cam.x,(y-r.top-view.clientHeight/2)/cam.k+cam.y)};
  function topBar(){
    top.innerHTML='<div class="fl-toggle">'+btn('graph','关系图','workflow',g.m==='graph'?'on':'')+btn('table','表格','table-2',g.m==='table'?'on':'')+'</div><div class="fl-grow"></div>'+
-    btn('impact','变更影响','git-compare','fl-less')+btn('add','新建节点','plus','fl-add')+btn('an','新建分析','activity','fl-primary')
+    (by('block')?btn('impact','变更影响','git-compare','fl-less'):'')+btn('add','新建节点','plus','fl-add')+btn('an','新建分析','activity','fl-primary')
  }
  const tree=hierarchy(), get=k=>tree.map.get(k), kids=k=>tree.many(k), parent=k=>tree.owner.get(k);
  const isCase=n=>n?.type==='case', source=n=>isCase(n)?get(parent(n.id)):n;
@@ -288,6 +287,10 @@ W.flow=(el,id)=>{
    const diff=membersOfFlow().filter(n=>{const v=design(n);return v&&v.key!==v.adopted});
    const open=g.m==='graph'&&active&&k===ui.open;
    const title=active?part.name+' · '+active.label+' · '+active.name:'';
+   if(!W.isExample()&&!membersOfFlow().some(n=>n.type==='part'||n.modelRef||n.scDraft||n.stepMesh)){
+    rail.innerHTML='<small>尚无模型，请新建零件或导入 STEP。</small>'+W.button('add','新建零件','plus','btn')+W.button('import','导入 STEP','file-input','btn');
+    dock.replaceChildren();return
+   }
    rail.innerHTML=(active?
     '<strong title="'+esc(title)+'">'+esc(part.name)+'</strong>'+versionLink(part,active.label)+
     '<small class="'+(active.key!==active.adopted?'diff':'')+'">总成采用 '+esc(active.adopted)+'</small>'+
@@ -479,7 +482,7 @@ W.flow=(el,id)=>{
  function nodeView(n){
    if(isCase(n))return caseView(n);
    const isPart=['part','assembly'].includes(n.type);
-   const pic=n.id==='engine'?({ice:'engine',edu:'drive',bat:'battery',pm:'pump',th:'thermal'}[s.systemKey]||'engine'):({block:'block',head:'head',modal:'result',stress:'mesh'})[n.id];
+   const pic=n.id==='engine'?({ice:'engine',edu:'drive',bat:'battery',pm:'pump',th:'thermal'}[s.systemKey]):({block:'block',head:'head',modal:'result',stress:'mesh'})[n.id];
    const picked=g.pick.includes(n.id)||chosen()===n.id&&g.pick.length===0;
    const trail=pickedEdge>=0&&[s.edges[pickedEdge]?.a,s.edges[pickedEdge]?.b].includes(n.id);
    const count=kids(n.id).length,fold=g.branchFold.includes(n.id);

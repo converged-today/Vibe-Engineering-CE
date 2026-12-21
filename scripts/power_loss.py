@@ -20,7 +20,13 @@ from tempfile import TemporaryDirectory
 from typing import Any, NamedTuple
 from unittest.mock import patch
 
-from vibe_engineering.workspace import project, project_files, project_state
+from vibe_engineering.workspace import (
+    project,
+    project_events,
+    project_files,
+    project_objects,
+    project_state,
+)
 from vibe_engineering.workspace.project import (
     Conflict,
     MissingCheckpoint,
@@ -403,6 +409,8 @@ def run_suite() -> Record:
     sources = [
         Path(__file__),
         Path(project.__file__),
+        Path(project_events.__file__),
+        Path(project_objects.__file__),
         Path(project_files.__file__),
         Path(project_state.__file__),
         Path(__file__).resolve().parents[1] / "uv.lock",

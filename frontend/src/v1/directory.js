@@ -80,7 +80,7 @@ let detail=(k,name,rev,ic,act)=>({id:n.id+'_'+k,name,rev,type:'property',sub:[],
 sub.push(detail('geom','设计模型',design?.label||n.rev,'box','cad:'+n.id))
 if(mass!=null)sub.push(detail('mass','设计质量',Number(Number(mass).toFixed(3))+' kg','scale','detail:'+n.id))
 }
-if(!cat&&n.type==='assembly')sub.push({id:n.id+'_info',name:'质量明细',rev:qty(n),type:'property',sub:[],ic:'scale',act:'mass:'+n.id})
+if(!cat&&n.type==='assembly'&&n.mass!=null)sub.push({id:n.id+'_info',name:'质量明细',rev:qty(n),type:'property',sub:[],ic:'scale',act:'mass:'+n.id})
 if(n.type==='req')for(let m of s.lib?.req?.[n.id]?.list||[])sub.push({id:n.id+'_'+m.id,name:m.name,rev:m.unit,type:'property',sub:[],ic:'target',act:'req:'+n.id})
 return {...n,sub}
 }

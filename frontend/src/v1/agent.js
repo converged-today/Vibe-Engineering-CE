@@ -3,7 +3,7 @@
 const V=window.VE,{esc:E,ico:I,node:N,button:B,modal:M,open:O,toast:T,close:C,render:R,date:D}=V,$=id=>document.getElementById(id),S=()=>V.s
 const suggestions=['把气缸体加强筋改到 5 mm，检查变更影响','给气缸体创建静力与模态分析','一阶频率满足要求吗？','解释作业失败并查看日志']
 let granted=''
-const prompts=()=>N('block')?suggestions:N('cap')?['检查前端盖八孔固定支承','如果只固定四个孔，原结果还适用吗？','给前端盖创建静力与模态分析','解释作业失败并查看日志']:['给当前对象创建静力与模态分析','查看插件和求解器','解释作业失败并查看日志','查看工程资料']
+const prompts=()=>!V.isExample()?['查看工程资料','查看插件和求解器','查看作业日志']:N('block')?suggestions:N('cap')?['检查前端盖八孔固定支承','如果只固定四个孔，原结果还适用吗？','给前端盖创建静力与模态分析','解释作业失败并查看日志']:['给当前对象创建静力与模态分析','查看插件和求解器','解释作业失败并查看日志','查看工程资料']
 function agent(){
 let s=S(),n=N(s.selected)||N('engine'),pane=$('veagent')
 if(!pane)return
@@ -12,7 +12,7 @@ if(V.active()?.vtLook){pane.innerHTML='<div class="ve-note">历史只读 · 返�
 let auth=granted===V.sys()
 pane.innerHTML=`<div class="ve-row"><h3 class="ve-row">${I('sparkles',18)} 工程助手</h3><div class="ve-fill"></div>${B('memory','','notebook-pen','','title="工程记忆"')}${B('chats','','history','','title="会话记录"')}${B('newchat','','plus','','title="新会话"')}</div>
 <div class="ve-row"><span class="ve-tag ve-ellipsis">${I(V.typeIcon[n.type])}${E(n.name)}</span><span class="ve-sub">${E(n.rev)}</span></div>
-<div class="ve-thread">${s.messages.length?'':`<div style="padding:22px 4px 12px"><strong>从当前工程开始</strong><p class="ve-sub">我可以帮你检查输入、准备方案或核对指标。以下示例在本机演示。</p></div>${prompts().map((x,i)=>B('ask:'+i,x,'arrow-up-right','ve-q')).join('')}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}</div>
+<div class="ve-thread">${s.messages.length?'':`<div style="padding:22px 4px 12px"><strong>从当前工程开始</strong><p class="ve-sub">${V.isExample()?'我可以帮你检查输入、准备方案或核对指标。以下示例在本机演示。':'可以查看当前系统的资料、插件和作业。'}</p></div>${prompts().map((x,i)=>B('ask:'+i,x,'arrow-up-right','ve-q')).join('')}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}</div>
 <div class="ve-row">${B('allow',auth?'已授权 · 当前会话':'只读',auth?'shield-check':'lock-keyhole','ve-tag')}<div class="ve-fill"></div>${B('plugins:CLI','CLI · 演示','terminal','ve-sub')}</div>
 <div class="ve-prompt"><textarea id="vask" aria-label="提问" placeholder="描述目标，按 Enter 发送…" maxlength="1600" rows="3">${E(s.chatDraft||'')}</textarea><div class="ve-row">${B('find','引用对象','at-sign','ve-sub')}<div class="ve-fill"></div>${B('send','发送','arrow-up','primary')}</div></div><div class="ve-sub">离线规则演示 · 未接入模型或命令行</div>`
 $('vask').oninput=e=>s.chatDraft=e.target.value
@@ -23,7 +23,7 @@ function send(i){
 let s=S(),q=i===undefined?$('vask').value.trim():prompts()[+i]
 if(!q)return
 s.chatDraft=''
-let selected=N(s.selected),ctx=selected?.name+' '+selected?.rev,ans={ctx},m=N('modal'),match=/(\d+(?:\.\d+)?)\s*(?:mm|毫米)/i.exec(q),kinds=V.guess(q)
+let selected=N(s.selected),ctx=[selected?.name,selected?.rev].filter(Boolean).join(' '),ans={ctx},m=N('modal'),match=/(\d+(?:\.\d+)?)\s*(?:mm|毫米)/i.exec(q),kinds=V.guess(q)
 function go(text,go,title,props){Object.assign(ans,{text,go,title,...props})}
 if(!s.enabled.CLI)go('CLI 插件未启用。你仍可在各工作页手动编辑或运行。','plugins:CLI','查看插件')
 else if(['archive','cadHistory','caeHistory'].includes(V.active().k))go('当前为只读记录。对比前请先核对当时的几何、设置和网格。','versions','查看版本历史')
@@ -38,6 +38,7 @@ else if(/影响|更新|改型/.test(q)&&N('block'))go('气缸体当前查看 '+s
 else if(/运行|复算|求解/.test(q)&&selected?.kind)go('将按当前已保存配置检查输入。重复运行仅作为对照。','enqueue','预检并提交演示作业',{id:selected.id})
 else if(m&&/频率|达标|指标|要求/.test(q))go(`自由模态 ${m.rev} · ${m.value||'暂无有效值'}。按演示下限 ${s.threshold} Hz 单项检查，${!m.value?'待验证':parseFloat(m.value)>=s.threshold?'满足':'未满足'}。完整结论请核对指标页的范围与其他要求。`,'req:req1','核对指标')
 else if(/插件|CLI|MCP|工具/i.test(q))go('可查看本机建模、求解、CLI 和扩展的启用状态与授权范围。','plugins','打开插件')
+else if(!V.isExample())go('可以查看当前系统的资料、插件和作业。','help','查看使用说明')
 else go('此离线示例支持预填分析、作业查询、插件和报告。可输入“给当前对象创建静力与模态分析”。','help','打开演练说明')
 s.messages.push({text:q,user:true},ans);V.save();agent()
 if(granted===V.sys()&&ans.go==='editRib'&&!/如果|假设|假如|会怎样|是否|会如何|\?|？/.test(q))carry(s.messages.length-1)
@@ -54,15 +55,19 @@ V.cmd(m.go)
 }
 function allow(i){
 if(granted===V.sys()){granted='';agent();T('已切回只读');return}
-M('本次会话授权',`<div class="ve-note">范围限于当前工程。允许试改气缸体厚度并检查影响，或从选定分析提交本机演示作业。正式保存、删除、插件安装和访问外部文件均不包含。切换系统、开启新会话或刷新后撤销。</div><p>演示过程中没有外部执行。</p><div class="ve-act">${B('close','保留只读','','btn')}<button class="primary" id="vallow">授权${i!==undefined?'并继续':''}</button></div>`,()=>{$('vallow').onclick=()=>{granted=V.sys();C();agent();if(i!==undefined)carry(i)}})
+M('本次会话授权',`<div class="ve-note">范围限于当前工程。${N('block')?'允许试改气缸体厚度并检查影响，或从选定分析提交本机演示作业。':'允许从选定分析提交本机演示作业。'}正式保存、删除、插件安装和访问外部文件均不包含。切换系统、开启新会话或刷新后撤销。</div><p>演示过程中没有外部执行。</p><div class="ve-act">${B('close','保留只读','','btn')}<button class="primary" id="vallow">授权${i!==undefined?'并继续':''}</button></div>`,()=>{$('vallow').onclick=()=>{granted=V.sys();C();agent();if(i!==undefined)carry(i)}})
 }
-function memory(){M('工程记忆',`<label class="ve-field">本工程常用约定<textarea id="memtxt" rows="7" placeholder="例如，统一使用 mm、N、MPa">${E(S().memory)}</textarea></label><div class="ve-act"><button class="primary" id="memsave">保存记忆</button></div>`,()=>{$('memsave').onclick=()=>{S().memory=$('memtxt').value;V.save();C();T('已保存至当前示例工程')}})}
+function memory(){M('工程记忆',`<label class="ve-field">本工程常用约定<textarea id="memtxt" rows="7" placeholder="例如，统一使用 mm、N、MPa">${E(S().memory)}</textarea></label><div class="ve-act"><button class="primary" id="memsave">保存记忆</button></div>`,()=>{$('memsave').onclick=()=>{S().memory=$('memtxt').value;V.save();C();T('已保存至当前系统')}})}
 function newchat(){let s=S();if(s.messages.length)s.convos.unshift({name:s.messages[0].text,time:D(),messages:s.messages});s.messages=[];s.chatDraft='';granted='';V.save();agent()}
 function chats(){let s=S();M('会话记录',s.convos.map((v,i)=>B('resume:'+i,E(v.name+' · '+v.time),'message-square','ve-q')).join('')||'<div class="ve-note">新建会话后可在这里找回之前的内容。</div>')}
 function resume(i){let c=S().convos.splice(+i,1)[0];newchat();S().messages=c.messages;C();agent();V.save()}
-function help(){M('个人开源版 · 示例演练',`<p>从气缸体开始，双击节点进入工作页。Ctrl + K 查找对象。右上角可分屏，底栏可查看作业。</p>`+
+function help(){
+if(!V.isExample())return M('个人开源版 · 使用说明',`<p>在项目中心创建项目并添加系统。进入系统后，可新建节点或导入模型。Ctrl + K 查找对象。</p>
+${B('add','新建工程节点','plus','ve-q')}${B('import','导入 STEP','file-input','ve-q')}${B('storage','备份与恢复','hard-drive','ve-q')}
+<div class="ve-act">${B('wantreset','重置演示','rotate-ccw','btn')}</div>`)
+M('个人开源版 · 示例演练',`<p>从气缸体开始，双击节点进入工作页。Ctrl + K 查找对象。右上角可分屏，底栏可查看作业。</p>`+
 [['cad:block','修改加强筋并保存版本','box'],['impact','检查引用，选择性更新并复算','network'],['cae:modal','检查分析树、网格、求解与结果','activity'],['new','批量创建分析','plus'],['req:req1','审查判据与来源','target'],['docs:doc1','生成可追溯的报告','file-text'],['plugins','配置工具与插件','puzzle'],['storage','备份本次演示','hard-drive']].map(([k,t,i])=>B(k,t,i,'ve-q')).join('')+
 `<div class="ve-note">示例工程中的数值、求解、队列和助手回复用于交互演练。会话保存在本机工作区，大型 CAD 文件留在当前浏览器。${V.session.hasArchive?'从“＋”打开前端盖实机记录，可只读查证独立归档。':''}请勿加载不可信文件。</div><div class="ve-act">${B('wantreset','重置演示','rotate-ccw','btn')}${B('storage','备份与恢复','hard-drive','btn')}</div>`,null,530)}
 V.agent=agent;V.deauthorize=()=>{granted=''}
-Object.assign(V.actions,{help,memory,chats,newchat,resume,allow:()=>allow(),send:()=>send(),ask:send,carry,wantreset:()=>M('重置当前工作区的示例',`<p>将清除当前工作区的所有会话工程和示例作业，恢复初始样例。可先导出备份。</p><div class="ve-act">${B('close','取消','','btn')}${B('reset','清除并重置','rotate-ccw','primary')}</div>`)})
+Object.assign(V.actions,{help,memory,chats,newchat,resume,allow:()=>allow(),send:()=>send(),ask:send,carry,wantreset:()=>M('重置当前工作区的示例',`<p>将丢弃内置示例系统中的修改和示例作业，恢复初始样例。自建项目、添加的系统和恢复副本会保留。可先导出备份。</p><div class="ve-act">${B('close','取消','','btn')}${B('reset','清除并重置','rotate-ccw','primary')}</div>`)})
 })();

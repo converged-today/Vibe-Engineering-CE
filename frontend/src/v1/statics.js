@@ -263,8 +263,26 @@ export function mountStatics(view,el,v,mesh,record) {
   }
 
   const clearButton=()=>baseline!=null?'<button class="s-btn danger" data-clear-statics>删除已应用静力条件</button>':''
-  const jobs=()=>view.tickets.staticJobs(v.mesh_id).filter(j=>j.mesh_id===v.mesh_id &&
+  let records=[],recordNote='',recordRequest=0
+  const jobs=()=>records.filter(j=>j.mesh_id===v.mesh_id &&
     j.status==='completed' && j.run_id && j.results && baseline && same(j.model?.settings,{...baseline,confirmed:true}))
+  async function loadRecords() {
+    const token=++recordRequest
+    const active=()=>token===recordRequest && alive() && panel==='results'
+    records=[]
+    recordNote='正在核验本版运行与原始输出…'
+    try {
+      const list=await view.tickets.staticJobs(v.mesh_id,active)
+      if (!active()) return
+      requireVersion()
+      records=list
+      recordNote=''
+    } catch (e) {
+      if (!active()) return
+      recordNote='无法核验本版运行。'+e.message
+    }
+    render()
+  }
   function runContent(problems) {
     const ok=!problems.length
     const ids=s.loads.flatMap(l=>l.faces)
@@ -342,7 +360,7 @@ export function mountStatics(view,el,v,mesh,record) {
         ${jobs().map(j=>`<div class="s-record"><div class="s-path">${esc(j.run_id)}</div>
         ${kv('位移峰值 · mm',fmt(j.results.max_displacement_mm))}${kv('Mises · MPa',fmt(j.results.max_mises_mpa))}
         <button class="s-btn primary" data-result-job="${esc(j.job_id)}">打开结果云图</button></div>`).join('')||
-        '<p>尚未找到本版已完成的实算。请在作业中检查状态。</p>'}${btn('refresh','刷新','refresh-cw')}${btn('queue','本机作业','list-checks')}`)
+        '<p>'+esc(recordNote||'尚未找到本版可核验的实算。请在作业中检查状态。')+'</p>'}${btn('refresh','刷新','refresh-cw')}${btn('queue','本机作业','list-checks')}`)
       case 'run':return runContent(problems)
       default:return section('静力分析','分析设置　/　Analysis',
         kv('分析对象',name+' · '+rev)+kv('求解器','CalculiX 2.24')+kv('分析步','线性静力 · 小变形')+kv('坐标系','全局 XYZ')+kv('单位制','mm · N · MPa')+
@@ -353,6 +371,7 @@ export function mountStatics(view,el,v,mesh,record) {
     }
   }
   function render(reset=false) {
+    if (reset && panel==='results') void loadRecords()
     const scroll=reset?0:q('.s-scroll')?.scrollTop||0
     const problems=issues()
     nav(problems)
@@ -593,7 +612,7 @@ export function mountStatics(view,el,v,mesh,record) {
       render()
       if (k==='curve-add') q('[name=curve_'+(d.curve.length-1)+'_temperature_c]').focus()
     }
-    else if (k==='refresh') void view.tickets.refresh().then(()=>{if (alive() && panel==='results') render()})
+    else if (k==='refresh') render(true)
     else if (k==='preflight' || k==='validate') void check(k==='preflight').catch(e=>error(e.message))
     else open(k==='version'?'mesh':k.replace(/^open:/,''))
   }
@@ -604,6 +623,7 @@ export function mountStatics(view,el,v,mesh,record) {
     try {
       if (a.face) choose(+a.face)
       else if (a.resultJob) {
+        requireVersion()
         const j=jobs().find(j=>j.job_id===a.resultJob)
         if (!j) throw Error('运行不可用，请刷新记录。')
         view.open('staticResult',j.job_id+'~'+j.run_id)

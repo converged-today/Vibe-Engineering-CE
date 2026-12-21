@@ -16,6 +16,7 @@ _LOCAL_KEYS = frozenset(
         "jobs",
         "request",
         "requestid",
+        "externalsubmissions",
         "ticket",
         "ticketid",
         "tickets",

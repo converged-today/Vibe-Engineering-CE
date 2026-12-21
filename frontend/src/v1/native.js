@@ -112,7 +112,7 @@ function release(f){
  f.observer?.disconnect();f.frame.remove()
  if(instances.get(f.n)===f)instances.delete(f.n)
 }
-V.disposeEditors=()=>{for(const f of instances.values())release(f)}
+V.disposeEditors=state=>{for(const f of instances.values())if(!state||f.s===state)release(f)}
 V.hasCAD=id=>{const f=instances.get(N(id));return !!f&&owns(f)}
 V.flushCAD=async id=>{
  const f=instances.get(N(id))
@@ -299,8 +299,8 @@ V.actions.cadver=id=>{
       if(!row)throw Error('未能写入设计记录。请检查本机存储并下载当前文档。')
      }else{
       const rev=n.rev,next=rev.replace(/(\d+)$/,num=>String(Number(num)+1).padStart(num.length,'0'))
-      const row={name:n.name,rev:next===rev?rev+'.1':next,note:note||'SolidCraft 设计变更',time:V.date(),ref,preview,rib:thickness(s,n),mass:n.mass}
-      const list=s.cadLedger[id]
+      const row={name:n.name,rev:!rev?'V1':next===rev?rev+'.1':next,note:note||'SolidCraft 设计变更',time:V.date(),ref,preview,rib:thickness(s,n),mass:n.mass}
+      const list=s.cadLedger[id]??=[]
       list.push(row);n.rev=row.rev;n.scDirty=false
       if(!V.save()){
        list.pop();n.rev=rev;n.scDirty=true

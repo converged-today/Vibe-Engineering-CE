@@ -324,6 +324,7 @@ def test_another_runs_intact_manifest_cannot_supply_a_log(sample: Path) -> None:
 def test_invalid_lookup_is_read_only(
     tmp_path: Path, query: str, status: int, code: str
 ) -> None:
+    FlowStore(tmp_path)
     with client(tmp_path) as api:
         before = api.get("/api/status").json()
         response = api.get(f"{URL}?{query}")

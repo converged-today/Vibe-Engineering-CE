@@ -41,26 +41,6 @@ python -I -B -X utf8 scripts/device_restore.py verify --source test-cad.zip --bu
 
 核验单和回执使用完整性摘要，没有硬件签名。不同信号也可能来自虚拟机、重装和固件变化，记录还可能被重新编写。脚本始终将 `physical_verified` 保持为 `false`，不能通过填写值取得物理验收。实体机见证、接收端工作台打开与几何实测由现场验收另行登记。若固件访问受限，可继续核验工程，物理证据不足应如实保留。
 
-## B4 同机复现与证据
+## 开发侧回归
 
-开发机在 CE 源码仓库根目录运行 `tests/unit/test_device_restore.py`。离线接收机无需源码仓和测试数据。未设置环境变量时跳过对应实包。网格测试接受其他合法的现场 ZIP，读取实际版本和字节，对照恢复后的接口及文件。
-
-```powershell
-$root = (Resolve-Path '..\outputs\Vibe-Engineering-CE').Path
-$env:VE_DEVICE_CAD_ZIP = Join-Path $root 'Personal-V1-B3\evidence\ce-v1-c8mxl9gs\test-cad.zip'
-$env:VE_DEVICE_MESH_ZIP = Join-Path $root 'Personal-V1-B4\evidence\ce-v1-icxn940r\with-mesh.zip'
-.\.venv\Scripts\python.exe -B -X utf8 -m pytest -q -rs --tb=short tests/unit/test_device_restore.py
-```
-
-证据位于 `Personal-V1-B4\device`。同机跨目录、独立进程与内存内 API 回读通过，物理跨机待验。参见 `audit.json` 及各目录中的核验单、`receipt.json` 和 `verify.json`。
-
-| 目录 | 实际核对 |
-| --- | --- |
-| `cad` | B3 ZIP 500,268 字节。56 节点、34 条设计记录、11 条历史运行。V8-T1 为 6 mm，装配仍用 V8。原生文档 194,802 字节、3 处引用，预览 222,563 字节、1 处引用 |
-| `existing-transfer` | 直接使用中控先前打好的 `Personal-V1-B4\transfer` 恢复，未重写原核验单 |
-| `mesh-v1`、`mesh-v2` | 两轮真实网格 ZIP 分别为 744,082 和 655,251 字节。每包均含 2 份 STEP、5 份 INP。带孔板保留一次和二次版本，立方体保留三档加密，当前下标分别为 1、2 |
-| `local-hardware` | 本机可读取两项信号时另外打包、恢复、复核，两项均相同。可用其中的 `transfer` 副本进行现场联调 |
-
-使用真实文件、独立子进程与 FastAPI TestClient 核对工作台会话、保存点和每份文件。重建外层核验单后，内层截断、重复路径和损坏文件仍被拒绝。既有工作区、冒充设备参数与错配回执均被拒绝。默认 Windows 长临时目录回归 64 项通过，1 项受沙箱硬链接权限限制，已单独复测通过。见 `tests-default.xml`、`tests-link-final.xml`。合成测试包括深层路径失败清理、越界、摘要篡改、丢失引用、快照夹带授权与网格夹带求解卡片。
-
-该流程只恢复 ZIP 已携带的单个系统。原工作区的全量数据库历史、独立运行目录、未随包携带的外部资料与个人配置不在范围内。本次文件与接口证据不覆盖接收端 UI、真实物理跨机或 AC-075 的独立整例复算。
+在源码仓根目录运行 `uv run --locked pytest -q -rs tests/unit/test_device_restore.py`。可将 `VE_DEVICE_CAD_ZIP` 和 `VE_DEVICE_MESH_ZIP` 分别指向可信测试包，缺包时对应实包检查跳过。仅验单系统随包内容。完整数据库历史、独立运行目录、外链、接收端界面及 AC-075 的第二台设备复算另验。

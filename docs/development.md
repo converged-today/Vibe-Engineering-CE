@@ -1,0 +1,100 @@
+# 开发指南
+
+先按 [README](../README.md) 启动工作台。日常查[当前进度](progress.md)和[后续计划](roadmap.md)。开发约束见 [AGENTS.md](../AGENTS.md)。
+
+## 产品基线和代码入口
+
+产品规格固定到 `vibe-engineering-docs` 的 `personal-v1`，提交 `8660ff18ce56a11f8e9ebd0d5feab4fa1e3a838f`。在文档仓的 `docs/personal-v1/` 下先读 `README.md`、第 01、10 章和 `附表/产品验收矩阵.csv`。开发 CE 的默认路径无需文档仓或原型包。
+
+| 要改什么 | 入口 | 产品章节 |
+| --- | --- | --- |
+| 项目、系统与内置样例 | [shell.js](../frontend/src/v1/shell.js)、[catalog.js](../frontend/src/v1/catalog.js)、[parts.js](../frontend/src/v1/parts.js) | 01、02、11 |
+| 图树表、工作页、方案与历史 | [flow.js](../frontend/src/v1/flow.js)、[directory.js](../frontend/src/v1/directory.js)、[work.js](../frontend/src/v1/work.js)、[trials.js](../frontend/src/v1/trials.js) | 02、03、08、11 |
+| 模型、分析和作业 | [native.js](../frontend/src/v1/native.js)、[cae.js](../frontend/src/v1/cae.js)、[step.js](../frontend/src/v1/step.js)、[tickets.js](../frontend/src/v1/tickets.js)、[后端求解](../backend/vibe_engineering/solver) | 03–05、12 |
+| 需求、资料、插件和助手 | [library.js](../frontend/src/v1/library.js)、[agent.js](../frontend/src/v1/agent.js) | 06、07 |
+| 本机服务、保存与恢复 | [session.js](../frontend/src/v1/session.js)、[会话服务](../backend/vibe_engineering/application/session.py)、[API](../backend/vibe_engineering/api)、[工程存储](../backend/vibe_engineering/workspace) | 08、09 |
+
+产品入口为 [index.html](../frontend/index.html) 和 [v1/index.js](../frontend/src/v1/index.js)。[旧验证页](../frontend/tests/verification)独立构建，其回归结果单列。不要把原型 HTML 嵌入产品。
+
+- 工作区由服务的 `--workspace` 指定。当前一个工作区保存一套项目和系统清单，系统标识关联各自状态。入口为 `project.vibe`，索引在 `data/project.sqlite`，对象和 CAD 文件按摘要存储。首次增量写入扩展保存点表，升级前备份整个目录。旧版状态与预览只读，执行旧版写命令才会创建 `flow.sqlite3`。
+- `GET /api/personal/capabilities` 返回版本 1 的能力和缺失依赖。首次保存用 PUT，后续 PATCH 只传变更。单请求 1 MiB，合并保存点 16 MiB，磁盘保存完整快照。
+- 已配置 CalculiX 时，「本机作业 → 实算调度」管理同一服务的四类队列。默认并发 1 项（可设 1–8 项）、8 线程、16,384 MiB 内存，磁盘额外保留 0 MiB。每项申请 1 线程、2,048 MiB 内存，按类型预留 64–512 MiB 磁盘。力学和接触还检查系统临时盘。申请量仅用于派发，实际占用由外部程序决定。
+- 排队项可上移、置顶或确认撤销。暂停和降限不打断已领取的作业。重启恢复默认设置，旧票据不重派。对 `/api/personal/scheduler` 执行 PATCH 或向其 `/priority` 子路径 POST 时，须带工作区头和 GET 返回的最新 `token`。演示队列单独运行。
+- 在 `/api/personal/` 下，R05、自带 INP、力学与接触分别用 `job-summaries`、`model-job-summaries`、`{kind}/job-summaries` 查询执行状态。撤销排队时向原票据详情路径追加 `/cancel`，POST 提交 `ticket_id`、`request_id` 和 `input_sha256`。显示结果前复核详情和原始输出。
+- 「本机作业 → 打开 INP」检查后可勾选报告项。静力位移和反力共用一次求解，模态可选频率。先向 `models/{model_id}/report-plan` 预览，用户确认后带计划摘要和请求号提交到 `report-jobs`。在作业行点「报告项」单独撤销，最后一项仅在未领取时可撤销。报告项只读，未采信。
+- 自带 INP 求解正常退出但解析失败时，在「监控 → 重新提取」确认。向 `model-jobs/{job_id}/extract` 提交原票据、请求、模型、运行、两份输入摘要及失败提取号。重送同号只核对回执。原文件缺失、身份不符或上次提取中断待核实时禁止重试。
+- 设计正式版 V、试验方案 T、设计记录、冻结输入与运行分开追踪。查看方案不改变装配采用。图树表共用对象标识。缺少原始场或身份不匹配时拒显。
+- 示例队列只用于演练。真实作业由已配置的本机服务派发，须先预检、冻结并确认。重送复用请求号，主动重算换新号。按票据、运行和输入输出摘要查证。重开、恢复和只读回看不得触发计算。
+
+## 增量保存与变更查询
+
+`GET /api/personal/session` 同时读取快照、工程 UUID 与事件游标。后续请求用 `X-VE-Project-Id` 绑定工程。工作台在重新联网或窗口获得焦点时检查 `session.saved`，提示其他窗口的变更，保留本地草稿。旧工程从首次新保存开始记录事件。
+
+服务声明 `object-patch` 后，单独编辑已有节点时提交 `objects[系统 ID][节点 ID] = {base, node}`，其中 `base` 为该节点已知的保存点，`node` 为完整节点。同一系统的不同节点可以并发保存。新增、删除、改归属和节点外字段仍走 `states`。同一系统不能同时出现在两者中。合并过其他窗口的修改后，整系统写入前重新核对原件，冲突时保留本地编辑。
+
+「对象概览 → 对象变更」按系统与节点查询。事件的 `object_changes` 列出对象标识、变更类型和序号。对象序号、V/T 设计版本和保存点分别计数。只读接口 `GET /api/personal/objects` 可指定保存点 `revision`，`GET /api/personal/objects/history` 按对象序号翻页。
+
+```sh
+uv run --locked vibe-ce --workspace ./workspace/preview session.events '{"after":0,"limit":20}'
+uv run --locked vibe-ce --workspace ./workspace/preview session.objects '{"system_id":"替换为系统 ID"}'
+uv run --locked vibe-ce --workspace ./workspace/preview session.history '{"system_id":"替换为系统 ID","object_id":"替换为节点 ID"}'
+uv run --locked vibe-ce --workspace ./workspace/preview session.receipt '{"request_id":"替换为事件中的请求号"}'
+```
+
+CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带上 `project_id`。回执丢失时，工作台用原方法、请求号和载荷核验回执，确认未登记才重送。遇到工程切换或版本冲突，先导出副本再重开。
+
+## macOS 日常开发
+
+在仓库根目录执行。前端热更新可在本机服务运行时另开终端执行 `npm --prefix frontend run dev`。以下测试使用隔离工作区。先停止同一环境中正在运行的服务，避免更新依赖时影响它。
+
+```sh
+(
+set -e
+# 只在测试子进程中清除本机工具、样件和证据目录的配置
+for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
+uv sync --locked
+npm --prefix frontend run build
+node --test frontend/tests/{session,project-catalog,project-library,job-summaries,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
+uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
+cd frontend
+npx playwright install chromium
+npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs --workers=1
+cd ..
+VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
+)
+```
+
+测试用独立的 ASCII 临时路径，避免多字节目录名让长路径用例超过 macOS SQLite 的路径限制。最后一条命令用不存在的目录关闭工具包检测。`v1-analysis-external-mock` 在浏览器模拟模型、票据和调度，保存与重启走隔离服务。仅有 Markdown、PDF 和预览图的文档仓不能作为 `--personal-kit`。项目中心用例见 [personal.spec.mjs](../frontend/tests/personal.spec.mjs)，构建产物回归见 [v1-suite.py](../tests/live/v1-suite.py)。
+
+## Windows 开发机
+
+使用独立测试目录。完整离线包解压后，确认同一目录下有 `SolidCraft/embed.js` 和 `02-开发文档.html`。按实际路径设置。先在仓库根目录运行 `uv sync --locked`，再到 `frontend` 运行 `npx playwright install chromium`，最后回到根目录。
+
+```powershell
+$env:VE_PERSONAL_KIT = (Resolve-Path '.\kit\personal-v1').Path
+$env:V1_SHOTS = Join-Path $env:TEMP 'ce-v1-shots'
+uv run --locked python -X utf8 tests/live/v1-suite.py
+uv run --locked vibe-ce-api --workspace ./workspace/win-test --personal-kit $env:VE_PERSONAL_KIT
+```
+
+完整比对还需要 `01-交互原型.html`、`05-界面核对.html` 和 `原型源码`。按第 11 章同视口、同顺序核对截图和状态。缺包时记录跳过。真实工具仅在 Windows 测试环境显式配置。
+
+| 服务启动参数 | 测试环境变量 | 用途 |
+| --- | --- | --- |
+| `--modal-archive` | `VE_CE_MODAL_ARCHIVE` | 只读 R04 / R05 归档，独立于工作区 |
+| `--ccx` | `VE_V1_CCX` | CalculiX 2.24 可执行文件。用[悬臂模态](../examples/personal-v1/cantilever.inp)或[轴向拉伸](../examples/personal-v1/axial.inp)检查自包含输入 |
+| `--gmsh-env` | `VE_V1_GMSH` | 已核验的 Gmsh 环境。用[带孔板](../examples/personal-v1/plate-hole.step)验网格与选面，配合求解器验[静力梁](../examples/personal-v1/statics-beam.step) |
+| `--modal-deck` | `VE_V1_DECK` | 配合求解器核对固定八孔输入 |
+
+设置 `VE_V1_CCX` 后，可单跑 `uv run --locked python -X utf8 tests/live/v1-suite.py v1-analysis-external` 验证自建静力分析、真实票据和重启回看。使用可信测试输入，保留原始归档。专用流程见[单系统恢复](v1-device-restore.md)和[独立见证的保存中断试验](v1-physical-power.md)。
+
+### Windows 样例入口
+
+- 「＋ → 打开本地 STEP → 打开原生端盖」可核对 R04、R05 的筋厚和回读。选择「打开原生模型」可导入[原生拉杆](../examples/personal-v1/parametric-bar.native.json)，修改 `span` 后另存设计。用「使用此 STEP」进入网格页，复用网格时工况和结果保持独立。
+- [带孔板](../examples/personal-v1/plate-hole.step)可在「直接编辑」中依次偏移顶面 +3、−1 mm，核对厚度 6 → 9 → 8 mm 后另存副本。装配换版后逐实例复核支承映射，旧确认失效。
+- 为已保存版本的零件新建 CalculiX 静力或模态分析。在网格页导入[外部拉杆网格](../examples/personal-v1/external-bar.inp)，静力示例选择 mm 后手动绑定 BODY、FIXED 和 TIP。[混合网格](../examples/personal-v1/external-dual-mixed.inp)为 LEFT、RIGHT 分别指定材料。「复制工况」保留已应用的设置与原件摘要。重新绑定、冻结并确认后才能派发。用「实算记录」核验原工况和方案的票据，备份不携带本机请求。
+
+## 验收记录
+
+按第 10 章在仓库外按构建、环境、AC 编号和执行序号留存样件版本、命令、原始输入输出、预期与实测、阈值、差异、复测和复核记录。公开进度只写可复现范围和缺口。旧文档可从 Git 历史查阅，例如 `git show 99332dc:docs/v1-audit.md`。

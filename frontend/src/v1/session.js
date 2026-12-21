@@ -1,5 +1,27 @@
 // 只有本地工作区持有会话版本。多个工作台不能用相同的旧版本相互覆盖。
+import {readCapabilities} from './capabilities.js'
+import {nodeChanges,verifySystemBases} from './object-patch.js'
+import {sessionJournal} from './session-journal.js'
+
 const endpoint = '/api/personal/session'
+
+// 逐系统捕获不可变快照。重送期间即使界面继续编辑，原请求也不会被修改。
+function capture(db) {
+  if (!db) return null
+  const {index, states, ...metadata} = db
+  return {index, metadata: JSON.stringify(metadata),
+    states: new Map(Object.entries(states).map(([id, state]) => [id, JSON.stringify(state)]))}
+}
+
+function changes(previous, next) {
+  const ids = new Set([...previous.states.keys(), ...next.states.keys()])
+  return [...ids].filter(id => previous.states.get(id) !== next.states.get(id))
+}
+
+function changed(previous, next) {
+  return previous !== next && (!previous || !next || previous.index !== next.index ||
+    previous.metadata !== next.metadata || changes(previous, next).length > 0)
+}
 
 export async function openSession(view) {
   const response = await fetch(endpoint, {cache: 'no-store'})
@@ -14,47 +36,107 @@ export async function openSession(view) {
     throw Error('工作台会话无效，已保留原文件。')
   }
 
-  let stored = JSON.stringify(state)
+  const capabilities = await readCapabilities(response.headers, workspace)
+  const {supportsPatch} = capabilities
+  const systemBases = new Map(), nodeBases = new Map()
+  let lastGap = 0
+  let initialBase = revision, metadataBase = revision
+  let stored = capture(state)
   let latest = stored
   let writing, pending, failure = '', lastWarning = '', conflict = false
+  const journal = sessionJournal(response.headers, workspace, capabilities, message => {
+    if (!failure) view.toast(message)
+  })
+
+  async function prepare(snapshot) {
+    const partial = supportsPatch && stored !== null
+    const ids = partial ? changes(stored, snapshot) : [...snapshot.states.keys()]
+    const states = Object.fromEntries(ids.map(id => [id, JSON.parse(snapshot.states.get(id) ?? 'null')]))
+    const objects = Object.create(null), verify = []
+    const payload = {expected_revision: revision}
+    if (partial) {
+      payload.states = states
+      payload.bases = {states:Object.create(null)}
+      for (const id of ids) {
+        const base = systemBases.get(id) ?? initialBase
+        const delta = capabilities.hasObjectPatch &&
+          nodeChanges(stored.states.get(id), states[id], base, nodeBases.get(id))
+        if (delta) {
+          objects[id] = delta
+          delete states[id]
+        } else {
+          payload.bases.states[id] = base
+          if (nodeBases.has(id)) verify.push(id)
+        }
+      }
+      if (Object.keys(objects).length) payload.objects = objects
+      if (verify.length) await verifySystemBases(payload, verify, stored, workspace, journal.projectId)
+      if (stored.metadata !== snapshot.metadata) {
+        payload.metadata = JSON.parse(snapshot.metadata)
+        payload.bases.metadata = metadataBase
+      }
+      if (stored.index !== snapshot.index) payload.index = snapshot.index
+    } else {
+      payload.state = {...JSON.parse(snapshot.metadata), index: snapshot.index, states}
+    }
+    return {snapshot, ids, objects, id: crypto.randomUUID(), method: partial ? 'PATCH' : 'PUT',
+      body: JSON.stringify(payload)}
+  }
 
   function status() {
     const label = document.getElementById('save-state')
     if (label) {
-      label.textContent = failure || (writing || latest !== stored ? '正在保存' : '本机保存')
+      label.textContent = failure || (writing || changed(stored, latest) ? '正在保存' : '本机保存')
       label.classList.toggle('ve-red', !!failure)
       label.dataset.revision = String(revision)
       if (!label.closest('.ve-foot')) label.hidden = !failure
     }
   }
   async function drain() {
-    while (pending || latest !== stored) {
-      // 回执丢失时先重送原字节和原命令号，再保存后来编辑的状态。
-      pending ??= {snapshot:latest, id:crypto.randomUUID()}
-      const {snapshot,id} = pending
-      const body = '{"expected_revision":' + revision + ',"state":' + snapshot + '}'
+    while (pending || changed(stored, latest)) {
       try {
-        const result = await fetch(endpoint, {
-          method: 'PUT', body, keepalive: new Blob([body]).size < 60000,
-          headers: {'Content-Type': 'application/json', 'X-VE-Workspace': workspace,
-            'Idempotency-Key': id},
-        })
+        pending ??= await prepare(latest)
+        const {snapshot, method, ids, objects} = pending
+        const result = await journal.write(pending)
         conflict = result.status === 409
         if (result.status >= 400 && result.status < 500) pending = undefined
-        if (conflict) throw Error('版本冲突，请先导出副本再重新打开')
+        if (conflict) {
+          const detail = (await result.json().catch(()=>null))?.detail
+          if (detail?.code === 'REQUEST_ID_REUSED') throw Error('保存请求号已用于其他内容，请先导出副本再重新打开')
+          if (detail?.code === 'RESYNC_REQUIRED') throw Error('工程已切换，请先导出副本再重新打开')
+          throw Error('版本冲突，请先导出副本再重新打开')
+        }
         if (result.status === 422) {
           const data = await result.json()
           throw Error(typeof data.detail === 'string' ? data.detail : '本次保存未通过校验')
         }
         if (result.status === 413) throw Error('会话过大，未保存，请导出备份')
-        if (!result.ok || (await result.json()).revision !== revision + 1) {
+        const saved = result.ok && (await result.json()).revision
+        if (!Number.isSafeInteger(saved) || saved <= revision || (method === 'PUT' && saved !== revision + 1)) {
           throw Error('工作区未保存，请检查本机服务后按 Ctrl+S 重试')
         }
         if (lastWarning && document.getElementById('toast')?.textContent === lastWarning) view.toast('')
         lastWarning = ''
+        // 其他窗口可能已更新未提交的系统。只推进本次确实写入的基版。
+        if (method === 'PUT') initialBase = saved
+        else {
+          if (saved > revision + 1) lastGap = saved
+          for (const key of ids) {
+            if (objects[key] && (systemBases.get(key) ?? initialBase) < lastGap) {
+              const versions = nodeBases.get(key) ?? new Map()
+              for (const id of Object.keys(objects[key])) versions.set(id,saved)
+              nodeBases.set(key, versions)
+            } else {
+              systemBases.set(key, saved)
+              nodeBases.delete(key)
+            }
+          }
+        }
+        if (stored?.metadata !== snapshot.metadata) metadataBase = saved
         stored = snapshot
         pending = undefined
-        revision++
+        revision = saved
+        journal.afterSave()
       } catch (error) {
         failure = error instanceof TypeError ? '保存失败，请检查本机服务后按 Ctrl+S 重试' : error.message
         lastWarning = failure
@@ -65,44 +147,27 @@ export async function openSession(view) {
     return true
   }
   function queue(db, retry = false) {
-    latest = JSON.stringify(db)
+    latest = capture(db)
     if (retry && !conflict) failure = ''
-    if (!failure && !writing && (pending || latest !== stored)) {
+    if (!failure && !writing && (pending || changed(stored, latest))) {
       writing = drain().finally(() => { writing = undefined; status() })
     }
     status()
     return !failure
   }
   function beforeLeave(event) {
-    if (writing || pending || latest !== stored) {
+    if (writing || pending || changed(stored, latest)) {
       event.preventDefault()
       event.returnValue = true
     }
   }
   window.addEventListener('beforeunload', beforeLeave)
   return {
-    state, workspace, queue, status,
-    hasStepEdit: response.headers.get('X-VE-Step-Edit') === '1',
-    hasStepReplay: response.headers.get('X-VE-Step-Replay') === '1',
-    replaySources: (response.headers.get('X-VE-Replay-Sources')||'').split(',').filter(Boolean),
-    hasTopologyMapping: response.headers.get('X-VE-Topology-Mapping') === '1',
-    hasMesh: response.headers.get('X-VE-Mesh') === '1',
-    hasMechanicsV3: response.headers.get('X-VE-Mechanics-V3') === '1',
-    hasMeshQuality: response.headers.get('X-VE-Mesh-Quality') === '1',
-    hasBalancedMesh: response.headers.get('X-VE-Balanced-Mesh') === '1',
-    hasGradedMesh: response.headers.get('X-VE-Graded-Mesh') === '1',
-    hasMaterialLibrary: response.headers.get('X-VE-Material-Library') === '1',
-    hasMechanicsV4: response.headers.get('X-VE-Mechanics-V4') === '1',
-    hasMechanicsV2: response.headers.get('X-VE-Mechanics-V2') === '1',
-    hasMechanics: response.headers.get('X-VE-Mechanics') === '1',
-    hasConnectors: response.headers.get('X-VE-Connectors') === '1',
-    hasContact: response.headers.get('X-VE-Contact') === '1',
-    hasModels: response.headers.get('X-VE-Models') === '1',
-    deck: response.headers.get('X-VE-Deck'),
-    hasRecovery: response.headers.get('X-VE-Recovery') === '1',
+    state, workspace, queue, status, ...capabilities,
     get revision() { return revision },
-    hasKit: response.headers.get('X-VE-Kit') === '1',
-    hasArchive: response.headers.get('X-VE-Archive') === '1',
+    get projectId() { return journal.projectId },
+    get eventCursor() { return journal.cursor },
+    refreshEvents: journal.refresh,
     async flush() {
       if (!queue(view.db(), true)) return false
       return await writing ?? !failure

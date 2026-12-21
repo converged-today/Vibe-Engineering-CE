@@ -3,8 +3,8 @@
 import os
 import re
 import sqlite3
-from collections.abc import Awaitable, Callable
-from functools import cache
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -13,13 +13,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from vibe_engineering.api.capabilities import Capabilities, capabilities
 from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
 from vibe_engineering.api.personal import personal_router
 from vibe_engineering.api.portable import portable_router
+from vibe_engineering.api.scheduler import scheduler_router
 from vibe_engineering.core.errors import Refused
 from vibe_engineering.core.tool_result import ToolResult
 from vibe_engineering.evidence import read_run_evidence
+from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.tools.registry import execute
 from vibe_engineering.workspace.store import FlowStore
 
@@ -55,7 +58,19 @@ def create_app(
     deck: Path | None = None,
     gmsh: Path | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="Vibe Engineering CE", docs_url=None, redoc_url=None)
+    scheduler = LocalScheduler() if solver is not None else None
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if scheduler is not None:
+                scheduler.shutdown(wait=False)
+
+    app = FastAPI(
+        title="Vibe Engineering CE", docs_url=None, redoc_url=None, lifespan=lifespan
+    )
     workspace = workspace.resolve()
     project = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
@@ -63,7 +78,7 @@ def create_app(
     app.include_router(material_library_router(workspace))
 
     app.include_router(portable_router(workspace))
-    replay_sources = ""
+    replay_sources: list[str] = []
     if gmsh is not None:
         from vibe_engineering.api.connector import connector_router
         from vibe_engineering.api.cover_replay import cover_replay_router
@@ -79,7 +94,7 @@ def create_app(
         app.include_router(quality_router(workspace))
         app.include_router(mapping_router(workspace, gmsh))
         app.include_router(cover_replay_router(workspace, gmsh))
-        replay_sources = ",".join(REPLAY_SOURCES)
+        replay_sources = list(REPLAY_SOURCES)
         app.include_router(connector_router(workspace))
     if deck is not None and solver is None:
         raise ValueError("八孔输入需要同时指定 CalculiX。")
@@ -89,22 +104,26 @@ def create_app(
         from vibe_engineering.solver import r05
 
         r05.check_solver(solver)
-        app.include_router(model_router(workspace, solver))
+        assert scheduler is not None
+        app.include_router(scheduler_router(scheduler))
+        app.include_router(model_router(workspace, solver, scheduler=scheduler))
         if gmsh is not None:
             from vibe_engineering.api.contact import contact_router
             from vibe_engineering.api.mechanics import mechanics_router
             from vibe_engineering.solver.mechanics_jobs import KINDS
 
-            app.include_router(contact_router(workspace, solver))
+            app.include_router(contact_router(workspace, solver, scheduler=scheduler))
             for kind in KINDS:
-                app.include_router(mechanics_router(workspace, solver, kind))
+                app.include_router(
+                    mechanics_router(workspace, solver, kind, scheduler=scheduler)
+                )
     if solver is not None and deck is not None:
         from vibe_engineering.api.tickets import ticket_router
 
         deck_sha = r05.digest(deck)
         if deck_sha not in r05.INPUTS:
             raise ValueError("仅支持已核对的 R05 八孔模态输入。")
-        app.include_router(ticket_router(workspace, solver, deck))
+        app.include_router(ticket_router(workspace, solver, deck, scheduler=scheduler))
 
     if personal_kit is not None:
         # 仅挂载指定的编辑器与开发手册，避免暴露上级目录和本机工程。
@@ -115,10 +134,21 @@ def create_app(
         def development_manual() -> FileResponse:
             return FileResponse(manual)
 
-    @cache
-    def store() -> FlowStore:
-        # 仅工作台的状态与命令入口初始化工程，直接查询历史证据不创建工作区。
-        return FlowStore(workspace)
+    catalog = capabilities(
+        gmsh=gmsh is not None,
+        solver=solver is not None,
+        kit=personal_kit is not None,
+        archive=archive is not None,
+        replay_sources=replay_sources,
+        deck=deck_sha or None,
+    )
+    session_headers = catalog.legacy_headers()
+
+    @app.get("/api/personal/capabilities")
+    def get_capabilities() -> Capabilities:
+        return catalog
+
+    store = FlowStore(workspace, initialize=False)
 
     @app.middleware("http")
     async def local_only(
@@ -153,28 +183,7 @@ def create_app(
         if personal:
             response.headers["X-VE-Workspace"] = project
         if path == "/api/personal/session":
-            response.headers["X-VE-Recovery"] = "1"
-            response.headers["X-VE-Material-Library"] = "1"
-            response.headers["X-VE-Step-Edit"] = "1" if gmsh else "0"
-            response.headers["X-VE-Step-Replay"] = "1" if gmsh else "0"
-            if replay_sources:
-                response.headers["X-VE-Replay-Sources"] = replay_sources
-            response.headers["X-VE-Topology-Mapping"] = "1" if gmsh else "0"
-            response.headers["X-VE-Mesh-Quality"] = "1" if gmsh else "0"
-            response.headers["X-VE-Balanced-Mesh"] = "1" if gmsh else "0"
-            response.headers["X-VE-Graded-Mesh"] = "1" if gmsh else "0"
-            response.headers["X-VE-Mesh"] = "1" if gmsh else "0"
-            response.headers["X-VE-Connectors"] = "1" if gmsh else "0"
-            response.headers["X-VE-Mechanics"] = "1" if gmsh and solver else "0"
-            response.headers["X-VE-Mechanics-V2"] = "1" if gmsh and solver else "0"
-            response.headers["X-VE-Mechanics-V3"] = "1" if gmsh and solver else "0"
-            response.headers["X-VE-Mechanics-V4"] = "1" if gmsh and solver else "0"
-            response.headers["X-VE-Contact"] = "1" if gmsh and solver else "0"
-            response.headers["X-VE-Models"] = "1" if solver else "0"
-            response.headers["X-VE-Kit"] = "1" if personal_kit else "0"
-            response.headers["X-VE-Archive"] = "1" if archive else "0"
-            if deck_sha:
-                response.headers["X-VE-Deck"] = deck_sha
+            response.headers.update(session_headers)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"
@@ -207,7 +216,7 @@ def create_app(
 
     @app.get("/api/status")
     def status() -> JSONResponse:
-        return _response(execute(store(), "status", {}))
+        return _response(execute(store, "status", {}))
 
     @app.get("/api/modal-comparison")
     @app.get("/api/modal-comparison/{revision}")
@@ -263,7 +272,7 @@ def create_app(
 
     @app.post("/api/commands/{name}")
     def command(name: str, params: dict[str, object]) -> JSONResponse:
-        return _response(execute(store(), name, params))
+        return _response(execute(store, name, params))
 
     dist = web_dist or Path(__file__).resolve().parents[3] / "frontend" / "dist"
     if design_base is not None:

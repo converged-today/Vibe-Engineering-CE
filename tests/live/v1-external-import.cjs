@@ -55,7 +55,7 @@ scenario(label,async({page,act,mesh,shot,flush,restart,submits,backup,waitMesh})
   }
   const checkWrites=()=>{
     assert.deepEqual(submits,[])
-    assert.ok(writes.every(([m,p])=>m==='PUT'&&(p==='session'||p.startsWith('blobs/'))||
+    assert.ok(writes.every(([m,p])=>m==='PATCH'&&p==='session'||m==='PUT'&&(p==='session'||p.startsWith('blobs/'))||
       m==='POST'&&(p==='step-mesh'||p==='portable/export')),JSON.stringify(writes))
     assert.equal(writes.filter(([,p])=>p==='step-mesh').length,restart?0:1)
   }

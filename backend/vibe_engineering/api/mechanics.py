@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from vibe_engineering.solver.contact_geometry import MeshRef
 from vibe_engineering.solver.convergence import Selection, compare
+from vibe_engineering.solver.job_summary import JobSummary
 from vibe_engineering.solver.mechanics_jobs import (
     VALIDATABLE,
     Conflict,
@@ -18,10 +19,11 @@ from vibe_engineering.solver.mechanics_jobs import (
     Ticket,
 )
 from vibe_engineering.solver.model_input import InvalidModel
+from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.step_mesh import DamagedMesh
 
 from .contact import contact_json
-from .tickets import _no_query, _request_id
+from .tickets import _no_query, _request_id, register_cancel
 
 
 async def _body(request: Request) -> dict[str, object]:
@@ -91,11 +93,19 @@ def _storage() -> Iterator[None]:
         raise HTTPException(503, "无法读取本机工作区。") from exc
 
 
-def mechanics_router(workspace: Path, solver: Path, kind: Kind) -> APIRouter:
+def mechanics_router(
+    workspace: Path,
+    solver: Path,
+    kind: Kind,
+    *,
+    scheduler: LocalScheduler | None = None,
+) -> APIRouter:
     router = APIRouter(
         prefix=f"/api/personal/{kind}", dependencies=[Depends(_no_query)]
     )
     queue = MechanicsQueue(workspace, solver, kind)
+    queue.scheduler = scheduler
+    register_cancel(router, "/jobs", queue.cancel, Ticket)
 
     async def settings_body(request: Request) -> dict[str, object]:
         # 连接器和逐体材料可包含多条曲线、显示单位等，沿用连接器接口的上限。
@@ -138,6 +148,11 @@ def mechanics_router(workspace: Path, solver: Path, kind: Kind) -> APIRouter:
     ) -> Ticket:
         with _storage():
             return queue.submit(model_id, request_id)
+
+    @router.get("/job-summaries")
+    def job_summaries() -> dict[str, list[JobSummary]]:
+        with _storage():
+            return {"jobs": queue.summaries()}
 
     @router.get("/jobs")
     def jobs() -> dict[str, list[Ticket]]:

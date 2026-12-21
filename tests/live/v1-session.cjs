@@ -127,6 +127,48 @@ async function main() {
       assert.deepEqual(reopened,[6,'V8-T1','V8',''])
       console.log('PASS · 修改 6 mm 原生草稿，重开回读，未串用历史模态')
     }
+    // 两个窗口使用同一基版。先保存其他系统，再保存原系统，均不得覆盖对方。
+    const left = await load(browser)
+    const right = await load(browser)
+    await right.evaluate(()=>VE.cmd('sys:edu'))
+    await flush(right)
+    await right.evaluate(()=>{ VE.s.memory = 'education' })
+    await flush(right)
+    const snapshot = await left.request.get(url+'api/personal/session')
+    const remoteCursor = Number(snapshot.headers()['x-ve-event-cursor'])
+    const seen = await left.evaluate(async()=>{
+      const base=VE.session.revision
+      VE.s.memory='engine'
+      await VE.session.refreshEvents()
+      await VE.session.refreshEvents()
+      return [VE.session.eventCursor, VE.session.revision===base, VE.s.memory,VE.sys()]
+    })
+    assert.ok(remoteCursor > 0)
+    assert.deepEqual(seen,[remoteCursor,true,'engine','ice'])
+    await flush(left)
+    const {state} = await (await left.request.get(url+'api/personal/session')).json()
+    assert.equal(state.states.ice.memory,'engine')
+    assert.equal(state.states.edu.memory,'education')
+    assert.equal(state.index,'edu')
+    console.log('PASS · 跨系统保存保留另一窗口的修改和最新选择')
+    // AC-016 同一系统下并发编辑不同节点。整系统再保存时不能覆盖尚未读到的改动。
+    const one=await load(browser),two=await load(browser)
+    const ids=await one.evaluate(()=>VE.s.nodes.slice(0,2).map(n=>n.id))
+    assert.equal(ids.length,2)
+    const rename=async(tab,id,name)=>{
+      await tab.evaluate(([id,name])=>{VE.node(id).name=name},[id,name])
+      await flush(tab)
+    }
+    await rename(one,ids[0],'夹具')
+    await rename(two,ids[1],'顶板')
+    await rename(two,ids[1],'新顶板')
+    assert.equal(await two.evaluate(()=>{VE.s.memory='old';return VE.session.flush()}),false)
+    assert.match(await two.locator('#save-state').textContent(),/版本冲突/)
+    const now=await (await one.request.get(url+'api/personal/session')).json()
+    assert.deepEqual(now.state.states.edu.nodes.slice(0,2).map(n=>n.name),['夹具','新顶板'])
+    assert.equal(now.state.states.edu.memory,'education')
+    assert.equal(await one.evaluate(id=>{VE.node(id).name='old';return VE.session.flush()},ids[1]),false)
+    console.log('PASS · 同系统不同对象独立保存，拒绝过期对象和整系统覆盖')
     assert.deepEqual(errors,[])
   } finally {
     if(errors.length)console.log(errors.slice(0,6))

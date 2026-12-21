@@ -8,17 +8,7 @@ const uid=(p='v')=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,
 const V=window.VE={ico,esc,uid,img}
 const logo=`<svg viewBox="0 0 32 30"><path d="M1 4h7l9 16 8-16h6L17 29z" fill="#315df6"/><path d="M11 4h11l-5.4 11z" fill="#789aff"/></svg>`
 let timer,small=innerWidth<941,side=!small,agent=!small,cat=0,projects=false,db,projectScope='',q='',views=[]
-const defs=[['engine','直列四缸发动机','assembly','','V3'],['block','气缸体','part','engine','V8'],['head','气缸盖','part','engine','V6'],['modal','自由模态分析','analysis','block','V8','模态分析','638 Hz'],['stress','静强度分析','analysis','block','V8','静力分析','174 MPa'],['buckling','屈曲分析','analysis','block','V8','屈曲分析',''],['engmode','整机模态分析','analysis','engine','V3','模态分析','318 Hz'],['req1','一阶频率要求','req','engine','V1'],['doc1','结构验证报告','doc','engine','V1']]
-const catalog=[['ICE','发动机开发'],['E01','新能源动力平台'],['T02','整车热管理'],['P03','工业泵站']]
-const systems=[['ice','ICE','直列四缸发动机','ICE-01','engine',1],['edu','E01','电驱总成','EDU-01','drive',1],['bat','E01','动力电池包','BAT-02','battery'],['th','T02','热管理系统','THM-01','thermal'],['pm','P03','离心泵机组','PMP-01','pump']]
 const date=()=>new Date().toLocaleString("zh-CN",{hour12:false});V.date=date
-function seed(sys){
-const demo=sys[0]==='ice'
-const nodes=defs.slice(0,demo?9:1).map(([id,name,type,parent,rev,kind,value])=>({id,name,type,parent,rev,kind,value,...(kind?{input:parent,solver:'CalculiX',status:value?'已完成':'待配置'}:{})}))
-nodes[0].name=sys[2]
-if(!demo&&nodes.length>1){nodes[1].name=sys[2]+'壳体';nodes[2].name='端盖'}
-return V.hydrate({baselinePending:demo,nodes,edges:demo?[{a:'modal',b:'doc1',kind:'data',label:'一阶频率'}]:[],rev:'V8',rib:4,cadDirty:false,assembly:'V8',selected:demo?'block':'engine',threshold:620,jobs:[],runs:nodes.filter(n=>n.value).map((n,i)=>({id:['ENG-502','ENG-505','ENG-503'][i],node:n.id,rev:n.rev,solver:n.solver,value:n.value,mesh:'M5',time:'2026/12/16',accepted:true})),cae:{},templates:[],lib:{},enabled:{SolidCraft:true,Gmsh:true,CalculiX:true,Abaqus:false,CLI:true,Skill:true,MCP:false,'疲劳计算':true},tabs:[{k:'flow',id:'',key:'flow:'}],active:'flow:',cadVersions:[{rev:'V8',rib:4,mass:28.40,note:'基准设计',time:'2026/12/16'}],snaps:[],history:[],messages:[],convos:[],memory:'',mode:'只读',fold:{},jobsConfig:{max:2,cpu:8,mem:16,notify:true,tray:true},log:[],paused:false},sys[0],true)
-}
 const node=id=>V.s.nodes.find(n=>n.id===id), typeIcon={assembly:'boxes',part:'box',analysis:'activity',req:'target',doc:'file-text',plugin:'puzzle'}, types={statics:['静力分析','activity'],staticResult:['静力结果','chart-line'],stepMesh:['网格','boxes'],cadHistory:['历史设计','lock-keyhole'],caeHistory:['历史分析','lock-keyhole'],archive:['只读','lock-keyhole'],flow:['VibeFlow','workflow'],cad:['CAD','box'],cae:['CAE','activity'],docs:['工程资料','file-text'],req:['工程需求','target'],plugins:['插件','puzzle'],versions:['版本历史','history'],compare:['版本对比','columns-2'],storage:['本地存储','hard-drive'],evidence:['前端盖 · 实机记录','file-search']}
 const button=(act,name,icon='',cl='',at='')=>`<button data-ve="${esc(act)}" class="${cl}" ${at}>${icon?ico(icon):''}${name}</button>`
 function toast(m){clearTimeout(timer);let t=$('toast');t.textContent=m;if(dlg.open)dlg.appendChild(t);else document.body.appendChild(t);timer=setTimeout(()=>t.textContent='',4000)}
@@ -26,10 +16,19 @@ function close(){dlg.classList.remove('vt-drawer');if(dlg.contains($('toast')))d
 function modal(title,html,setup,w=500){close();dlg.style.setProperty('--dw',Math.min(1380,+w||500)+'px');dlg.innerHTML=`<div class="ve-dtitle">${esc(title)}${button('close','','x')}</div><div class="ve-dbody">${html}</div>`;dlg.showModal();dlg.scrollTop=0;if(typeof setup==='function')setup(dlg.querySelector('.ve-dbody'))}
 dlg.addEventListener('cancel',e=>{e.preventDefault();close()})
 function save(){return V.session.queue(db)}
-function reset(){V.disposeEditors?.();V.deauthorize?.();db={index:'ice',catalog:structuredClone(catalog),systems:structuredClone(systems),states:{ice:seed(systems[0])}};V.s=db.states.ice}
+function resetExamples(){
+ const ids=V.projectCatalog.reset(db,st=>V.disposeEditors?.(st))
+ if(!ids.length)return toast('当前工作区没有可重置的内置示例')
+ if(ids.includes(db.index)){
+  V.deauthorize?.()
+  V.s=db.states[db.index]
+  if(db.config)V.s.jobsConfig=db.config
+ }
+}
 function start(state){
-if(state===null)reset()
-else {db=state;V.s=db.states[db.index]}
+ db=state===null?V.projectCatalog.create():state
+ V.projectCatalog.identify(db)
+ V.s=db.states[db.index]
 for(const [id,st] of Object.entries(db.states)){
  const flow=st.tabs.find(t=>t.k==='flow'&&t.key==='flow:')||{k:'flow',id:'',key:'flow:'}
  st.tabs=[flow,...st.tabs.filter(t=>t.k!=='flow')]
@@ -37,21 +36,49 @@ for(const [id,st] of Object.entries(db.states)){
   st.tabs=st.tabs.filter(tab=>tab.k!=='evidence')
  }
  if(!st.tabs.some(tab=>tab.key===st.active))st.active='flow:'
- V.hydrate(st,id)
+ V.hydrate(st,V.isExample(id)?id:null)
 }
 route()
 window.addEventListener('hashchange',route)
 V.clock?.()
 }
 function route(){
-const h=location.hash.slice(1).split('/');projects=h[0]==='projects'
-close();V.jobsShown=false;V.deauthorize?.()
-if(['trials','vtcompare','impact','new','jobs','cae','cad','req','docs','compare','versions','flow','table','cadHistory','caeHistory'].includes(h[0])){if(V.sys()!=='ice'&&db.states.ice){db.index='ice';V.s=db.states.ice}V.s.split=null}
-if(h[0]==='table'||h[0]==='flow'){if(V.s.graph)V.s.graph.m=h[0]==='table'?'table':'graph';open('flow');if(h[0]==='table'&&V.s.graph?.m!=='table'){V.s.graph.m='table';render()}}
-else if(types[h[0]])open(h[0],h[1]||(h[0]==='cae'?'modal':h[0]==='cad'?'block':''));else render()
-if(h[0]==='cap'){useSystem('edu');V.s.activeCase.capModal='capModalC1';V.s.split=null;open('cae','capModal')}
-if(['trials','vtcompare'].includes(h[0])){V.vt.clearInspection();open('flow');if(h[0]==='trials')V.vt.pick('block');else V.vt.compare('block')}
-if(h[0]==='new')V.newAnalysis('block');if(h[0]==='jobs')V.jobs();if(h[0]==='impact')V.impact()
+ const [page,ref]=location.hash.slice(1).split('/')
+ projects=page==='projects'
+ close();V.jobsShown=false;V.deauthorize?.()
+ if(page&&!projects)V.s.split=null
+ if(page==='table'||page==='flow'){
+  const mode=page==='table'?'table':'graph'
+  if(V.s.graph)V.s.graph.m=mode
+  open('flow')
+  if(V.s.graph&&V.s.graph.m!==mode){V.s.graph.m=mode;render()}
+  return
+ }
+ if(page==='cap'){
+  if(!node('capModal')&&V.isExample()&&V.isExample('edu'))useSystem('edu')
+  if(!node('capModal')){open('flow');return toast('当前系统没有前端盖安装模态分析')}
+  V.s.activeCase.capModal='capModalC1';V.s.split=null;return open('cae','capModal')
+ }
+ if(['cad','cae','trials','vtcompare'].includes(page)){
+  const kinds=page==='cae'?['analysis']:page==='cad'?['part','assembly']:['part']
+  const match=n=>kinds.includes(n?.type)
+  const preferred=node(page==='cae'?'modal':'block')
+  const target=ref?node(ref):preferred||V.s.nodes.find(n=>n.id===V.s.selected&&n.type===kinds[0])||
+   V.s.nodes.find(n=>n.type===kinds[0])||(page==='cad'&&node('engine')?.rev?node('engine'):null)
+  if(!match(target)){
+   open('flow')
+   if(!ref&&page==='cae')return V.newAnalysis()
+   return toast('当前系统没有对应对象，请先新建节点或导入模型')
+  }
+  if(page==='cad'||page==='cae')return open(page,target.id)
+  V.vt.clearInspection();open('flow')
+  return page==='trials'?V.vt.pick(target.id):V.vt.compare(target.id)
+ }
+ if(Object.hasOwn(types,page))return open(page,ref||'')
+ render()
+ if(page==='new')V.newAnalysis(node('block')?.id)
+ if(page==='jobs')V.jobs()
+ if(page==='impact')V.impact()
 }
 function label(t){
 if(t.k==='statics')return '静力分析 · '+(node(t.id)?.name||'STEP')
@@ -151,7 +178,7 @@ const panes=s.activeLeft?[t,both]:[both,t]
 const nav=`<header class="ve-nav">${button('projects',`${logo}<span class="ve-word">Vibe <em>Engineering</em></span>`,'','ve-logo','title="项目中心"')}${button('projects','<span class="ve-optional">项目中心</span>','layout-grid','ve-hide-sm','title="项目中心"')}`
 if(projects){center(nav);V.jobsShown=false;V.jobRender?.();V.session.status();return}
 const left=side&&!both&&!['cad','cae','cadHistory','caeHistory','evidence','stepMesh','statics','staticResult'].includes(t.k)||side&&s.showToolsSide
-root.innerHTML=nav+button('side','','panel-left','','title="切换工程目录"')+`<div class="ve-tabs">${s.tabs.map(a=>`<div data-key="${esc(a.key)}" class="ve-tab ${a.key===s.active?'ve-on':''}" draggable="${a.k!=='flow'}">${button('tab:'+a.key,`<span>${esc(label(a))}</span>`,types[a.k][1],'',`title="${esc(label(a))}"`)}${a.k==='flow'?'':button('remove:'+a.key,'','x','ve-close','title="关闭工作页"')}</div>`).join('')}</div>`+(node(t.id)?.standalone?button('join:'+t.id,'加入 Flow','link','btn'):'' )+button('plus','','plus','','title="新建或打开工作页"')+button('split','',both?'panel-left-close':'columns-2','','title="左右分屏"')+(V.session.hasKit?`<a href="02-开发文档.html" target="_blank" rel="noopener" class="ve-optional" title="开发文档">${ico('book-open')}</a>`:button('help','','book-open','ve-optional','title="使用说明"'))+button('agent','<span class="ve-hide-sm">Agent</span>','sparkles',agent&&(t.k!=='plugins'||s.pluginsAgent)?'ve-on':'','title="工程助手"')+button('help','','circle-help','','title="使用说明"')+`</header><main class="ve-middle">${left?'<aside id="veside" class="ve-side"></aside>':''}<div class="ve-panes">${panes.filter(Boolean).map(x=>`<div class="ve-pane">${both?`<div class="ve-line ve-pane-label ${x===t?'on':''}"><b class="ve-ellipsis">${esc(label(x))}</b><div class="ve-fill"></div>${button('tab:'+x.key,'激活','mouse-pointer-2')}${button('unsplit:'+x.key,'','maximize-2','','title="单页显示"')}</div>`:''}<section class="ve-view" data-pane="${esc(x.key)}"></section></div>`).join('')}</div>${agent&&(t.k!=='plugins'||s.pluginsAgent)?'<aside class="ve-agent" id="veagent"></aside>':''}</main><footer class="ve-foot">${button('jobs','本机作业','list-checks')}<span id="vejobstatus"></span><div class="ve-fill"></div><span class="ve-optional"><span id="save-state" aria-live="polite"></span> · 个人开源版</span>${button('help','离线演示','info')}${button('prefs','','settings-2','','title="运行偏好"')}</footer>`
+root.innerHTML=nav+button('side','','panel-left','','title="切换工程目录"')+`<div class="ve-tabs">${s.tabs.map(a=>`<div data-key="${esc(a.key)}" class="ve-tab ${a.key===s.active?'ve-on':''}" draggable="${a.k!=='flow'}">${button('tab:'+a.key,`<span>${esc(label(a))}</span>`,types[a.k][1],'',`title="${esc(label(a))}"`)}${a.k==='flow'?'':button('remove:'+a.key,'','x','ve-close','title="关闭工作页"')}</div>`).join('')}</div>`+(node(t.id)?.standalone?button('join:'+t.id,'加入 Flow','link','btn'):'' )+button('plus','','plus','','title="新建或打开工作页"')+button('split','',both?'panel-left-close':'columns-2','','title="左右分屏"')+(V.session.hasKit?`<a href="02-开发文档.html" target="_blank" rel="noopener" class="ve-optional" title="开发文档">${ico('book-open')}</a>`:button('help','','book-open','ve-optional','title="使用说明"'))+button('agent','<span class="ve-hide-sm">Agent</span>','sparkles',agent&&(t.k!=='plugins'||s.pluginsAgent)?'ve-on':'','title="工程助手"')+button('help','','circle-help','','title="使用说明"')+`</header><main class="ve-middle">${left?'<aside id="veside" class="ve-side"></aside>':''}<div class="ve-panes">${panes.filter(Boolean).map(x=>`<div class="ve-pane">${both?`<div class="ve-line ve-pane-label ${x===t?'on':''}"><b class="ve-ellipsis">${esc(label(x))}</b><div class="ve-fill"></div>${button('tab:'+x.key,'激活','mouse-pointer-2')}${button('unsplit:'+x.key,'','maximize-2','','title="单页显示"')}</div>`:''}<section class="ve-view" data-pane="${esc(x.key)}"></section></div>`).join('')}</div>${agent&&(t.k!=='plugins'||s.pluginsAgent)?'<aside class="ve-agent" id="veagent"></aside>':''}</main><footer class="ve-foot">${button('jobs','本机作业','list-checks')}<span id="vejobstatus"></span><div class="ve-fill"></div><span class="ve-optional"><span id="save-state" aria-live="polite"></span> · 个人开源版</span>${button('help',V.isExample()?'离线演示':'使用说明','info')}${button('prefs','','settings-2','','title="运行偏好"')}</footer>`
 root.querySelectorAll('.ve-view').forEach(el=>{
 let a=s.tabs.find(tab=>tab.key===el.dataset.pane);views.push(el)
 if(both){
@@ -165,19 +192,44 @@ sidebar()
 root.querySelector('.ve-tab.ve-on')?.scrollIntoView({block:'nearest',inline:'nearest'})
 renderAgent();V.jobRender?.();save()
 }
+function projectName(id,name){
+ return db.catalog.some(row=>row[0]!==id&&row[1]===name)?name+' · '+id:name
+}
+function systemCard([id,project,name,code,im,star,origin]){
+ const nodes=db.states[id]?.nodes,example=origin==='builtin'
+ const parts=nodes?.filter(n=>n.type==='part').length??(example?window.VE_PARTS[id]?.reduce((n,g)=>n+g[3].length,0):0)
+ const analyses=nodes?.filter(n=>n.type==='analysis'&&!n.counterpart).length??(example?{ice:8,edu:1,bat:1,pm:1}[id]:0)
+ const preview=example?`<img src="${img(im)}" alt="">`:`<span class="ve-project-cover">${ico('boxes',52)}</span>`
+ return `<article class="ve-pcard" data-project="${esc(project)}"><button data-ve="sys:${esc(id)}"><span class="ve-code">${esc(code)}</span>${preview}
+ <div style="padding:13px"><strong>${esc(name)}</strong> ${db.index===id?'<span class="ve-tag">当前系统</span>':''}
+ <p class="ve-sub">${ico('folder',14)} ${esc(projectName(project,db.catalog.find(k=>k[0]===project)?.[1]))} · ${example?'内置示例':origin==='restored'?'恢复副本':'自建系统'}</p>
+ <div class="ve-sep"></div><div class="ve-row ve-sub">${parts||0} 个${example?'示例':''}零件 · ${analyses||0} 项分析 <div class="ve-fill"></div>打开 →</div></div>
+ </button>${button('star:'+id,'','star','ve-pstar',`style="color:${star===1?'#ce7b08':'#8b9db5'}" title="收藏或取消"`)}</article>`
+}
 function center(nav){
 const list=db.systems.filter(x=>projectScope==='*'?x[5]===1:projectScope?projectScope===x[1]:true)
-root.innerHTML=nav+`<div class="ve-fill"></div>${button('back','返回工作台','arrow-left')}</header><main class="ve-middle"><aside class="ve-side" style="position:relative;display:${small?'none':'flex'}">${[['','所有项目'],['*','收藏'],...db.catalog].map(([id,name])=>button('scope:'+id,`<span class="ve-ellipsis">${esc(name)}</span><span class="ve-fill"></span>${db.systems.filter(x=>!id||x[1]===id||(id==='*'&&x[5]===1)).length}`,id==='*'?'star':id?'folder':'layout-grid',id===projectScope?'ve-on':'')).join('')}<div class="ve-fill"></div>${button('newproj','新建项目','plus','btn')}</aside><section class="ve-scroll ve-fill"><div class="ve-page"><div class="ve-row"><h1>${esc(db.catalog.find(c=>c[0]===projectScope)?.[1]||(projectScope?'收藏':'所有项目'))}</h1><span id="save-state" class="ve-sub" hidden aria-live="polite"></span><span id="pcount" class="ve-sub">${list.length} 个系统</span><div class="ve-fill"></div><input id="pquery" placeholder="搜索项目、系统或编号">${button('newsys','添加系统','plus','primary')}${small?button('newproj','新建项目','folder-plus'):''}</div><div class="ve-pcards">${list.map(([id,c,name,code,im,star])=>`<article class="ve-pcard"><button data-ve="sys:${esc(id)}"><span class="ve-code">${esc(code)}</span><img src="${img(im)}" alt=""><div style="padding:13px"><strong>${esc(name)}</strong> ${db.index===id?'<span class="ve-tag">当前系统</span>':''}<p class="ve-sub">${ico('folder',14)} ${esc(db.catalog.find(k=>k[0]===c)?.[1])}</p><div class="ve-sep"></div><div class="ve-row ve-sub">${db.states[id]?.nodes.filter(n=>n.type==='part').length??(window.VE_PARTS[id]?.reduce((n,g)=>n+g[3].length,0)||0)} 个示例零件 · ${db.states[id]?.nodes.filter(n=>n.type==='analysis'&&!n.counterpart).length??({ice:8,edu:1,bat:1,pm:1}[id]||0)} 项分析 <div class="ve-fill"></div>打开 →</div></div></button>${button('star:'+id,'','star','ve-pstar',`style="color:${star===1?'#ce7b08':'#8b9db5'}" title="收藏或取消"`)} </article>`).join('')}</div>${list.length?'':'<p>此处暂无系统，可添加系统或返回所有项目。</p>'}</div></section></main>`
-$('pquery').oninput=e=>{let c=0;root.querySelectorAll('.ve-pcard').forEach(n=>{n.hidden=!n.innerText.toLowerCase().includes(e.target.value.toLowerCase());if(!n.hidden)c++});$('pcount').textContent=c+' 个系统'}
+root.innerHTML=nav+`<div class="ve-fill"></div>${button('back','返回工作台','arrow-left')}</header><main class="ve-middle"><aside class="ve-side" style="position:relative;display:${small?'none':'flex'}">${[['','所有项目'],['*','收藏'],...db.catalog].map(([id,name])=>button('scope:'+id,`<span class="ve-ellipsis">${esc(id&&id!=='*'?projectName(id,name):name)}</span><span class="ve-fill"></span>${db.systems.filter(x=>!id||x[1]===id||(id==='*'&&x[5]===1)).length}`,id==='*'?'star':id?'folder':'layout-grid',id===projectScope?'ve-on':'')).join('')}<div class="ve-fill"></div>${button('newproj','新建项目','plus','btn')}</aside><section class="ve-scroll ve-fill"><div class="ve-page"><div class="ve-row"><h1>${esc(db.catalog.find(c=>c[0]===projectScope)?.[1]||(projectScope?'收藏':'所有项目'))}</h1><span id="save-state" class="ve-sub" hidden aria-live="polite"></span><span id="pcount" class="ve-sub">${list.length} 个系统</span><div class="ve-fill"></div><input id="pquery" placeholder="搜索项目、系统或编号">${button('newsys','添加系统','plus','primary')}${small?button('newproj','新建项目','folder-plus'):''}</div><div class="ve-pcards">${list.map(systemCard).join('')}</div>${list.length?'':'<p>此处暂无系统，可添加系统或返回所有项目。</p>'}</div></section></main>`
+$('pquery').oninput=e=>{let c=0;root.querySelectorAll('.ve-pcard').forEach(n=>{n.hidden=!(n.dataset.project+' '+n.textContent).toLowerCase().includes(e.target.value.trim().toLowerCase());if(!n.hidden)c++});$('pcount').textContent=c+' 个系统'}
 save()
 }
 function newProject(sub){
-modal(sub?'添加系统':'新建项目',`${sub?`<select id="vowner">${db.catalog.map(([id,n])=>`<option value="${esc(id)}" ${projectScope===id?'selected':''}>${esc(n)}</option>`).join('')}</select>`:''}<label class="ve-field">名称<input id="vname" maxlength="34"></label><label class="ve-field">编号<input maxlength="16" id="vcode" value="${uid(sub?'SYS':'PRJ').slice(-6)}"></label><div id="verr" class="ve-red"></div><div class="ve-act"><button class="primary" id="vcreate">创建${sub?'并打开':''}</button></div>`,()=>{
+modal(sub?'添加系统':'新建项目',`${sub?`<select id="vowner">${db.catalog.map(([id,n])=>`<option value="${esc(id)}" ${projectScope===id?'selected':''}>${esc(projectName(id,n))}</option>`).join('')}</select>`:''}<label class="ve-field">名称<input id="vname" maxlength="34"></label><label class="ve-field">编号<input maxlength="16" id="vcode" value="${uid(sub?'SYS':'PRJ').slice(-6)}"></label><div id="verr" class="ve-red"></div><div class="ve-act"><button class="primary" id="vcreate">创建${sub?'并打开':''}</button></div>`,()=>{
 $('vcreate').onclick=()=>{let n=$('vname').value.trim(),c=$('vcode').value.trim();if(!n||!/^[\w-]+$/.test(c)||(sub?db.systems:db.catalog).some(x=>x[sub?3:0].toLowerCase()===c.toLowerCase())){$('verr').textContent='请填写名称并使用唯一的字母数字编号';return}
-if(sub){let id=uid('sys');db.systems.push([id,$('vowner').value,n,c,'gear',-1]);useSystem(id)}else{db.catalog.push([c,n]);projectScope=c;close();render()}}
+if(sub){let id=uid('sys');db.systems.push([id,$('vowner').value,n,c,'blank',0,'user']);useSystem(id)}else{db.catalog.push([c,n,'user']);projectScope=c;close();render()}}
 })
 }
-function useSystem(id){close();V.deauthorize?.();db.index=id;V.s=db.states[id]??=seed(db.systems.find(a=>a[0]===id));V.hydrate(V.s,id);if(db.config)V.s.jobsConfig=db.config;projects=false;V.jobsShown=false;cat=0;render()}
+V.isExample=(id=db.index)=>db.systems.some(row=>row[0]===id&&row[6]==='builtin')
+function useSystem(id){
+ const row=db.systems.find(a=>a[0]===id)
+ if(!row)return toast('当前工作区没有该系统')
+ close();V.deauthorize?.();db.index=id
+ V.s=db.states[id]??=V.projectCatalog.seed(row)
+ V.hydrate(V.s,V.isExample()?id:null)
+ if(db.config)V.s.jobsConfig=db.config
+ projects=false;V.jobsShown=false;cat=0
+ if(location.hash)history.replaceState(null,'',location.pathname+location.search)
+ render()
+}
 function finder(split=false){
 let arr=split?V.s.tabs.filter(t=>t.key!==V.s.active).map(t=>[t.key,label(t)]):V.s.nodes.map(n=>[n.id,n.name+' '+n.rev])
 modal(split?'选择左侧工作页':'工程对象搜索',`<input id="vsearch" style="width:100%" placeholder="输入名称或编号"><div id="vlist">${arr.map(([id,n])=>button((split?'left:':'goto:')+id,esc(n),'arrow-up-right','ve-q')).join('')}</div>${!arr.length?'<p>请先打开另一个工作页。</p>'+button('plus','新建工作页','plus','btn'):''}`,()=>{$('vsearch').oninput=e=>{$('vlist').querySelectorAll('button').forEach(b=>b.hidden=!(b.innerText+b.dataset.ve).toLowerCase().includes(e.target.value.toLowerCase()))}})
@@ -206,7 +258,7 @@ else if(k==='find')return finder()
 else if(types[k])return open(k,id)
 else if(k==='new')return V.newAnalysis()
 else if(k==='add')return V.addNode()
-else if(k==='reset'){close();V.jobsShown=false;projects=false;reset();side=agent=!small;cat=0;save()}
+else if(k==='reset'){close();V.jobsShown=false;resetExamples()}
 else if(V.actions[k])return V.actions[k](id)
 else return
 render()

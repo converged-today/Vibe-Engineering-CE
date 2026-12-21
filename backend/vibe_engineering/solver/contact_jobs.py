@@ -1,4 +1,4 @@
-"""独立的接触冻结库与票据，复用本机串行派发器和受限 CCX 进程。"""
+"""独立的接触冻结库与票据，复用工作区调度器和受限 CCX 进程。"""
 
 import logging
 import os
@@ -7,8 +7,7 @@ import subprocess
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
-from typing import Literal
+from threading import RLock
 from uuid import uuid4
 
 from pydantic import Field
@@ -17,12 +16,15 @@ from . import jobs, model_run, r05
 from .contact import Conditions, Frozen, build
 from .contact_geometry import Stack, inspect, read_stack
 from .contact_results import OUTPUTS, Results, extract
+from .job_summary import JobStatus, JobSummary
 from .model_input import MAX_INPUT, Deck
+from .scheduler import LocalScheduler
 from .step_mesh import mesh_root
 from .step_topology import MAX_TOPOLOGY
 
-_lock = Lock()
+_lock = RLock()
 _active: set[Path] = set()
+_RUN_INPUT_MIB = 4
 
 
 class Conflict(ValueError):
@@ -41,9 +43,7 @@ class Ticket(Frozen):
     run_id: str | None = None
     pid: int | None = None
     exit_code: int | None = None
-    status: Literal[
-        "queued", "running", "completed", "failed", "incomplete", "unknown"
-    ] = "queued"
+    status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
     reaction_z_n: float | None = None
@@ -192,7 +192,7 @@ def _archive(folder: Path, source: Path, ticket: Ticket) -> None:
     run = folder / "run"
     for p in (folder.parent, folder, run, source):
         r05.check_path(p, directory=True)
-    for name, limit in {"mod.inp": 4, **OUTPUTS}.items():
+    for name, limit in {"mod.inp": _RUN_INPUT_MIB, **OUTPUTS}.items():
         path = source / name
         if path.exists() and path.stat().st_size:
             data = _read(path, limit * 1024**2)
@@ -206,7 +206,12 @@ def _archive(folder: Path, source: Path, ticket: Ticket) -> None:
 
 
 class ContactQueue:
-    def __init__(self, workspace: Path, solver: Path):
+    scheduler: LocalScheduler | None = None
+
+    def __init__(
+        self, workspace: Path, solver: Path, *, scheduler: LocalScheduler | None = None
+    ):
+        self.scheduler = scheduler
         self.meshes = mesh_root(workspace)
         self.root = self.meshes.parent / "contact-jobs"
         self.solver = solver.absolute()
@@ -311,7 +316,7 @@ class ContactQueue:
                 setattr(ticket, key, None)
         return ticket
 
-    def read(self, job_id: str | None = None) -> list[Ticket]:
+    def _records(self, job_id: str | None) -> list[Ticket]:
         with _lock:
             if not os.path.lexists(self.root):
                 return []
@@ -324,10 +329,26 @@ class ContactQueue:
                 tickets = [_ticket(self.root / job_id)]
             else:
                 tickets = _history(self.root)
-        return [
-            self._checked(t)
-            for t in sorted(tickets, key=lambda t: t.submitted_at, reverse=True)
-        ]
+        return sorted(tickets, key=lambda t: t.submitted_at, reverse=True)
+
+    def summaries(self) -> list[JobSummary]:
+        return [JobSummary.model_validate(t) for t in self._records(None)]
+
+    def cancel(self, job_id: str, request: jobs.CancelRequest) -> Ticket:
+        folder = self.root / job_id
+        with _lock:
+            ticket = jobs._cancel(
+                self.scheduler,
+                _active,
+                folder,
+                self._records(job_id),
+                request,
+                lambda old, new: _advance(folder, _record(old), new),
+            )
+        return self._checked(ticket)
+
+    def read(self, job_id: str | None = None) -> list[Ticket]:
+        return [self._checked(t) for t in self._records(job_id)]
 
     def _replay(self, folder: Path, model_id: str, request_id: str) -> Ticket:
         ticket = _ticket(folder)
@@ -348,7 +369,7 @@ class ContactQueue:
             r05.check_path(self.root, directory=True)
             if _exists(folder):
                 return self._replay(folder, model_id, request_id)
-            if len(_active) >= 8:
+            if sum(p.parent == self.root for p in _active) >= 8:
                 raise Conflict("接触队列已满，请稍后重试。")
             prior = [t for t in _history(self.root) if t.model_id == model_id]
             ticket = Ticket(
@@ -370,12 +391,17 @@ class ContactQueue:
                 except FileExistsError:
                     return self._replay(folder, model_id, request_id)
             _write(_receipt(folder), _record(ticket))
-            _active.add(folder)
-            try:
-                jobs._worker.submit(self._execute, ticket.model_copy(deep=True))
-            except RuntimeError as exc:
-                _active.discard(folder)
-                raise OSError("接触队列不可用") from exc
+            jobs._schedule(
+                self.scheduler,
+                _active,
+                _lock,
+                folder,
+                self._execute,
+                ticket.model_copy(deep=True),
+                input_mib=_RUN_INPUT_MIB,
+                outputs_mib=sum(OUTPUTS.values()),
+                uses_temp=True,
+            )
             return ticket
 
     def _execute(self, ticket: Ticket) -> None:
@@ -399,6 +425,7 @@ class ContactQueue:
                 if (
                     ticket.model_dump(include=set(Frozen.model_fields))
                     != model.model_dump()
+                    or _ticket(folder) != ticket
                 ):
                     raise ValueError
                 ticket.message = "正在核对冻结接触输入与求解程序。"

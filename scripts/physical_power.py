@@ -23,7 +23,13 @@ import physical_power_store as storage
 import physical_power_windows as windows
 from physical_power_store import STAGES, Trial, digest
 from physical_power_windows import Record, require, timestamp
-from vibe_engineering.workspace import project, project_files, project_state
+from vibe_engineering.workspace import (
+    project,
+    project_events,
+    project_files,
+    project_objects,
+    project_state,
+)
 
 FORMAT = "vibe-ce-physical-power-1"
 PREFIX = "vibe-power-"
@@ -48,7 +54,15 @@ def utc() -> str:
 
 
 def environment() -> Record:
-    modules = (storage, windows, project, project_files, project_state)
+    modules = (
+        storage,
+        windows,
+        project,
+        project_events,
+        project_objects,
+        project_files,
+        project_state,
+    )
     paths = [Path(__file__)]
     for module in modules:
         if not module.__file__:

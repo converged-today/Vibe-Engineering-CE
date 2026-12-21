@@ -10,7 +10,7 @@ from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Lock
+from threading import RLock
 from typing import Annotated, Literal, Protocol, cast
 from uuid import uuid4
 
@@ -18,7 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import jobs, model_run, r05, step_mesh
 from .contact_jobs import _read, _receipt, _write
+from .job_summary import JobStatus, JobSummary
 from .model_input import MAX_INPUT, Deck, InvalidModel
+from .scheduler import LocalScheduler
 from .step_mesh import MeshSummary
 from .step_source import MAX_STEP
 from .step_topology import MAX_TOPOLOGY
@@ -58,7 +60,7 @@ _MODEL_PATTERN = "^(" + "|".join(KINDS) + ")-[a-f0-9]{64}$"
 _MODEL_LIMIT = 1024**2
 _RECORD_LIMIT = 2 * _MODEL_LIMIT
 _DECK_LIMIT = 8 * 1024**2
-_lock = Lock()
+_lock = RLock()
 _active: set[Path] = set()
 
 
@@ -133,9 +135,7 @@ class Ticket(BaseModel):
     run_id: str | None = Field(default=None, pattern="^run-[a-f0-9]{32}$")
     pid: int | None = Field(default=None, gt=0)
     exit_code: int | None = None
-    status: Literal[
-        "queued", "running", "completed", "failed", "incomplete", "unknown"
-    ] = "queued"
+    status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
     outputs_sha256: dict[str, Digest] = Field(default_factory=dict)
     results: dict[str, object] | None = None
@@ -208,7 +208,17 @@ def _archive(
 
 
 class MechanicsQueue:
-    def __init__(self, workspace: Path, solver: Path, kind: Kind):
+    scheduler: LocalScheduler | None = None
+
+    def __init__(
+        self,
+        workspace: Path,
+        solver: Path,
+        kind: Kind,
+        *,
+        scheduler: LocalScheduler | None = None,
+    ):
+        self.scheduler = scheduler
         self.kind = kind
         self.name = _NAMES[kind]
         self.meshes = step_mesh.mesh_root(workspace)
@@ -550,7 +560,7 @@ class MechanicsQueue:
             ticket.results = None
         return ticket
 
-    def read(self, job_id: str | None = None) -> list[Ticket]:
+    def _records(self, job_id: str | None) -> list[Ticket]:
         with _lock:
             if not os.path.lexists(self.root):
                 return []
@@ -563,7 +573,26 @@ class MechanicsQueue:
                 tickets = [self._ticket(self.root / job_id)]
             else:
                 return []
-        return [self._checked(ticket) for ticket in tickets]
+        return tickets
+
+    def summaries(self) -> list[JobSummary]:
+        return [JobSummary.model_validate(t) for t in self._records(None)]
+
+    def cancel(self, job_id: str, request: jobs.CancelRequest) -> Ticket:
+        folder = self.root / job_id
+        with _lock:
+            ticket = jobs._cancel(
+                self.scheduler,
+                _active,
+                folder,
+                self._records(job_id),
+                request,
+                lambda old, new: _advance(folder, old.record(), new),
+            )
+        return self._checked(ticket)
+
+    def read(self, job_id: str | None = None) -> list[Ticket]:
+        return [self._checked(ticket) for ticket in self._records(job_id)]
 
     def log(self, job_id: str) -> dict[str, str]:
         tickets = self.read(job_id)
@@ -733,13 +762,13 @@ class MechanicsQueue:
         model, _ = self._frozen(model_id)
         data = model.model_dump(mode="json")
         # 结果读取器和输出清单缺失时禁止启动实际计算。
-        _ = self.outputs
+        outputs_mib = sum(self.outputs.values())
         self._solver()
         with _lock:
             r05.check_path(self.root, directory=True)
             if _exists(folder):
                 return self._replay(folder, model_id, request_id)
-            if len(_active) >= 8:
+            if sum(p.parent.parent == self.root.parent for p in _active) >= 8:
                 raise Conflict("本机队列已满，请稍后重试。")
             previous = next(
                 (t.job_id for t in self._history() if t.model_id == model_id), None
@@ -765,12 +794,17 @@ class MechanicsQueue:
                 return self._replay(folder, model_id, request_id)
             folder.mkdir()
             _write(folder / "ticket.bin", record)
-            _active.add(folder)
-            try:
-                jobs._worker.submit(self._execute, ticket.model_copy(deep=True))
-            except RuntimeError as exc:
-                _active.discard(folder)
-                raise OSError("本机队列不可用。") from exc
+            jobs._schedule(
+                self.scheduler,
+                _active,
+                _lock,
+                folder,
+                self._execute,
+                ticket.model_copy(deep=True),
+                input_mib=_DECK_LIMIT // 1024**2,
+                outputs_mib=outputs_mib,
+                uses_temp=True,
+            )
             return ticket
 
     def _execute(self, ticket: Ticket) -> None:

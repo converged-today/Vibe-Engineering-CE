@@ -1,28 +1,32 @@
+import {openObjectHistory} from './object-history.js'
 import {exportBackup,openBackup} from './portable.js'
 
 ;(function(){
 const V=window.VE,{esc:E,ico:I,node:N,button:B,modal:M,open:O,toast:T,close:C,render:R,date:D,uid:U}=V,$=id=>document.getElementById(id),S=()=>V.s
-const act=(name,txt,ic='check',cls='primary')=>B(name,txt,ic,'btn '+cls),footer=body=>`<div class="ve-act">${body}</div>`,note=s=>`<div class="ve-note">${s}</div>`,field=(t,el)=>`<label class="ve-field">${t}${el}</label>`,pic=id=>`<img class="ve-picture" src="${V.img(id)}" alt="模型示意">`
+const act=(name,txt,ic='check',cls='primary')=>B(name,txt,ic,'btn '+cls),footer=body=>`<div class="ve-act">${body}</div>`,note=s=>`<div class="ve-note">${s}</div>`,field=(t,el)=>`<label class="ve-field">${t}${el}</label>`,pic=id=>!V.isExample()?I('boxes',62):`<img class="ve-picture" src="${V.img(id)}" alt="模型示意">`
 const kinds=['静力分析','模态分析','谐响应分析','瞬态动力学','非线性力学','屈曲分析','疲劳分析','稳态传热','瞬态传热','热应力分析','自定义分析']
 V.kinds=kinds
 const info=['应力、位移及安全系数','固有频率与振型','扫频与振动响应','冲击、时程与初始条件','接触、塑性与大变形','临界载荷与失稳模态','载荷谱与寿命评估','温度场与热流密度','温度随时间的变化','温度载荷与结构响应','按目标选择分析方法']
 const marks=['move-down','activity','waves','timer','spline','move-vertical','chart-no-axes-combined','thermometer','flame','sun','sparkles']
 const objs=()=>S().nodes.filter(x=>['assembly','part'].includes(x.type)&&!x.standalone)
-const objSelect=id=>`<select id="vobj">${objs().map(x=>`<option value="${x.id}" ${id===x.id?'selected':''}>${E(x.name)} · ${E(x.rev)}</option>`).join('')}</select>`
+const objSelect=id=>`<select id="vobj">${objs().map(x=>`<option value="${x.id}" ${id===x.id?'selected':''}>${E([V.objectLabel(x),x.rev].filter(Boolean).join(' · '))}</option>`).join('')}</select>`
 function defaultPart(){const n=N(S().selected);return ['assembly','part'].includes(n?.type)?n.id:n?.parent||'engine'}
 function addNode(parent=defaultPart()){
 const s=S()
 M('新建工程节点',`${field('所属对象',objSelect(parent))}${field('节点类型','<select id="nkind"><option value="part">零件</option><option value="assembly">子总成</option><option value="analysis">仿真分析</option><option value="plugin">工具插件</option><option value="req">工程需求</option><option value="doc">工程资料</option></select>')}${field('节点名称','<input id="nname" placeholder="输入名称或采用默认值" maxlength="60">')}${footer(act('close','取消','','')+'<button class="btn primary" id="nconfirm">继续</button>')}`,()=>{
 $('nconfirm').onclick=()=>{let kind=$('nkind').value,owner=$('vobj').value,name=$('nname').value.trim()||$('nkind').selectedOptions[0].text+' '+s.nodes.length
-if(kind==='analysis')return newAnalysis(owner)
-if(kind==='req'||kind==='doc'||kind==='plugin')return O(({req:'req',doc:'docs',plugin:'plugins'})[kind])
+if(kind==='analysis')return newAnalysis(owner,[],'',false,$('nname').value.trim())
+if(kind==='req')return V.newRequirement(owner,name)
+if(kind==='doc')return V.newDocument(owner,name)
+if(kind==='plugin')return O('plugins')
 let id=U('p');s.nodes.push({id,name,type:kind,parent:owner,rev:'V1'});s.selected=id;O('flow');V.locate?.(id);T('已新建 '+name)}
 })
 }
-function newAnalysis(parent=defaultPart(),preset=[],request='',alone=false){
+function newAnalysis(parent=defaultPart(),preset=[],request='',alone=false,initialName=''){
 let s=S(),sel=new Set(preset.length?preset:[0]),owner=N(parent)?parent:defaultPart()
 M('新建分析',`<div class="ve-types"><div><div class="ve-row">${alone?'<span class="ve-tag">独立分析 · 稍后加入 Flow</span>':objSelect(owner)}<div class="ve-fill"></div><span class="ve-sub">可多选</span></div><input id="vsearchType" style="width:100%;margin:14px 0" placeholder="搜索结构、热力或分析名称"><div class="ve-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:8px" id="vtypes">${kinds.map((k,i)=>`<button class="ve-choice" data-aidx="${i}">${I(marks[i],19)}<div><strong>${k}</strong><small>${info[i]}</small></div></button>`).join('')}</div></div>
 <div>${field('复用已有配置',`<select id="vtemplate"><option value="">新配置</option>${s.templates.map((x,i)=>`<option value="t${i}">模板 · ${E(x.name)}</option>`).join('')}${s.nodes.filter(n=>n.kind).map(n=>`<option value="n${n.id}">复制 · ${E(n.name)}</option>`).join('')}</select>`)}${field('名称或批次前缀','<input id="anname" placeholder="根据对象和类型自动生成">')}${field('目标与附加要求',`<textarea rows="3" id="vdesc" placeholder="例：自由模态，提取前 6 阶弹性振型">${E(request)}</textarea>`)}${field('关注指标','<input id="ametric" placeholder="可选，留空使用默认输出">')}${field('优先使用的求解器','<select id="asolver"><option>CalculiX</option><option>Abaqus</option></select>')}<label><input type="checkbox" id="batchgroup" checked> 多项时在画布分组</label>${note('自动带入对象与几何版本。附加要求会保留原文。进入 VibeCAE 核对解析的参数、材料与选区后再运行。')}<span id="aerr" class="ve-red"></span></div></div>${footer(B('find','查找已有分析','search')+'<div class="ve-fill"></div>'+act('close','取消','','')+'<button id="amake" class="btn primary"></button>')}`,body=>{
+$('anname').value=initialName
 const set=()=>{for(let b of body.querySelectorAll('[data-aidx]')){b.classList.toggle('on',sel.has(+b.dataset.aidx));b.setAttribute('aria-pressed',String(sel.has(+b.dataset.aidx)))}$('amake').textContent=`创建 ${sel.size} 项并打开 CAE`; $('amake').disabled=!sel.size}
 body.querySelectorAll('[data-aidx]').forEach(b=>b.onclick=()=>{let i=+b.dataset.aidx;sel.has(i)?sel.delete(i):sel.add(i);set()})
 $('vsearchType').oninput=e=>body.querySelectorAll('[data-aidx]').forEach(b=>{let i=+b.dataset.aidx;b.hidden=!(b.innerText+(i<7?'结构':i<10?'热力':'自定义')).includes(e.target.value.trim())})
@@ -47,7 +51,7 @@ O('cae',ids[0]);T('已创建 '+ids.length+' 项分析，尚未求解')
 function guess(q){return [/静力|应力|静强度/,/模态|固有/,/谐响|扫频/,/瞬态动力|冲击/,/非线性|塑性/,/屈曲/,/疲劳/,/稳态传热/,/瞬态传热/,/热应力/].flatMap((r,i)=>r.test(q)?[i]:[]).filter(i=>!(i===0&&q.includes('热应力')&&!q.includes('静')))}
 function detail(id){const n=N(id);if(!n)return
 let s=S(),ana=n.type==='analysis',rel=s.nodes.filter(x=>x.kind&&(x.parent===id||x.id===id||id==='block'&&x.id==='engmode'))
-M(n.name+' · 对象概览',`<div class="ve-grid"><div>${pic(ana?'result':id)}</div><div><span class="ve-tag">${E(n.rev)}</span><h3>${E(n.name)}</h3>${ana?'当前输入　'+E(N(n.input)?.name)+'<br>结果　'+E(n.value||n.status):id==='block'?`加强筋　${s.cadVersions.at(-1).rib} mm<br>质量　${Number(s.cadVersions.at(-1).mass).toFixed(2)} kg<br>总成采用　${s.assembly}`:'所属　'+E(N(n.parent)?.name||'工程根节点')}<div class="ve-row" style="margin-top:16px">${act('goto:'+id,ana?'打开 CAE':'打开对象','arrow-up-right')}${B((ana?'analysisVersions:':'modelVersions:')+id,'版本历史','history')}</div></div></div>${rel.length?'<h3>相关分析</h3>':''}${rel.map(x=>B('cae:'+x.id,E(x.name)+'　'+E(x.rev)+'　'+E(x.value||x.status),'activity','ve-q')).join('')}${footer(B('impact','变更影响','git-compare')+B('compare','版本对比','columns-2')+B('docs:doc1','工程资料','files'))}`,null,665)
+M(n.name+' · 对象概览',`<div class="ve-grid"><div>${pic(ana?'result':id)}</div><div><span class="ve-tag">${E(n.rev)}</span><h3>${E(n.name)}</h3>${ana?'当前输入　'+E(N(n.input)?.name)+'<br>结果　'+E(n.value||n.status):id==='block'?`加强筋　${s.cadVersions.at(-1).rib} mm<br>质量　${Number(s.cadVersions.at(-1).mass).toFixed(2)} kg<br>总成采用　${s.assembly}`:'所属　'+E(N(n.parent)?.name||'工程根节点')}<div class="ve-row" style="margin-top:16px">${act('goto:'+id,ana?'打开 CAE':'打开对象','arrow-up-right')}${B((ana?'analysisVersions:':'modelVersions:')+id,'版本历史','history')}</div></div></div>${rel.length?'<h3>相关分析</h3>':''}${rel.map(x=>B('cae:'+x.id,E(x.name)+'　'+E(x.rev)+'　'+E(x.value||x.status),'activity','ve-q')).join('')}${footer((V.session?.hasObjectHistory?B('objectHistory:'+id,'对象变更','history'):'')+B('impact','变更影响','git-compare')+B('compare','版本对比','columns-2')+B('docs:'+(s.nodes.find(x=>x.type==='doc'&&x.parent===id)?.id||''),'工程资料','files'))}`,null,665)
 }
 function cad(el,id){
 const s=S(),n=N(id);if(!n)return
@@ -87,7 +91,7 @@ C();R();if(id==='block')impact();else T('已保存 '+rev)
 }})
 }
 function impact(){
-let s=S(),block=N('block');if(!block)return M('变更影响',note('当前工程尚未保存关联的几何修订。可在发动机示例中演练加强筋改型和选择性复算。')+footer(B('sys:ice','切换至发动机示例','boxes','btn')))
+let s=S(),block=N('block');if(!block)return M('变更影响',note('当前系统没有可检查的关联设计变更。'))
 const trial=V.vt?.current('block')?.trial
 let target=trial?s.rev:s.cadDirty?`草稿-${s.rib}mm`:s.rev
 const list=s.nodes.filter(n=>n.kind&&(n.input==='block'||n.parent==='block')&&!n.standalone)
@@ -140,6 +144,17 @@ view()
 }
 function record(id){let r=S().runs.find(r=>r.id===id);if(!r)return
 M('只读运行 · '+r.id,`${pic('result')}<h3>${E(N(r.node)?.name)}　${E(r.value)}</h3>${note(`几何 ${E(r.rev)} · ${E(r.mesh)} · ${E(r.solver)} · ${E(r.time)}<br>仅展示该次记录。图为离线示意，未存字段不从当前配置补齐。`)}<pre class="ve-codebox">${E(JSON.stringify(r.input||{来源:'历史示例，未附完整输入'},null,2).slice(0,1450))}</pre>${footer(act('compare:'+r.node,'运行对比','columns-2','')+act('cae:'+r.node,'打开当前设置','activity'))}`,null,600)}
+// 运行请求和票据属于原工作区，方案记录中的节点副本也要清理。
+function removeLocalReceipts(state){
+ const stack=[state],seen=new Set()
+ while(stack.length){
+  const value=stack.pop()
+  if(!value||typeof value!=='object'||seen.has(value))continue
+  seen.add(value)
+  delete value.externalSubmissions
+  for(const child of Object.values(value))if(child&&typeof child==='object')stack.push(child)
+ }
+}
 function strip(x){
  for(const k of ['chatDraft','memory','messages','convos','jobs','request'])delete x[k]
  x.mode='只读'
@@ -147,11 +162,12 @@ function strip(x){
  x.enabled=Object.fromEntries(['SolidCraft','Gmsh','CalculiX','Abaqus','CLI','Skill','MCP'].map(key=>[key,false]))
  return x
 }
-function saveSnapshot(){let s=S();M('保存工程快照',field('快照名称',`<input id="snapname" value="工程快照 ${s.snaps.length+1}">`)+note('按当前状态固定设计、结果、资料及判据，不复制运行中的任务或授权。')+footer('<button class="btn primary" id="makesnap">保存</button>'),()=>{$('makesnap').onclick=()=>{let data=structuredClone(Object.fromEntries(Object.entries(s).filter(([k])=>!['snaps','jobs','messages','memory','convos','mode'].includes(k))));s.snaps.unshift({id:U('snap'),name:$('snapname').value,time:D(),data:strip(data)});C();R();T('快照已保存')}})}
+function saveSnapshot(){let s=S();M('保存工程快照',field('快照名称',`<input id="snapname" value="工程快照 ${s.snaps.length+1}">`)+note('按当前状态固定设计、结果、资料及判据，不复制运行中的任务或授权。')+footer('<button class="btn primary" id="makesnap">保存</button>'),()=>{$('makesnap').onclick=()=>{let data=Object.fromEntries(Object.entries(s).filter(([k])=>!['snaps','jobs','messages','memory','convos','mode'].includes(k)));s.snaps.unshift({id:U('snap'),name:$('snapname').value,time:D(),data:V.exportState(data)});C();R();T('快照已保存')}})}
 function snapview(id){let sn=S().snaps.find(x=>x.id===id);if(!sn)return
-let d=sn.data;M(sn.name,note(`${E(sn.time)} · ${E(d.rev)} · 一阶频率下限 ${E(d.threshold)} Hz`)+d.nodes.filter(x=>x.kind).map(x=>`<p>${E(x.name)}　${E(x.rev)}　${E(x.value||'—')}</p>`).join('')+footer('<button id="copySnap" class="btn primary">创建独立工程副本</button>'),()=>{$('copySnap').onclick=()=>importState({...d,snaps:[],jobs:[],mode:'只读',memory:'',convos:[],messages:[]},sn.name)},600)}
+let d=sn.data;M(sn.name,note(`${E(sn.time)}${d.rev?' · '+E(d.rev):''}${d.threshold!=null?' · 一阶频率下限 '+E(d.threshold)+' Hz':''}`)+d.nodes.filter(x=>x.kind).map(x=>`<p>${E(x.name)}　${E(x.rev)}　${E(x.value||'—')}</p>`).join('')+footer('<button id="copySnap" class="btn primary">创建独立工程副本</button>'),()=>{$('copySnap').onclick=()=>importState({...d,snaps:[],jobs:[],mode:'只读',memory:'',convos:[],messages:[]},sn.name)},600)}
 V.exportState=data=>{
  const copy=structuredClone(data)
+ removeLocalReceipts(copy)
  const items=[copy]
  while(items.length){
   const item=strip(items.pop())
@@ -166,8 +182,12 @@ copy.tabs=[{k:'flow',id:'',key:'flow:'}];copy.active='flow:';copy.split=null;cop
 if(origin)copy.recoveredFrom=origin
 const base=copy.nodes[0].name
 for(let i=2;db.systems.some(a=>a[1]===sys[1]&&a[2]===copy.nodes[0].name);i++)copy.nodes[0].name=base+' '+i
-const row=[newid,sys[1],copy.nodes[0].name,newid.slice(-7),sys[4],0]
-if(new Blob([JSON.stringify({...db,systems:[...db.systems,row],states:{...db.states,[newid]:copy}})]).size>1048500){
+const row=[newid,sys[1],copy.nodes[0].name,newid.slice(-7),'blank',0,'restored']
+// 增量会话只发送目录元数据与新增副本，最终请求大小仍由本机服务验证。
+const {states,index,...metadata}=db
+const payload={...metadata,index,systems:[...db.systems,row],
+ states:V.session?.supportsPatch?{[newid]:copy}:{...states,[newid]:copy}}
+if(new Blob([JSON.stringify(payload)]).size>1048500){
  const message='副本超出会话容量，原工程保留。请在空工作区恢复。'
  if(origin)throw Error(message)
  T(message);return
@@ -218,7 +238,7 @@ async function backup(){
   await exportBackup(V,V.session.workspace,source,'VE-工程备份')
  }catch(e){T('导出失败 · '+e.message)}
 }
-function plus(){V.actionsList('新建与打开',[['standcad','独立 CAD 设计','box','先编辑工作副本，之后加入 Flow'],['standcae','独立 CAE 分析','activity','选择分析类型，之后加入 Flow'],['new','创建关联分析','plus','预设、批量创建、自定义或复制'],['import','打开本地 STEP','file-input','记录文件来源和单位'],['find','打开已有工作','search','搜索零件、分析或文档'],['docs:doc1','工程文档','files','新建、阅读与生成报告'],...(V.session.hasArchive?[['evidence','前端盖 · 实机记录','file-search','只读查证本机归档的振型、安装孔与冻结输入']]:[])])}
+function plus(){V.actionsList('新建与打开',[['standcad','独立 CAD 设计','box','先编辑工作副本，之后加入 Flow'],['standcae','独立 CAE 分析','activity','选择分析类型，之后加入 Flow'],['new','创建关联分析','plus','预设、批量创建、自定义或复制'],['import','打开本地 STEP','file-input','记录文件来源和单位'],['find','打开已有工作','search','搜索零件、分析或文档'],['docs','工程文档','files','新建、阅读与生成报告'],...(V.session.hasArchive?[['evidence','前端盖 · 实机记录','file-search','只读查证本机归档的振型、安装孔与冻结输入']]:[])])}
 function independent(file){let id=U('cad');S().nodes.push({id,type:'part',name:file||'独立设计',imported:!!file,standalone:true,rev:'V1',parent:'engine'});O('cad',id)}
 function join(id){
   const owner=S(),n=N(id)
@@ -254,7 +274,7 @@ function join(id){
   })
 }
 Object.assign(V,{addNode,newAnalysis,detail,cad,impact,versions,compare:id=>O('compare',id||''),comparePage:compare,storage,guess,download})
-Object.assign(V.actions,{plus,new:()=>newAnalysis(),anof:id=>newAnalysis(id),impact,adopt,cadver:commit,snapshot:saveSnapshot,snapview,record,standcad:()=>independent(),standcae:()=>newAnalysis('block',[0],'',true),join,
+Object.assign(V.actions,{plus,objectHistory:id=>openObjectHistory(V,id),new:()=>newAnalysis(),anof:id=>newAnalysis(id),impact,adopt,cadver:commit,snapshot:saveSnapshot,snapview,record,standcad:()=>independent(),standcae:()=>newAnalysis('block',[0],'',true),join,
 import:()=>V.session.hasMesh||S().nodes.some(n=>n.stepMesh)?V.openStep(independent):M('导入 STEP · 来源演示',`<input id="stepfile" type="file" accept=".step,.stp">${note('只读取文件名并建立演示工作副本。正式版测量与直接编辑需要实体内核验证。')}`,()=>{$('stepfile').onchange=()=>{if($('stepfile').files[0])independent($('stepfile').files[0].name)}}),
 derive:rev=>{let s=S(),v=s.cadVersions.find(x=>x.rev===rev);if(!v)return;M('基于 '+rev+' 继续设计',note('将把当前设计复制为独立工作副本，原设计、草稿和历史不变。')+footer('<button class="btn primary" id="fromold">创建工作副本</button>'),()=>{$('fromold').onclick=()=>{let id=U('cad');s.nodes.push({id,name:'气缸体 · 派生自 '+rev,type:'part',rev:'V1',parent:'engine',rib:v.rib,source:rev,standalone:true});O('cad',id)}})},
 backup,

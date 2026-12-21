@@ -9,13 +9,31 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
+from vibe_engineering.solver import model_paths
+from vibe_engineering.solver.job_summary import ModelJobSummary
 from vibe_engineering.solver.model_input import MAX_INPUT, InvalidModel
-from vibe_engineering.solver.model_jobs import FrozenModel, ModelQueue, ModelTicket
+from vibe_engineering.solver.model_jobs import (
+    ExtractRequest,
+    FrozenModel,
+    ModelQueue,
+    ModelTicket,
+)
+from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.surface_support import SurfaceInput, support_deck
 
-from .tickets import _no_query, _request_id
+from .job_request import workspace_command
+from .tickets import _no_query, _request_id, register_cancel
+
+_Payload = Annotated[dict[str, object], Depends(workspace_command)]
+
+
+def _parse[T: BaseModel](schema: type[T], data: dict[str, object]) -> T:
+    try:
+        return schema.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(422, "请核对模型、计划或原作业的身份字段。") from exc
 
 
 async def _surface(request: Request) -> SurfaceInput:
@@ -89,10 +107,14 @@ class ModelReview(FrozenModel):
     ignored_materials: list[str] | None = None
 
 
-def model_router(workspace: Path, solver: Path) -> APIRouter:
+def model_router(
+    workspace: Path, solver: Path, *, scheduler: LocalScheduler | None = None
+) -> APIRouter:
     """analysis 取 frequency 或 static。两份摘要分别对应原文和实际求解输入。"""
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = ModelQueue(workspace, solver)
+    queue.scheduler = scheduler
+    register_cancel(router, "/model-jobs", queue.cancel, ModelTicket)
 
     @router.post("/models", response_model_exclude_none=True)
     def freeze(upload: Annotated[tuple[str, str], Depends(_upload)]) -> ModelReview:
@@ -114,6 +136,42 @@ def model_router(workspace: Path, solver: Path) -> APIRouter:
     def freeze_surface(spec: Annotated[SurfaceInput, Depends(_surface)]) -> FrozenModel:
         with _storage():
             return queue.freeze(spec.name, support_deck(workspace, spec))
+
+    @router.post("/models/{model_id}/report-plan")
+    def preview(model_id: str, data: _Payload) -> model_paths.Plan:
+        with _storage():
+            return queue.plan_report(model_id, _parse(model_paths.PlanRequest, data))
+
+    @router.post("/models/{model_id}/report-jobs")
+    def submit_report(model_id: str, data: _Payload) -> ModelTicket:
+        command = _parse(model_paths.Submission, data)
+        with _storage():
+            return queue.submit(model_id, command.request_id, report=command)
+
+    @router.post("/model-jobs/{job_id}/cancel-target")
+    def cancel_target(job_id: str, data: _Payload) -> ModelTicket:
+        with _storage():
+            return queue.cancel_target(job_id, _parse(model_paths.CancelTarget, data))
+
+    @router.get("/model-jobs/{job_id}/report")
+    def report(job_id: str) -> model_paths.Report:
+        with _storage():
+            tickets = queue.read(job_id)
+            if not tickets:
+                raise HTTPException(404, "找不到该模型作业。")
+            return model_paths.report(tickets[0])
+
+    @router.post("/model-jobs/{job_id}/extract")
+    def extract(job_id: str, data: _Payload) -> ModelTicket:
+        with _storage():
+            return queue.with_targets(
+                queue.reextract(job_id, _parse(ExtractRequest, data))
+            )
+
+    @router.get("/model-job-summaries")
+    def job_summaries() -> dict[str, list[ModelJobSummary]]:
+        with _storage():
+            return {"jobs": queue.summaries()}
 
     @router.get("/model-jobs")
     def jobs() -> dict[str, list[ModelTicket]]:

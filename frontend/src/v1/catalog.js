@@ -1,6 +1,75 @@
 (function(){
 'use strict'
 const V=window.VE
+const defs=[['engine','直列四缸发动机','assembly','','V3'],['block','气缸体','part','engine','V8'],['head','气缸盖','part','engine','V6'],['modal','自由模态分析','analysis','block','V8','模态分析','638 Hz'],['stress','静强度分析','analysis','block','V8','静力分析','174 MPa'],['buckling','屈曲分析','analysis','block','V8','屈曲分析',''],['engmode','整机模态分析','analysis','engine','V3','模态分析','318 Hz'],['req1','一阶频率要求','req','engine','V1'],['doc1','结构验证报告','doc','engine','V1']]
+const catalog=[['ICE','发动机开发'],['E01','新能源动力平台'],['T02','整车热管理'],['P03','工业泵站']]
+const systems=[['ice','ICE','直列四缸发动机','ICE-01','engine',1],['edu','E01','电驱总成','EDU-01','drive',1],['bat','E01','动力电池包','BAT-02','battery'],['th','T02','热管理系统','THM-01','thermal'],['pm','P03','离心泵机组','PMP-01','pump']]
+
+// 来源在目录中保留，单系统备份不携带可重置权限。旧工作区只认完整的内置目录身份。
+function identify(db){
+ for(const row of db.catalog){
+  const original=catalog.find(([key,name])=>key===row[0]&&name===row[1])
+  const restored=/^P-[a-f0-9]{12}$/.test(row[0])&&db.systems.some(x=>x[1]===row[0]&&x[0].startsWith('restore'))
+  row[2]??=original?'builtin':restored?'restored':'user'
+  if(row[2]==='builtin'&&!original)row[2]='user'
+ }
+ for(const row of db.systems){
+  const [key,project]=row,st=db.states[key]
+  const original=systems.find(sys=>sys.slice(0,5).every((value,i)=>value===row[i]))
+  const trusted=original&&db.catalog.some(p=>p[0]===project&&p[2]==='builtin')&&
+   (!st||st.systemKey===key&&!st.recoveredFrom)
+  if(row[6]==null||row[6]==='builtin'){
+   row[6]=trusted?'builtin':key.startsWith('restore')||st?.recoveredFrom?'restored':'user'
+  }
+ }
+}
+function create(){
+ const db={index:'ice',catalog:structuredClone(catalog),systems:structuredClone(systems),states:{}}
+ identify(db)
+ db.states.ice=seed(db.systems[0])
+ return db
+}
+function reset(db,dispose){
+ identify(db)
+ const examples=db.systems.filter(row=>row[6]==='builtin')
+ for(const row of examples){
+  const id=row[0]
+  row[5]=systems.find(x=>x[0]===id)[5]??0
+  // 未打开的系统继续按需初始化。其他系统保留对象身份和引用。
+  if(db.states[id])dispose?.(db.states[id])
+  if(id===db.index)db.states[id]=seed(row)
+  else delete db.states[id]
+ }
+ return examples.map(row=>row[0])
+}
+function seed(sys){
+ const [key,,name]=sys, builtin=sys[6]==='builtin'
+ // engine 是现有便携格式的根对象 ID。空白装配首次保存原生设计时再生成版本。
+ const state={
+  nodes:[{id:'engine',name,type:'assembly',parent:'',rev:''}],selected:'engine',
+  edges:[],jobs:[],runs:[],cae:{},templates:[],lib:{},cadDirty:false,cadVersions:[],
+  enabled:{SolidCraft:true,Gmsh:true,CalculiX:true,Abaqus:false,CLI:true,Skill:true,MCP:false,'疲劳计算':true},
+  tabs:[{k:'flow',id:'',key:'flow:'}],active:'flow:',snaps:[],history:[],messages:[],convos:[],
+  memory:'',mode:'只读',fold:{},jobsConfig:{max:2,cpu:8,mem:16,notify:true,tray:true},log:[],paused:false,
+ }
+ if(!builtin)return hydrate(state,null,true)
+ const demo=key==='ice'
+ state.nodes=defs.slice(0,demo?defs.length:1).map(([id,name,type,parent,rev,kind,value])=>({
+  id,name,type,parent,rev,kind,value,...(kind?{input:parent,solver:'CalculiX',status:value?'已完成':'待配置'}:{})
+ }))
+ state.nodes[0].name=name
+ Object.assign(state,{
+  baselinePending:demo,selected:demo?'block':'engine',rev:'V8',rib:4,assembly:'V8',threshold:620,
+  edges:demo?[{a:'modal',b:'doc1',kind:'data',label:'一阶频率'}]:[],
+  runs:state.nodes.filter(n=>n.value).map((n,i)=>({
+   id:['ENG-502','ENG-505','ENG-503'][i],node:n.id,rev:n.rev,solver:n.solver,value:n.value,
+   mesh:'M5',time:'2026/12/16',accepted:true
+  })),
+  cadVersions:[{rev:'V8',rib:4,mass:28.40,note:'基准设计',time:'2026/12/16'}],
+ })
+ return hydrate(state,key,true)
+}
+V.projectCatalog={identify,create,reset,seed}
 const extra={
 ice:[
 ['headThermal','缸盖热分析','head','稳态传热','缸盖峰值温度','°C',240,'满负荷稳态',226,'ENG-507','部分负荷稳态',194],
@@ -19,7 +88,7 @@ const exampleDocs=[
 ]
 function hydrate(s,key,fresh=false){
 s.activeCase??={};s.fold??={};s.lib??={};s.treeTab??=0
-const groups=window.VE_PARTS[key]
+const groups=key&&window.VE_PARTS[key]
 if(!groups||s.catalogV===27)return s
 const find=id=>s.nodes.find(n=>n.id===id)
 function add(n){if(find(n.id))return find(n.id);s.nodes.push(n);return n}

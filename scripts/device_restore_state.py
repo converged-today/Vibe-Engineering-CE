@@ -25,7 +25,7 @@ type Row = dict[str, Any]
 # 这里也拒绝额外的执行入口、标记和工作台无法解析的外部引用。
 _LOCAL = re.compile(
     r"^(?:cmd|args|argv|cwd|env|environment|exec|execution|execute|shell|script|"
-    r"queue|queuedjobs|pendingjobs|job|jobs|jobid|processes|pluginconfig|trust|trusted|"
+    r"externalsubmissions|queue|queuedjobs|pendingjobs|job|jobs|jobid|processes|pluginconfig|trust|trusted|"
     r"auth|granted|authorized|tickets?|commands|privatekey|passwords|accesskey|"
     r"runonopen|onload|onopen|startup|schedule|trigger|agent|chat|chathistory|"
     r"auto(?:exec.*|run.*|launch|submit|dispatch|resume|solve|start.*)|"
@@ -312,6 +312,7 @@ def _designs(s: Row, nodes: dict[str, Row]) -> dict[str, tuple[str, str]]:
                 for key in ("scDraft", "modelRef"):
                     require(live.get(key) == cad.get(key))
             for analysis, cached in item["states"].items():
+                _index(cached.get("cases", []))
                 require(
                     cached["id"] == analysis
                     and cached["input"] == pid

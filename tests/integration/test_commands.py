@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from vibe_engineering.api.app import create_app
+from vibe_engineering.workspace.store import FlowStore
 
 BASE_URL = "http://127.0.0.1:8765"
 ACCEPT = {"run_id": "A", "expected_revision": 0}
@@ -20,6 +21,38 @@ ACCEPT = {"run_id": "A", "expected_revision": 0}
 
 def client(root: Path) -> TestClient:
     return TestClient(create_app(root), base_url=BASE_URL)
+
+
+def test_queries_do_not_create_legacy_database(tmp_path: Path) -> None:
+    root = tmp_path / "查询"
+    with client(root) as api:
+        assert api.get("/api/status").status_code == 200
+        assert (
+            api.post(
+                "/api/commands/preview_limit",
+                json={"expected_revision": 0, "limit_hz": "520"},
+            ).status_code
+            == 200
+        )
+        assert api.post("/api/commands/unknown", json={}).status_code == 404
+        assert not root.exists()
+        assert api.get("/api/personal/session").status_code == 200
+        assert api.get("/api/status").status_code == 200
+        assert not (root / "flow.sqlite3").exists()
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "vibe_engineering.cli",
+            "--workspace",
+            str(root),
+            "status",
+        ],
+        check=True,
+        capture_output=True,
+        timeout=20,
+    )
+    assert not (root / "flow.sqlite3").exists()
 
 
 def test_preview_restart_and_cli_share_only_the_selected_workspace(
@@ -64,6 +97,20 @@ def test_preview_restart_and_cli_share_only_the_selected_workspace(
         assert updated["summary"] == preview["data"]["summary"]
         assert reopened.get("/api/status").json()["data"] == updated
         assert other.get("/api/status").json() == initial
+
+
+def test_failed_first_command_does_not_leave_empty_database(tmp_path: Path) -> None:
+    with client(tmp_path) as api:
+        before = api.get("/api/status").json()
+        stale = api.post("/api/commands/accept", json={**ACCEPT, "expected_revision": 5})
+        assert stale.status_code == 409
+        assert api.get("/api/status").json() == before
+        assert api.post("/api/commands/accept", json=ACCEPT).status_code == 200
+        db = tmp_path / "flow.sqlite3"
+        db.rename(tmp_path / "moved.sqlite3")
+        assert api.get("/api/status").status_code == 503
+        assert api.post("/api/commands/accept", json=ACCEPT).status_code == 503
+        assert not db.exists()
 
 
 def test_concurrent_first_open_and_writes_commit_once(tmp_path: Path) -> None:
@@ -131,6 +178,7 @@ def test_rejected_writes_leave_state_unchanged(
 
 
 def test_invalid_readback_rolls_back_the_write(tmp_path: Path) -> None:
+    FlowStore(tmp_path)
     with client(tmp_path) as api:
         before = api.get("/api/status").json()
         # 在事务内部模拟磁盘记录损坏，要求回读失败后仍能打开原记录。

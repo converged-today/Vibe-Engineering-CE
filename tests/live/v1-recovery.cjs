@@ -25,9 +25,13 @@ async function main() {
     await flush()
     if(restart === '0') {
       const before = await json('session')
-      const keys = []
+      const keys = [], receipts = []
+      const check = request => {
+        if(request.url()===endpoint+'session/receipt')receipts.push(request.headers()['idempotency-key'])
+      }
+      page.on('request',check)
       const loseResponse = async route => {
-        if (route.request().method() !== 'PUT') return route.continue()
+        if (!['PUT','PATCH'].includes(route.request().method())) return route.continue()
         keys.push(route.request().headers()['idempotency-key'])
         if (keys.length === 1) {
           assert.equal((await route.fetch()).status(),200)
@@ -41,10 +45,13 @@ async function main() {
       await flush()
       await page.unroute('**/api/personal/session',loseResponse)
       const after=await json('session')
-      assert.ok(keys[0] && keys[0]===keys[1] && keys[1]!==keys[2])
+      page.off('request',check)
+      assert.equal(keys.length,2)
+      assert.ok(keys[0] && keys[0]!==keys[1])
+      assert.deepEqual(receipts,[keys[0]])
       assert.equal(after.revision,before.revision+2)
       assert.equal(after.state.states.ice.memory,'second')
-      console.log('PASS · 已提交但回执丢失，重送不重复写入，后续编辑保留')
+      console.log('PASS · 已提交但回执丢失，核对回执后不重复写入，后续编辑保留')
       await page.evaluate(async()=>{
         await VE.vt.select('block','V8-T2')
         VE.s.enabled.CLI=true

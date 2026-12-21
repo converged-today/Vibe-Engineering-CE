@@ -4,21 +4,38 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
-from vibe_engineering.workspace.portable import (
-    BlobStore,
-    CorruptBlob,
-    Invalid,
-    MissingBlob,
-    checked_digest,
+from vibe_engineering.application.objects import (
+    HistoryPage,
+    HistoryQuery,
+    ObjectsPage,
+    ObjectsQuery,
+    ProjectId,
 )
-from vibe_engineering.workspace.project import Conflict, MissingCheckpoint, ProjectStore
+from vibe_engineering.application.session import (
+    DamagedCAD,
+    EventPage,
+    EventQuery,
+    InvalidCommand,
+    MissingReceipt,
+    Receipt,
+    RequestId,
+    RequestIdReused,
+    SessionCommand,
+    SessionService,
+)
+from vibe_engineering.workspace.project import (
+    CheckpointTooLarge,
+    Conflict,
+    MissingCheckpoint,
+    ResyncRequired,
+)
 from vibe_engineering.workspace.project_files import MAX_BODY_BYTES
-from vibe_engineering.workspace.project_state import decode, encode_state
+from vibe_engineering.workspace.project_state import InvalidPatch
 
 __all__ = ["MAX_BODY_BYTES", "personal_router"]
 
@@ -37,95 +54,153 @@ async def _body(request: Request) -> bytearray:
     return data
 
 
-def _parse(data: bytearray) -> tuple[int, bytes]:
-    try:
-        payload = decode(data)
-        if not isinstance(payload, dict) or payload.keys() != {
-            "expected_revision",
-            "state",
-        }:
-            raise ValueError
-        expected, state = payload["expected_revision"], payload["state"]
-        if type(expected) is not int or expected < 0:
-            raise ValueError
-        return expected, encode_state(state)
-    except (ValueError, RecursionError) as exc:
-        raise HTTPException(422, "请核对会话版本、项目目录、系统与节点数据。") from exc
+_ProjectHeader = Annotated[ProjectId | None, Header(alias="X-VE-Project-Id")]
+_RequestHeader = Annotated[RequestId, Header(alias="Idempotency-Key")]
+_Body = Annotated[bytearray, Depends(_body)]
 
 
 @contextmanager
 def _storage() -> Iterator[None]:
     try:
         yield
+    except InvalidCommand as exc:
+        raise HTTPException(422, "请核对会话内容、目录与各系统的基版。") from exc
+    except DamagedCAD as exc:
+        raise HTTPException(422, "CAD 文件缺失或已损坏，未登记本次保存。") from exc
+    except MissingReceipt as exc:
+        raise HTTPException(404, {"code": "RECEIPT_NOT_FOUND"}) from exc
+    except RequestIdReused as exc:
+        raise HTTPException(
+            409, {"code": "REQUEST_ID_REUSED", "message": "该请求号已用于其他内容。"}
+        ) from exc
+    except ResyncRequired as exc:
+        raise HTTPException(
+            409,
+            {
+                "code": "RESYNC_REQUIRED",
+                "message": "工程或游标已变更，请保留编辑后重开。",
+            },
+        ) from exc
     except Conflict as exc:
         raise HTTPException(
-            409, {"revision": exc.revision, "message": "会话已变更，请重新加载。"}
+            409,
+            {
+                "code": "VERSION_CONFLICT",
+                "revision": exc.revision,
+                "message": "会话已变更，请重新加载。",
+            },
         ) from exc
     except MissingCheckpoint as exc:
         raise HTTPException(404, "未找到该保存点。") from exc
+    except InvalidPatch as exc:
+        raise HTTPException(422, "请核对项目目录、系统与节点数据。") from exc
+    except CheckpointTooLarge as exc:
+        raise HTTPException(413, "合并后的工作台保存点超过 16 MiB。") from exc
     except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:
         raise HTTPException(
             503, "无法读写工程，请检查本地存储、保存点及备份。"
         ) from exc
 
 
-def _cad_refs(value: object) -> Iterator[str]:
-    if isinstance(value, dict):
-        if "blob_sha256" in value:
-            yield checked_digest(value["blob_sha256"])
-        for item in value.values():
-            yield from _cad_refs(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _cad_refs(item)
-
-
 def personal_router(workspace: Path) -> APIRouter:
     router = APIRouter(prefix="/api/personal")
-    store = ProjectStore(workspace)
-    cad = BlobStore(workspace)
-
-    def intact(state: object) -> bool:
-        # 每份文件按实际字节核对一次，快照与当前草稿可能共用同一内容。
-        try:
-            for digest in set(_cad_refs(state)):
-                cad.verify(digest)
-        except (MissingBlob, CorruptBlob, Invalid, OSError):
-            return False
-        return True
+    service = SessionService(workspace)
 
     def snapshot(revision: int | None = None) -> JSONResponse:
         with _storage():
-            selected, body = store.read(revision)
-            state = decode(body) if body else None
-            result = JSONResponse({"revision": selected, "state": state})
-            if not intact(state):
-                # 仍可查阅工程索引并导出完好的旧保存点，禁止用示例覆盖原件。
-                result.headers["X-VE-CAD-Damaged"] = "1"
-            return result
+            saved = service.snapshot(revision)
+            headers = {}
+            if saved.cursor is not None:
+                headers["X-VE-Event-Cursor"] = str(saved.cursor)
+            if saved.project_id:
+                headers["X-VE-Project-Id"] = saved.project_id
+            if saved.cad_damaged:
+                headers["X-VE-CAD-Damaged"] = "1"
+            return JSONResponse(
+                {"revision": saved.revision, "state": saved.state}, headers=headers
+            )
 
     @router.get("/session")
     def read_session() -> JSONResponse:
         return snapshot()
 
+    def submit(
+        response: Response,
+        method: Literal["PUT", "PATCH"],
+        data: bytearray,
+        key: str | None,
+        project: str | None,
+    ) -> dict[str, int]:
+        with _storage():
+            command = SessionCommand.parse(method, data)
+            revision, project = service.execute(command, key, project)
+            if project:
+                response.headers["X-VE-Project-Id"] = project
+            return {"revision": revision}
+
+    @router.patch("/session")
+    def patch_session(
+        response: Response,
+        data: _Body,
+        idempotency_key: _RequestHeader,
+        project: _ProjectHeader = None,
+    ) -> dict[str, int]:
+        return submit(response, "PATCH", data, idempotency_key, project)
+
     @router.put("/session")
     def save_session(
-        data: Annotated[bytearray, Depends(_body)],
-        idempotency_key: Annotated[
-            str | None, Header(pattern=r"^[!-~]{1,128}$")
-        ] = None,
+        response: Response,
+        data: _Body,
+        idempotency_key: Annotated[RequestId | None, Header()] = None,
+        project: _ProjectHeader = None,
     ) -> dict[str, int]:
-        expected, body = _parse(data)
+        return submit(response, "PUT", data, idempotency_key, project)
+
+    @router.get("/objects")
+    def objects(
+        query: Annotated[ObjectsQuery, Query()], project: _ProjectHeader = None
+    ) -> ObjectsPage:
         with _storage():
-            if b'"blob_sha256"' in body and not intact(decode(body)):
-                raise HTTPException(422, "CAD 文件缺失或已损坏，未登记本次保存。")
-            revision = store.save(expected, body, idempotency_key)
-        return {"revision": revision}
+            return service.objects(query, project)
+
+    @router.get("/objects/history")
+    def history(
+        query: Annotated[HistoryQuery, Query()], project: _ProjectHeader = None
+    ) -> HistoryPage:
+        with _storage():
+            return service.object_history(query, project)
+
+    @router.get("/events")
+    def events(
+        query: Annotated[EventQuery, Query()], project: _ProjectHeader = None
+    ) -> EventPage:
+        with _storage():
+            return service.events(query, project)
+
+    @router.get("/session/receipt")
+    def receipt(
+        idempotency_key: _RequestHeader, project: _ProjectHeader = None
+    ) -> Receipt:
+        with _storage():
+            return service.receipt(idempotency_key, project)
+
+    @router.post("/session/receipt")
+    def verify_receipt(
+        data: _Body,
+        idempotency_key: _RequestHeader,
+        method: Annotated[Literal["PUT", "PATCH"], Header(alias="X-VE-Method")],
+        project: _ProjectHeader = None,
+    ) -> Receipt:
+        # 只校验回执与原命令是否一致。未命中时绝不代为提交。
+        with _storage():
+            return service.receipt(
+                idempotency_key, project, SessionCommand.parse(method, data)
+            )
 
     @router.get("/recovery")
     def recovery() -> dict[str, object]:
         with _storage():
-            return store.recovery()
+            return service.recovery()
 
     @router.get("/recovery/{revision}")
     def checkpoint(revision: int) -> JSONResponse:

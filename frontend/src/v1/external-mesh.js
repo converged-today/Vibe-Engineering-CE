@@ -1,5 +1,6 @@
 import {fingerprint,getBytes,putBytes} from './portable.js'
 import {inspectExternalMesh,maxBytes,parseExternalMesh} from './external-mesh-check.js'
+import {markExternalSchema,activeInput,analysisIdentity,analysisSummary} from './external-analysis.js'
 import {openExternalBinding} from './external-mesh-binding.js'
 import {same} from './mechanics-state.js'
 import './external-mesh.css'
@@ -40,14 +41,22 @@ function renderReport(view,result,saved=false) {
 }
 
 // 检查摘要与手动绑定分开保存，两者都不写入 STEP 网格版本。
-export function openExternalMesh(view,{node,record,version}={}) {
-  const owner=view.s,session=view.session,target=node??owner,previous=target.externalMesh
-  const current=()=>view.s===owner && view.session===session && (!node||view.node(node.id)===node) &&
+export function openExternalMesh(view,{node,record,version,analysisPage}={}) {
+  const owner=view.s,session=view.session
+  const identity=analysisPage&&analysisIdentity(view,node)
+  const target=identity?activeInput(view,node):node??owner,previous=target.externalMesh
+  function sameAnalysis(){
+    if(!identity)return true
+    try{return analysisPage.isConnected&&target===activeInput(view,node)&&same(identity,analysisIdentity(view,node))}
+    catch{return false}
+  }
+  const current=()=>sameAnalysis() && view.s===owner && view.session===session && (!node||view.node(node.id)===node) &&
     (!record||node?.stepMesh===record) && (!version||record?.versions[record.selected]===version)
   const button=(act,label,icon,primary=false)=>'<button type="button" class="'+(primary?'primary':'btn')+
     '" data-ce="'+act+'">'+view.ico(icon,15)+label+'</button>'
   view.modal('导入外部网格 · 只读检查',
     '<div class="ce-modal ce-aux">'+
+    (identity?'<p data-analysis-scope>'+view.esc(analysisSummary(view,node,identity))+'</p>':'')+
     '<p>读取不超过 2 MiB 的 UTF-8 网格文本，支持 C3D4、C3D8、直边 C3D10 及其混合网格。核对节点编号、集合、连接、方向及边长。请按源文件确认长度单位。导入的摘要留在当前'+
     (node?'工况':'系统')+'，未绑定 CAD 区域，禁止自动换版和求解。保存后可重新打开窗口，按集合手动绑定独立工况。</p>'+
     '<input type="file" aria-label="选择 INP 网格" accept=".inp,.txt"><div class="ce-row"><label>长度单位 <select name="unit"><option>mm</option><option>m</option><option>cm</option></select></label>'+
@@ -109,6 +118,10 @@ export function openExternalMesh(view,{node,record,version}={}) {
       if (saving||save.disabled||!inspection||!active()) return
       const {bytes,result}=inspection
       if (unit.value!==result.unit) return inspect()
+      if (identity && target.externalBinding && (previous?.source?.blob_sha256!==result.source.blob_sha256 || previous?.unit!==result.unit)) {
+        fail('更换网格或单位前，请先重新打开本页，核对影响并撤销原输入绑定。')
+        return
+      }
       const live=()=>active() && inspection?.result===result && target.externalMesh===previous
       saving=true
       file.disabled=unit.disabled=example.disabled=save.disabled=true
@@ -117,12 +130,14 @@ export function openExternalMesh(view,{node,record,version}={}) {
         if (!live()||source.blob_sha256!==result.source.blob_sha256) throw Error('来源或当前工况已变化，请重新检查。')
         const binding=target.externalBinding
         const changed=previous?.source?.blob_sha256!==source.blob_sha256 || previous?.unit!==result.unit
+        const rollback=markExternalSchema(identity&&node)
         target.externalMesh=result
         if (changed) delete target.externalBinding
         try {
           if (!await session.flush()) throw Error('摘要未保存，请检查本机工作区后重试。')
         } catch (error) {
           if (target.externalMesh===result) {
+            rollback()
             if (previous===undefined) delete target.externalMesh
             else target.externalMesh=previous
             if (changed && binding!==undefined) target.externalBinding=binding
@@ -159,9 +174,10 @@ export function openExternalMesh(view,{node,record,version}={}) {
         }
         saved.innerHTML='<h4>外部网格检查摘要 · 未绑定'+(target.externalBinding?' CAD':'')+'</h4>'+
           renderReport(view,{...check,name:previous.name,source:previous.source},true)+
-          '<div class="ce-row"><span>独立工况 · 不映射 CAD</span>'+button('bind','手动绑定','link')+'</div>'+
+          '<div class="ce-row"><span>独立工况 · 不映射 CAD</span>'+button('bind','手动绑定','link')+
+          (identity&&target.externalBinding?button('detach','撤销输入绑定','unlink'):'')+'</div>'+
           '<div data-binding></div>'
-        openExternalBinding(view,{target,mesh,previous,saved,button,current:()=>current()&&target.externalMesh===previous})
+        openExternalBinding(view,{target,analysisNode:identity&&node,mesh,previous,saved,button,current:()=>current()&&target.externalMesh===previous})
         if (!selected) quality.disabled=false
       }).catch(()=>{
         if (active()) saved.textContent='原文件缺失、损坏或摘要不符，请重新检查。'

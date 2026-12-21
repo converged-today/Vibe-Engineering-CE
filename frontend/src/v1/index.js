@@ -30,6 +30,7 @@ import './trial_panels.js'
 import './trial_workspace.js'
 import {openSession} from './session.js'
 import {recoveryDialog, offerExport} from './recovery.js'
+import {connectScheduler} from './scheduler.js'
 import {connectTickets} from './tickets.js'
 import {installStepMesh} from './step.js'
 import {mountEvidence} from './evidence.tsx'
@@ -38,6 +39,7 @@ const view = window.VE
 try {
   view.session = await openSession(view)
   view.recoveryDialog = recoveryDialog
+  view.scheduler = connectScheduler(view)
   view.tickets = connectTickets(view)
   installStepMesh(view)
   view.evidence = el => mountEvidence(el, view.tickets)
