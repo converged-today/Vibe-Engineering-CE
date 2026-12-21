@@ -1,4 +1,4 @@
-"""AC-042。核对终态作业的 ccx.log，按原文件行号和字节偏移提供只读诊断。"""
+"""AC-042。核对本次运行的 ccx.log，按原文件行号和字节偏移提供只读诊断。"""
 
 import re
 from dataclasses import dataclass
@@ -20,21 +20,25 @@ _ERROR = re.compile(rb"^(?:error|fatal)\b", re.IGNORECASE)
 _WARNING = re.compile(rb"^(?:warning|warn|cutback|divergence)\b", re.IGNORECASE)
 _PRIVATE = re.compile(
     r"(?:password|passwd|secret|token|bearer|authorization|api[ _-]?key|private[ _-]?key|credential|口令|密钥|令牌)"
-    r"|\\|(?:^|[^\w.])/(?!\s)|\.\.?/",
+    r"|\\|(?:^|[^\w.])/(?!\s)|\.\.?/"
+    r"|(?:command|cmd|命令)\s*[:=]|\bccx(?:\.exe)?\s+-|(?<=\w)/[^\s\d]",
     re.IGNORECASE,
 )
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
-class Ticket(Protocol):
+class Identity(Protocol):
     job_id: str
     ticket_id: str
     request_id: str
+    input_sha256: str
+
+
+class Ticket(Identity, Protocol):
     run_id: str | None
     pid: int | None
     started_at: str | None
     finished_at: str | None
-    input_sha256: str
     outputs_sha256: dict[str, str]
     status: JobStatus
     stop_requested_at: str | None
@@ -124,64 +128,102 @@ class Archive:
         return {"job_id": self.ticket.job_id, "run_id": self.run_id, "text": text}
 
     def page(self, number: int | None) -> Page:
-        total = self.raw.count(b"\n") + int(not self.raw.endswith(b"\n"))
-        pages = (total + PAGE_SIZE - 1) // PAGE_SIZE
-        index = pages if number is None else number
-        if not 1 <= index <= pages:
-            raise LookupError
-        start = (index - 1) * PAGE_SIZE
-        errors = warnings = offset = 0
-        notices: dict[bytes, ErrorNotice] = {}
-        unlisted = 0
-        lines = []
-        # 分组仅限这次运行的同一份日志。用原文匹配，避免遮蔽或截断后误合并。
-        for n, row in enumerate(BytesIO(self.raw), 1):
+        index = Index()
+        index.append(self.raw)
+        return index.page(self.ticket, self.run_id, self.digest, self.raw, number)
+
+
+PAGES_PER_SEGMENT = 10
+
+
+class Index:
+    """按完整行追加统计，每个片段只记录页首偏移。原文保留在求解输出中。"""
+
+    def __init__(self) -> None:
+        self.offset = self.total = self.errors = self.warnings = self.unlisted = 0
+        self.segments: list[list[int]] = []
+        self.notices: dict[bytes, ErrorNotice] = {}
+
+    def error(self, signature: bytes, raw: bytes) -> None:
+        self.errors += 1
+        notice = self.notices.get(signature)
+        if notice is not None:
+            notice.count += 1
+            notice.last_line = self.total
+            notice.last_offset = self.offset
+        elif len(self.notices) < NOTICE_LIMIT:
+            self.notices[signature] = ErrorNotice(
+                line=self.total,
+                offset=self.offset,
+                text=_display(raw),
+                page=(self.total - 1) // PAGE_SIZE + 1,
+                count=1,
+                last_line=self.total,
+                last_offset=self.offset,
+            )
+        else:
+            self.unlisted += 1
+
+    def append(self, data: bytes) -> None:
+        stream = BytesIO(data)
+        stream.seek(self.offset)
+        for row in stream:
+            if self.total % PAGE_SIZE == 0:
+                if not self.segments or len(self.segments[-1]) == PAGES_PER_SEGMENT:
+                    self.segments.append([])
+                self.segments[-1].append(self.offset)
+            self.total += 1
             raw = row.rstrip(b"\r\n")
             level = _level(raw) if raw else "info"
             if level == "error":
-                errors += 1
-                signature = raw.strip()
-                notice = notices.get(signature)
-                if notice is not None:
-                    notice.count += 1
-                    notice.last_line = n
-                    notice.last_offset = offset
-                elif len(notices) < NOTICE_LIMIT:
-                    notices[signature] = ErrorNotice(
-                        line=n,
-                        offset=offset,
-                        text=_display(raw),
-                        page=(n - 1) // PAGE_SIZE + 1,
-                        count=1,
-                        last_line=n,
-                        last_offset=offset,
-                    )
-                else:
-                    unlisted += 1
+                self.error(sha256(raw.strip()).digest(), raw)
             elif level == "warning":
-                warnings += 1
-            if start < n <= start + PAGE_SIZE:
+                self.warnings += 1
+            self.offset += len(row)
+
+    def page(
+        self,
+        ticket: Identity,
+        run_id: str,
+        digest: str,
+        data: bytes,
+        number: int | None,
+    ) -> Page:
+        pages = (self.total + PAGE_SIZE - 1) // PAGE_SIZE
+        index = pages if number is None else number
+        if number is not None and not 1 <= number <= pages:
+            raise LookupError
+        lines = []
+        if index:
+            segment, local = divmod(index - 1, PAGES_PER_SEGMENT)
+            offset = self.segments[segment][local]
+            stream = BytesIO(data)
+            stream.seek(offset)
+            start = (index - 1) * PAGE_SIZE
+            for n in range(start + 1, min(start + PAGE_SIZE, self.total) + 1):
+                row = stream.readline()
+                raw = row.rstrip(b"\r\n")
                 lines.append(
-                    Line(line=n, offset=offset, level=level, text=_display(raw))
+                    Line(line=n, offset=offset, level=_level(raw), text=_display(raw))
                 )
-            offset += len(row)
-        first = next(iter(notices.values()), None)
+                offset += len(row)
+        first = next(iter(self.notices.values()), None)
         return Page(
-            job_id=self.ticket.job_id,
-            ticket_id=self.ticket.ticket_id,
-            request_id=self.ticket.request_id,
-            run_id=self.run_id,
-            input_sha256=self.ticket.input_sha256,
-            log_sha256=self.digest,
+            job_id=ticket.job_id,
+            ticket_id=ticket.ticket_id,
+            request_id=ticket.request_id,
+            run_id=run_id,
+            input_sha256=ticket.input_sha256,
+            log_sha256=digest,
             page=index,
             pages=pages,
-            total_lines=total,
+            total_lines=self.total,
             lines=lines,
-            error_count=errors,
-            warning_count=warnings,
+            error_count=self.errors,
+            warning_count=self.warnings,
             first_error=first,
-            error_notices=list(notices.values()),
-            unlisted_errors=unlisted,
+            error_notices=[item.model_copy() for item in self.notices.values()],
+            unlisted_errors=self.unlisted,
         )
 
 

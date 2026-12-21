@@ -100,7 +100,6 @@ def contact_router(
     )
     queue = ContactQueue(workspace, solver)
     queue.scheduler = scheduler
-    register_log_pages(router, "/jobs", queue.archived_log)
     register_cancel(router, "/jobs", queue.cancel, Ticket)
     register_mesh_extraction(router, queue.reextract, Ticket)
 
@@ -147,6 +146,7 @@ def contact_router(
         queue.stops.describe(ticket)
         return ticket
 
+    register_log_pages(router, "/jobs", queue.archived_log, get_job, queue.stops)
     register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
 
     @router.get("/jobs/{job_id}/log")

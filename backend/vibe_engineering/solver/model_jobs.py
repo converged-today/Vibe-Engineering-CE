@@ -85,6 +85,7 @@ class ModelTicket(FrozenModel):
     pid: int | None = None
     exit_code: int | None = None
     stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_read_live_log: bool = Field(default=False, exclude_if=lambda v: not v)
     can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     frequencies_hz: list[float] = Field(default_factory=list)
     max_displacement: float | None = None
@@ -619,7 +620,10 @@ class ModelQueue:
                         f"CalculiX 退出码 {ticket.exit_code}，请检查模型与本次日志。"
                     )
                 else:
-                    ticket.outputs_sha256 = self._run_files(ticket)
+                    outputs = self._run_files(ticket)
+                    if not control.accepts_log(outputs["ccx.log"]):
+                        raise ValueError("日志与受管进程的原始输出不符。")
+                    ticket.outputs_sha256 = outputs
                     ticket.message = "原始输出摘要已固定，正在提取。"
                     persist()
                     self._extract(ticket, deck)
@@ -644,7 +648,9 @@ class ModelQueue:
                     ticket.status = "failed"
                     ticket.message = "未启动，请核对模型、工作目录及求解程序。"
             ticket.finished_at = jobs._now()
-            ticket.log_sha256 = job_log.capture(folder, ticket, deck=False)
+            diagnostic = job_log.capture(folder, ticket, deck=False)
+            if diagnostic and control.accepts_log(diagnostic):
+                ticket.log_sha256 = diagnostic
             self._save(ticket, previous)
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).error(

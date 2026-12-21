@@ -4,6 +4,7 @@ import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
 import {mountExtraction} from './model-extraction.js'
 import {logIdentity,mountJobLog} from './job-log.js'
+import {liveLogIdentity,mountLiveLog} from './job-live-log.js'
 import {mountJobStop,stopped,stopRequested} from './job-stop.js'
 import {prepareReport,showReport} from './model-reports.js'
 import {contactItem,contactReport,completeContact,isContact} from './contact-results.js'
@@ -224,7 +225,7 @@ export function connectTickets(view) {
     return checked
   }
 
-  const inspections=new WeakMap()
+  const inspections=new WeakMap(),streams=new WeakMap()
   async function inspect(target) {
     const id=target.dataset.id,token=Symbol()
     inspections.set(target,token)
@@ -236,6 +237,17 @@ export function connectTickets(view) {
       if (!active()) return
       target.dataset.live = String(live(job))
       const paged=view.session.hasJobLogs
+      const identity=view.session.hasJobLiveLogs&&liveLogIdentity(job)
+      const previous=streams.get(target)
+      const retain=identity&&previous?.log.isConnected&&previous.session===view.session&&same(previous.identity,identity)
+      const archive=previous?.log.open&&paged&&logIdentity(job)&&
+        Object.keys(previous.identity).every(k=>previous.identity[k]===job[k])
+      // 轮询只推进当前运行的日志。输入框、选区和暂停位置不随票据刷新销毁。
+      if (retain&&same(previous.job,job)&&same(previous.expected,expected)) {
+        void previous.stream.poll()
+        return
+      }
+      if (!retain)streams.delete(target)
       const showLog=paged?logIdentity(job):(!job.model_id&&validModes(job))||(contactJob(job)&&validOutput(job))
       const fields = [
         ['票据',job.ticket_id],['作业',job.job_id],['运行号',job.run_id || '尚未启动'],
@@ -245,7 +257,7 @@ export function connectTickets(view) {
           ['支承面',job.support_face],['载荷面',job.load_face],['弹性模量 · MPa',job.young_mpa],['泊松比',job.poisson]]:
           job.model_id?[['模型',job.model_id],['求解文件 SHA-256',job.normalized_sha256]]:[]),
       ]
-      target.innerHTML = `<div class="ve-row"><b class="ve-ellipsis">${job.model_id?esc(job.name):'前端盖 · R05 · 八孔固定'}</b><div class="ve-fill"></div>
+      const info = `<div class="ve-row"><b class="ve-ellipsis">${job.model_id?esc(job.name):'前端盖 · R05 · 八孔固定'}</b><div class="ve-fill"></div>
         <span class="ve-tag">${describe(job)}</span></div>
         <p class="ve-sub">CalculiX 2.24 · ${job.model_id?analysisName(job):'六阶模态'} · 本机实算 · 未采信</p>
         ${contactJob(job)?(isMechanics(job)?mechanicsReport(job,esc):contactReport(job,esc))+'<p class="ve-sub">运行号　'+esc(job.run_id || '尚未启动')+'</p><details><summary>冻结输入与票据</summary>':''}
@@ -260,13 +272,21 @@ export function connectTickets(view) {
           ['进程号',job.pid],['退出码',job.exit_code],['前次作业',job.previous_job_id],
           ['求解器 SHA-256',job.solver_sha256],...Object.entries(job.outputs_sha256 || {}),
           ['日志 SHA-256',job.log_sha256],
-        ].filter(([,value])=>value!=null).map(([k,value])=>esc(k)+'　'+esc(value)).join('\n')}</pre></details>
-        ${showLog?'<details id="ccx-log"><summary>求解日志</summary><pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>':''}
-        ${paged&&!showLog&&job.run_id&&(['completed','failed','incomplete'].includes(job.status)||stopped(job))?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
+        ].filter(([,value])=>value!=null).map(([k,value])=>esc(k)+'　'+esc(value)).join('\n')}</pre></details>`
+      const actions = `${paged&&!showLog&&job.run_id&&(['completed','failed','incomplete'].includes(job.status)||stopped(job))?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
         ${stopRequested(job)?'<p class="ve-sub" data-stop-time>停止请求已登记　'+esc(job.stop_requested_at)+(job.status==='running'?' · 等待进程退出':'')+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
         ${!live(job) && !blocked() && !associated(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+      if (retain) {
+        target.querySelector('[data-running-info]').innerHTML=info
+        target.querySelector('[data-running-actions]').innerHTML=actions
+      } else if (identity) {
+        target.innerHTML='<div data-running-info>'+info+'</div><details id="ccx-log" data-live-log><summary>实时求解日志</summary></details><div data-running-actions>'+actions+'</div>'
+      } else {
+        const archived=showLog?'<details id="ccx-log"><summary>求解日志</summary><pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>':''
+        target.innerHTML=info+archived+actions
+      }
       if (job.analysis==='statics' && validOutput(job)) {
         const open=document.createElement('button')
         open.type='button'
@@ -304,7 +324,17 @@ export function connectTickets(view) {
       mountJobStop({view,target,job,path,current,request,readTicket,verifyTicket,refresh,monitor})
       const log = target.querySelector('#ccx-log')
       if (!log)return
-      if (paged)return mountJobLog({view,target,job,log,path,request})
+      if (identity) {
+        const stream=retain?previous.stream:mountLiveLog({view,target,identity,log,path,request})
+        streams.set(target,{identity,job,expected,log,stream,session:view.session})
+        if (retain)void stream.poll()
+        return
+      }
+      if (paged) {
+        mountJobLog({view,target,job,log,path,request})
+        if (archive)log.open=true
+        return
+      }
       log.ontoggle = async () => {
         if (!log.open) return
         const text = log.querySelector('pre')
@@ -319,7 +349,18 @@ export function connectTickets(view) {
         } catch (error) { if (active()&&log.isConnected&&log.open)text.textContent = error.message }
       }
     } catch (error) {
-      if (active())target.textContent = '无法读取指定作业。' + error.message
+      if (active()) {
+        const previous=streams.get(target)
+        if (previous?.log.isConnected&&previous.identity.job_id===id) {
+          previous.stream.suspend()
+          previous.expected=null
+          target.querySelector('[data-running-info]').textContent='无法读取指定作业。'+error.message
+          target.querySelector('[data-running-actions]').textContent=''
+          return
+        }
+        streams.delete(target)
+        target.textContent = '无法读取指定作业。' + error.message
+      }
     }
   }
   async function orderQueued(command) {

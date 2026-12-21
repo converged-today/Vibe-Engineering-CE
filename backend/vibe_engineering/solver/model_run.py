@@ -34,7 +34,7 @@ def solve(
     )
     r05.check_solver(solver)
     with (
-        (run / "ccx.log").open("xb") as log,
+        (run / "ccx.log").open("xb", buffering=0) as log,
         subprocess.Popen(
             [str(solver), "-i", "mod"],
             cwd=cwd,
@@ -46,7 +46,9 @@ def solve(
         ) as process,
     ):
         try:
-            return job_stop.wait(process, started, run / "mod.inp", TIMEOUT)
+            return job_stop.wait(
+                process, started, run / "mod.inp", log.fileno(), TIMEOUT
+            )
         except BaseException:
             process.kill()
             process.wait()

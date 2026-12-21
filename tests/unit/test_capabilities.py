@@ -59,6 +59,8 @@ def test_features_require_all_dependencies(gmsh: bool, solver: bool) -> None:
         "job-cancel",
         "job-stop",
         "job-logs",
+        "job-live-logs",
+        "job-log-export",
     ):
         assert catalog.features[name].available is solver
     for name in ("contact", "mechanics-v4", "job-summaries", "mesh-extraction"):

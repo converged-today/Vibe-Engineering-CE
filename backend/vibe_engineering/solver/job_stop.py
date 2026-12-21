@@ -1,4 +1,4 @@
-"""只允许当前队列对自己仍在等待的原进程发出一次停止请求。"""
+"""当前队列持有的原进程可查阅运行日志。独立作业可登记一次停止请求。"""
 
 import ctypes
 import signal
@@ -11,9 +11,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from .job_summary import JobStatus
+
+if TYPE_CHECKING:
+    from .job_live_log import LiveLog, LivePage
 
 
 class Ticket(Protocol):
@@ -29,17 +32,16 @@ class Ticket(Protocol):
     message: str
     stop_requested_at: str | None
     can_stop: bool
+    can_read_live_log: bool
 
     def identity(self) -> bytes: ...
 
 
-def _eligible(ticket: Ticket) -> bool:
+def _running(ticket: Ticket) -> bool:
     return (
         ticket.status == "running"
         and ticket.exit_code is None
         and not ticket.finished_at
-        and not ticket.stop_requested_at
-        and not getattr(ticket, "report_plan_sha256", None)
     )
 
 
@@ -53,6 +55,10 @@ class ManagedStart:
     persist: Callable[[], None]
     group: bool = False
     sent: bool = False
+    log: "LiveLog | None" = None
+
+    def accepts_log(self, digest: str) -> bool:
+        return self.log is None or self.log.matches_archive(digest)
 
     def __call__(self, pid: int) -> None:
         self.started(pid)
@@ -93,11 +99,20 @@ class _Active:
 
     def matches(self, ticket: Ticket) -> bool:
         return (
-            _eligible(ticket)
+            _running(ticket)
             and ticket.identity() == self.start.ticket.identity()
             and self.process.pid == ticket.pid
             and self.process.pid > 0
             and self.process.poll() is None
+        )
+
+    def stoppable(self, ticket: Ticket) -> bool:
+        return (
+            self.matches(ticket)
+            and not getattr(self.start.ticket, "report_plan_sha256", None)
+            and not self.start.ticket.stop_requested_at
+            and (sys.platform != "win32" or self.start.group)
+            and hasattr(self.process, "send_signal")
         )
 
     def request(self) -> None:
@@ -144,18 +159,38 @@ class Controller:
     def describe(self, ticket: Ticket) -> None:
         with self._lock:
             active = self._active.get(ticket.run_id or "")
-            ticket.can_stop = (
+            ticket.can_stop = active is not None and active.stoppable(ticket)
+            ticket.can_read_live_log = (
                 active is not None
+                and active.start.log is not None
                 and active.matches(ticket)
-                and not active.start.ticket.stop_requested_at
             )
+
+    def live_page(self, ticket: Ticket, run_id: str, number: int | None) -> "LivePage":
+        with self._lock:
+            active = self._active.get(run_id)
+            if not active or not active.start.log or not active.matches(ticket):
+                raise ValueError
+        # 读取和统计大日志期间不占用队列控制锁，返回前复核进程仍归本次运行。
+        active.start.verify(active.actual)
+        page = active.start.log.page(ticket, run_id, number)
+        with self._lock:
+            if self._active.get(run_id) is not active or not active.matches(ticket):
+                raise ValueError
+        return page
 
     def request(self, ticket: Ticket) -> None:
         with self._lock:
             if ticket.stop_requested_at:
                 return
             active = self._active.get(ticket.run_id or "")
-            if active is None or not active.matches(ticket):
+            if (
+                active
+                and active.start.ticket.stop_requested_at
+                and active.start.ticket.identity() == ticket.identity()
+            ):
+                return
+            if active is None or not active.stoppable(ticket):
                 raise ValueError("当前服务没有可停止的原运行。")
             active.request()
 
@@ -199,14 +234,16 @@ def wait(
     process: subprocess.Popen[bytes],
     started: Callable[[int], None],
     actual: Path,
+    log_fd: int,
     timeout: float | None = None,
 ) -> int:
-    if (
-        isinstance(started, ManagedStart)
-        and not getattr(started.ticket, "report_plan_sha256", None)
-        and (sys.platform != "win32" or started.group)
-        and hasattr(process, "send_signal")
-    ):
+    if isinstance(started, ManagedStart) and hasattr(process, "poll"):
+        from .job_live_log import LiveLog
+
+        try:
+            started.log = LiveLog(actual, log_fd)
+        except OSError:
+            started.log = None
         return started.controller.wait(_Active(started, process, actual), timeout)
     started(process.pid)
     return process.wait() if timeout is None else process.wait(timeout=timeout)

@@ -26,17 +26,21 @@
 - 设计正式版 V、试验方案 T、设计记录、冻结输入与运行分开追踪。查看方案不改变装配采用。图树表共用对象标识。缺少原始场或身份不匹配时拒显。
 - 示例队列只用于演练。真实作业由已配置的本机服务派发，须先预检、冻结并确认。重送复用请求号，主动重算换新号。按票据、运行和输入输出摘要查证。重开、恢复和只读回看不得触发计算。
 
-### 停止、归档日志与重提取 · 第 05、09 章
+### 停止、日志与重提取 · 第 05、09 章
 
 服务声明 `job-stop` 且原作业详情返回 `can_stop: true` 时，在「监控 → 请求停止」核对工况、耗时和影响。确认后向详情路径追加 `/stop`，用 POST 提交 `X-VE-Workspace` 头和原 `ticket_id`、`request_id`、`run_id`、`input_sha256`。同一运行重送只查回执。
 
 `stop_requested_at` 记录请求时间。等待退出时仍占用调度资源，确认停止后显示「已停止」。若求解正常结束，按原流程核验结果。共享报告、重启后失去进程句柄或 Windows 无控制台时，不提供整次运行停止。
 
-在「监控 → 求解日志」查看已结束作业。服务声明 `job-logs` 时，向下表详情路径追加 `/log/pages/latest` 或 `/log/pages/1` 发起 GET。每页 50 行，可筛选和查找。行号从 1 开始，字节偏移从 0 开始。
+日志按原运行、输入和输出核验。以下 GET 路径追加到对应作业详情路径。每页 50 行，支持级别筛选、本页查找和错误首末定位。行号从 1 开始，字节偏移从 0 开始。
 
-错误提醒仅在同一运行的 `ccx.log` 内按原文合并，忽略行首尾空白。点击首次或末次行号定位。最多展示前 32 组，另列未分组的错误行数。翻页和重开不累计次数。日志级别不改变求解终态。
+| 监控入口 | 能力与路径 | 行为 |
+| --- | --- | --- |
+| 实时求解日志 | `job-live-logs` · `/log/live/{run_id}/latest` | 详情有 `can_read_live_log` 时可跟随末尾。暂停滚动仍采集，收起后停止轮询。仅显示已换行内容，索引每 500 行分段，原文件保持连续。 |
+| 求解日志 | `job-logs` · `/log/pages/latest` | 退出后独立核验归档摘要。两种分页路径均可将 `latest` 换成页码。日志级别不决定求解终态。 |
+| 导出脱敏日志 | `job-log-export` · `/log/export/{run_id}/{log_sha256}` | 导出本次归档全部页的显示文本，保留遮蔽及截断提示。超过 24 MiB 时拒绝导出。分享前仍需人工复核。 |
 
-每次读取核对原运行、冻结输入、求解文件与日志摘要。失败或缺少结果文件时，独立的 `log_sha256` 只用于诊断。未登记摘要的旧日志不补录。
+实时错误按同次求解、同文首次采集时间起 60 秒合并，可切换本次累计。时间取自监控采集，断线后补读不推算发生时间。每个列表最多 32 组。原文件被替换、已读字节变化或运行身份不符时拒绝续读。
 
 向原作业详情路径追加 `/extract`，用 POST 提交 `X-VE-Workspace` 头和原票据中的 `ticket_id`、`request_id`、`run_id`、`input_sha256`、`extraction_id`。下表路径均相对 `/api/personal/`。
 
@@ -78,12 +82,12 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-stop.spec.mjs --workers=1
+npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
 cd ..
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )

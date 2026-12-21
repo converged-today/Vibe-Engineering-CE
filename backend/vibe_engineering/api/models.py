@@ -120,7 +120,6 @@ def model_router(
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = ModelQueue(workspace, solver)
     queue.scheduler = scheduler
-    register_log_pages(router, "/model-jobs", queue.archived_log)
     register_cancel(router, "/model-jobs", queue.cancel, ModelTicket)
 
     @router.post("/models", response_model_exclude_none=True)
@@ -195,6 +194,7 @@ def model_router(
         queue.stops.describe(ticket)
         return ticket
 
+    register_log_pages(router, "/model-jobs", queue.archived_log, get_job, queue.stops)
     register_stop(router, "/model-jobs", get_job, queue.stops.request, ModelTicket)
 
     return router

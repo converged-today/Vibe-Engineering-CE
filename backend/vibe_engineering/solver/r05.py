@@ -106,7 +106,7 @@ def solve(
     )
     check_solver(solver)
     with (
-        (run / "ccx.log").open("xb") as log,
+        (run / "ccx.log").open("xb", buffering=0) as log,
         subprocess.Popen(
             [str(solver), "-i", "R05"],
             cwd=cwd,
@@ -117,7 +117,7 @@ def solve(
             creationflags=job_stop.creation_flags(started),
         ) as process,
     ):
-        return job_stop.wait(process, started, run / "R05.inp")
+        return job_stop.wait(process, started, run / "R05.inp", log.fileno())
 
 
 def _frequencies(dat: bytes) -> list[float]:

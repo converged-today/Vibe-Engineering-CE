@@ -6,7 +6,7 @@
 
 ## 本轮核对 · 第 02–10 章
 
-macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,934 项（含停止专项 22 项），依赖工具、样件或特定环境的 258 项跳过。Node 通过 136 项，Chrome 通过 25 项工作台测试及构建产物回归。构建通过，主包约 5.5 MB，仍有体积警告。[复现命令](development.md#macos-日常开发)
+macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,968 项（含实时日志与导出专项 34 项），依赖工具、样件或特定环境的 258 项跳过。Node 通过 147 项，Chrome 通过 30 项工作台测试及构建产物回归。构建通过，主包约 5.6 MB，仍有体积警告。[复现命令](development.md#macos-日常开发)
 
 | 验证范围 | 结果与边界 |
 | --- | --- |
@@ -20,7 +20,7 @@ macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,934 
 | 本机作业 · AC-037、038 部分场景 | [四类队列](../tests/unit/test_job_resources.py)按申请量派发。[合成调度](../tests/unit/test_resource_scheduler.py)验证排序、暂停、降限、磁盘复查及等待保护。8 线程预算下，6 线程运行时允许 2 线程任务先运行，4 线程任务等待。[撤销](../tests/unit/test_job_cancel.py)仅限未领取票据。 |
 | 共享依赖 · AC-039 部分场景 | [演示路径](../tests/live/v1-job-paths.cjs)验证上游复用与失败阻断。[INP 合成回归](../tests/unit/test_model_paths.py)验证位移与反力共用一次求解，部分撤销和过期窗口不误停其他读取项。Chrome 验证预览、重送和撤销。 |
 | 运行中停止 · AC-038–040 部分场景 | [四类队列](../tests/unit/test_job_stop.py)验证重送、错误身份、共享保护和正常完成竞态。[Chrome](../frontend/tests/job-stop.spec.mjs)验证确认、等待退出与归档日志。macOS 用临时 Python 子进程核对信号与退出码。Windows 控制台仅模拟，宿主重连待验证。 |
-| 日志 · AC-042 部分场景 | [接口](../tests/unit/test_job_logs.py)覆盖四类作业成功、失败、缺结果、重启和文件替换。[解析](../tests/unit/test_job_log_parser.py)验证增量回退后成功和同一错误重复 20 次。[Chrome](../frontend/tests/job-log.spec.mjs)验证跨页首末定位、重开不重复计数、迟到响应隔离和对话草稿保留。运行中日志与实时通知待补。 |
+| 日志 · AC-042 部分场景 | [四类队列](../tests/unit/test_job_live_log.py)验证完整行、60 秒窗口与原件变化拒读。macOS 临时子进程验证退出前后日志一致。[Chrome](../frontend/tests/job-live-log.spec.mjs)验证跨 500 行续读、20 次同文错误合并、断线恢复和草稿保留。[归档导出](../frontend/tests/job-log-export.spec.mjs)验证全页下载和错配拒绝。仅验证单文件分段，物理轮换和系统通知待验。 |
 | 重新提取 · AC-043 部分场景 | [自带 INP](../tests/unit/test_model_extraction.py)、[R05 合成振型](../tests/unit/test_r05_extraction.py)、[双体接触合成文件](../tests/unit/test_contact_extraction.py)和[八类力学模拟适配器](../tests/unit/test_mechanics_extraction.py)验证重读不重算。INP 读取子进程退出后可核实中断。并发核验只补一条记录，原件损坏时拒绝。[Chrome](../frontend/tests/model-extraction.spec.mjs)验证分步确认和忙时拒绝。Windows 文件锁、多分析局部失败及真实求解待验证。 |
 
 本轮未调用真实 CAD、网格工具或求解器。下表中的 Windows 实测结论只适用于上游原样件和配置。

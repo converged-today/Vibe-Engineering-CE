@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from vibe_engineering.api.job_request import read_job_body, workspace_command
-from vibe_engineering.solver import job_stop
+from vibe_engineering.solver import job_log_export, job_stop
+from vibe_engineering.solver.job_live_log import LivePage
 from vibe_engineering.solver.job_log import Archive, Page
 from vibe_engineering.solver.job_summary import TicketSummary
 from vibe_engineering.solver.jobs import (
@@ -63,13 +64,49 @@ def register_log_pages(
     router: APIRouter,
     path: str,
     load: Callable[[str], Archive],
+    get_job: Callable[[str], job_stop.Ticket],
+    controller: job_stop.Controller,
 ) -> None:
-    @router.get(path + "/{job_id}/log/pages/{page}")
-    def log_page(job_id: str, page: str) -> Page:
+    def number(page: str) -> int | None:
         if not re.fullmatch(r"latest|[1-9][0-9]{0,5}", page):
             raise HTTPException(422, "请指定从 1 开始的日志页码或 latest。")
+        return None if page == "latest" else int(page)
+
+    @router.get(path + "/{job_id}/log/live/{run_id}/{page}")
+    def live_page(job_id: str, run_id: str, page: str) -> LivePage:
+        index = number(page)
+        if not re.fullmatch(r"run-[0-9a-f]{32}", run_id):
+            raise HTTPException(422, "请指定原运行号。")
+        ticket = get_job(job_id)
         try:
-            return load(job_id).page(None if page == "latest" else int(page))
+            return controller.live_page(ticket, run_id, index)
+        except LookupError as exc:
+            raise HTTPException(404, "该日志页尚不存在。") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(
+                409, "原进程已退出或运行日志无法核实，请刷新作业。"
+            ) from exc
+
+    @router.get(path + "/{job_id}/log/export/{run_id}/{log_sha256}")
+    def export_log(job_id: str, run_id: str, log_sha256: str) -> job_log_export.Export:
+        if not re.fullmatch(r"run-[0-9a-f]{32}", run_id) or not re.fullmatch(
+            r"[0-9a-f]{64}", log_sha256
+        ):
+            raise HTTPException(422, "请指定原运行号和日志摘要。")
+        try:
+            return job_log_export.export(load(job_id), run_id, log_sha256)
+        except LookupError as exc:
+            raise HTTPException(404, "未找到本机作业。") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(409, "归档日志无法核实或超过导出上限。") from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(503, "无法读取本机作业票据。") from exc
+
+    @router.get(path + "/{job_id}/log/pages/{page}")
+    def log_page(job_id: str, page: str) -> Page:
+        index = number(page)
+        try:
+            return load(job_id).page(index)
         except LookupError as exc:
             raise HTTPException(404, "未找到该作业或日志页。") from exc
         except (ValueError, OSError) as exc:
@@ -188,7 +225,6 @@ def ticket_router(
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = Queue(workspace, solver, deck)
     queue.scheduler = scheduler
-    register_log_pages(router, "/jobs", queue.archived_log)
     register_cancel(router, "/jobs", queue.cancel, Ticket)
 
     @router.post("/jobs/{job_id}/extract")
@@ -235,6 +271,7 @@ def ticket_router(
         queue.stops.describe(ticket)
         return ticket
 
+    register_log_pages(router, "/jobs", queue.archived_log, get_job, queue.stops)
     register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
 
     @router.get("/jobs/{job_id}/log")

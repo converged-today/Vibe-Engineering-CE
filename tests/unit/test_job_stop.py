@@ -427,7 +427,13 @@ def test_service_waits_for_its_own_posix_child(
     def start(args: list[str], **options: Any) -> subprocess.Popen[bytes]:
         assert args == [str(config[1]), "-i", "R05"]
         return subprocess.Popen(
-            [sys.executable, "-I", "-S", "-c", "import time; time.sleep(5)"],
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                "import time; print('synthetic stdout', flush=True); time.sleep(5)",
+            ],
             **options,
         )
 
@@ -442,7 +448,13 @@ def test_service_waits_for_its_own_posix_child(
         url = test_tickets.URL
         job_id = http.post(url, json=test_tickets.POST).json()["job_id"]
         current = test_tickets._poll(http, job_id, "running")
-        assert current["can_stop"] is True
+        assert current["can_stop"] is True and current["can_read_live_log"] is True
+        live = f"{url}/{job_id}/log/live/{current['run_id']}/latest"
+        deadline = time.monotonic() + 4
+        while not (lines := http.get(live).json()["lines"]):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert lines[0]["text"] == "synthetic stdout"
         result = http.post(
             f"{url}/{job_id}/stop",
             headers={HEADER: "isolated"},
@@ -453,3 +465,5 @@ def test_service_waits_for_its_own_posix_child(
         assert final["pid"] == current["pid"]
         assert final["exit_code"] == TERMINATED
         assert final["stop_requested_at"] == result.json()["stop_requested_at"]
+        assert http.get(live).status_code == 409
+        assert http.get(f"{url}/{job_id}/log/pages/latest").json()["lines"] == lines

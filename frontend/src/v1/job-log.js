@@ -79,7 +79,29 @@ export function checkedLogPage(identity,record,wanted,previous) {
   return record
 }
 
-const controls=`<div data-log-tools hidden>
+function checkedExport(identity,page,data) {
+  if (!data||data.live||Object.keys(identity).some(k=>data[k]!==identity[k])||data.source!==page.source||
+      data.parser_version!==page.parser_version||data.total_lines!==page.total_lines)
+    throw Error('日志导出与当前运行不匹配。')
+  const {text}=data
+  if (typeof text!=='string'||text.length>24*1024**2||!text.endsWith('\n')||
+      /[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(text))
+    throw Error('日志导出文本无效。')
+  // 按行核对分页中已展示的内容。不要把整份日志拆成大量字符串。
+  let start=0
+  const first=page.lines[0].line
+  for (let line=1;line<=data.total_lines;line++) {
+    const end=text.indexOf('\n',start)
+    if (end<0||end-start>2*2048+8)throw Error('日志导出行无效。')
+    if (line>=first&&line<first+page.lines.length&&text.slice(start,end)!==page.lines[line-first].text)
+      throw Error('日志导出与当前页不匹配。')
+    start=end+1
+  }
+  if (start!==text.length)throw Error('日志导出行数不一致。')
+  return text
+}
+
+const controls=canExport=>`<div data-log-tools hidden>
   <p class="ve-sub" data-log-summary></p>
   <div data-log-notices hidden style="max-height:160px;overflow:auto"></div>
   <div class="ve-row">
@@ -95,6 +117,10 @@ const controls=`<div data-log-tools hidden>
     <button class="btn" type="button" data-log-next>下一页</button>
     <button class="btn" type="button" data-log-latest>末页</button>
   </div>
+  ${canExport?`<div class="ve-row" style="margin-top:8px">
+    <span class="ve-sub ve-fill" data-log-export-note role="status"></span>
+    <button class="btn" type="button" data-log-export>导出脱敏日志</button>
+  </div>`:''}
 </div>`
 
 export function mountJobLog({view,target,job,log,path,request}) {
@@ -104,10 +130,34 @@ export function mountJobLog({view,target,job,log,path,request}) {
   const text=log.querySelector('pre')
   text.style.maxHeight='300px'
   text.style.overflow='auto'
-  text.insertAdjacentHTML('beforebegin',controls)
+  const canExport=session.hasJobLogExport===true
+  text.insertAdjacentHTML('beforebegin',controls(canExport))
   const field=name=>log.querySelector('[data-log-'+name+']')
   const level=field('level'),search=field('search'),tools=field('tools')
   let record,serial=0
+  const active=token=>token===serial&&log.open&&log.isConnected&&target.dataset.id===identity.job_id&&
+    view.session===session&&session.workspace===workspace&&session.hasJobLogs&&same(identity,logIdentity(job))
+  if (canExport) {
+    const button=field('export'),note=field('export-note')
+    button.onclick=async()=>{
+      const token=serial
+      const current=()=>active(token)&&session.hasJobLogExport===true&&!tools.hidden&&log.closest?.('dialog')?.open!==false
+      if (button.disabled||!record||!current())return
+      button.disabled=true
+      note.textContent='正在核对全部日志…'
+      try {
+        const data=await request(path+'/log/export/'+identity.run_id+'/'+identity.log_sha256)
+        if (!current())return
+        const content=checkedExport(identity,record,data)
+        view.download(content,'ccx-'+identity.run_id+'.txt','text/plain;charset=utf-8')
+        note.textContent='已请求下载全部 '+record.total_lines+' 行脱敏日志。'
+      } catch {
+        if (current())note.textContent='无法导出，请核对归档日志与当前运行。'
+      } finally {
+        if (token===serial)button.disabled=false
+      }
+    }
+  }
   function renderNotices() {
     const list=field('notices')
     list.hidden=!record.error_notices?.length
@@ -171,14 +221,17 @@ export function mountJobLog({view,target,job,log,path,request}) {
   }
   async function load(wanted,jump=0) {
     const token=++serial
-    const active=()=>token===serial&&log.open&&log.isConnected&&target.dataset.id===identity.job_id&&
-      view.session===session&&session.workspace===workspace&&session.hasJobLogs&&same(identity,logIdentity(job))
-    if (!active())return
+    if (!active(token))return
     tools.hidden=true
+    if (canExport) {
+      field('export').disabled=false
+      field('export-note').textContent='导出全部页，保留遮蔽和截断提示。'
+    }
     text.textContent='正在核对本次运行…'
     try {
       const data=await request(path+'/log/pages/'+wanted)
-      if (!active())return
+      if (!active(token))return
+      if (data?.live)throw Error('实时日志不能作为归档读取。')
       record=checkedLogPage(identity,data,wanted,record)
       const {total_lines,error_count,warning_count,first_error:first}=record
       field('summary').textContent='ccx.log · 解析器 v1 · 共 '+total_lines+' 行 · 错误 '+error_count+' · 警告 '+warning_count+
@@ -188,7 +241,7 @@ export function mountJobLog({view,target,job,log,path,request}) {
       render(jump)
       if (wanted==='latest')text.scrollTop=text.scrollHeight
     } catch (error) {
-      if (active())text.textContent='无法读取归档日志。'+error.message+' 请收起后重新展开。'
+      if (active(token))text.textContent='无法读取归档日志。'+error.message+' 请收起后重新展开。'
     }
   }
   level.onchange=search.oninput=()=>render()

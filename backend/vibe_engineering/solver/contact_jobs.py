@@ -57,6 +57,7 @@ class Ticket(Frozen):
     pid: int | None = None
     exit_code: int | None = None
     stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_read_live_log: bool = Field(default=False, exclude_if=lambda v: not v)
     can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
@@ -191,7 +192,9 @@ def _advance(folder: Path, previous: bytes, ticket: Ticket) -> bytes:
     return record
 
 
-def _archive(folder: Path, source: Path, ticket: Ticket) -> None:
+def _archive(
+    folder: Path, source: Path, ticket: Ticket, control: job_stop.ManagedStart
+) -> None:
     """CCX 使用短的独立 TEMP。归档可以在含中文的长工作区路径中。"""
     run = folder / "run"
     for p in (folder.parent, folder, run, source):
@@ -200,8 +203,10 @@ def _archive(folder: Path, source: Path, ticket: Ticket) -> None:
         path = source / name
         if path.exists() and path.stat().st_size:
             data = _read(path, limit * 1024**2)
-            _write(run / name, data)
             digest = sha256(data).hexdigest()
+            if name == "ccx.log" and not control.accepts_log(digest):
+                continue
+            _write(run / name, data)
             if name == "mod.inp":
                 if digest != ticket.input_sha256:
                     raise ValueError
@@ -514,7 +519,7 @@ class ContactQueue:
                         )
                     finally:
                         if ticket.run_id:
-                            _archive(folder, Path(temp) / "run", ticket)
+                            _archive(folder, Path(temp) / "run", ticket, control)
                 if control.was_stopped(ticket.exit_code):
                     ticket.status = "canceled"
                     ticket.message = "已确认本次求解进程停止，未采信结果。"

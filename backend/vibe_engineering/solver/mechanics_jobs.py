@@ -148,6 +148,7 @@ class Ticket(BaseModel):
     pid: int | None = Field(default=None, gt=0)
     exit_code: int | None = None
     stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_read_live_log: bool = Field(default=False, exclude_if=lambda v: not v)
     can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
@@ -220,7 +221,11 @@ def _advance(folder: Path, previous: bytes, ticket: Ticket) -> bytes:
 
 
 def _archive(
-    folder: Path, source: Path, ticket: Ticket, outputs: dict[str, int]
+    folder: Path,
+    source: Path,
+    ticket: Ticket,
+    outputs: dict[str, int],
+    control: job_stop.ManagedStart,
 ) -> None:
     """只接收适配器声明的产物。CCX 工作目录独立于中文长路径归档。"""
     run = folder / "run"
@@ -234,8 +239,11 @@ def _archive(
         path = source / name
         if os.path.lexists(path) and r05.check_path(path).st_size:
             data = _read(path, limit * 1024**2)
+            digest = sha256(data).hexdigest()
+            if name == "ccx.log" and not control.accepts_log(digest):
+                continue
             _write(run / name, data)
-            ticket.outputs_sha256[name] = sha256(data).hexdigest()
+            ticket.outputs_sha256[name] = digest
 
 
 class MechanicsQueue:
@@ -931,7 +939,13 @@ class MechanicsQueue:
                         )
                     finally:
                         if ticket.run_id:
-                            _archive(folder, Path(temp) / "run", ticket, self.outputs)
+                            _archive(
+                                folder,
+                                Path(temp) / "run",
+                                ticket,
+                                self.outputs,
+                                control,
+                            )
                 if control.was_stopped(ticket.exit_code):
                     ticket.status = "canceled"
                     ticket.message = "已确认本次求解进程停止，未采信结果。"
