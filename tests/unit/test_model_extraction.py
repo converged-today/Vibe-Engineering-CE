@@ -3,6 +3,8 @@
 import json
 import math
 import sqlite3
+import subprocess
+import sys
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -336,3 +338,99 @@ def test_durable_claim_detects_competing_writer(
     assert trial.queue.reextract(prior.job_id, request) == other.read(prior.job_id)[0]
     trial.solve.assert_called_once()
     assert trial.extract.call_count == 2
+
+
+# 只在隔离子进程中中止结果读取器，跳过 Python 的清理逻辑。
+_CRASH_READER = """
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from vibe_engineering.solver import model_jobs
+
+root = Path(sys.argv[1])
+queue = model_jobs.ModelQueue(root, root / "unavailable")
+request = model_jobs.ExtractRequest.model_validate_json(sys.stdin.buffer.read())
+with patch.object(model_jobs, "solve", side_effect=AssertionError), \
+     patch.object(model_jobs, "extract", side_effect=lambda *_: os._exit(73)):
+    queue.reextract(sys.argv[2], request)
+"""
+
+
+def test_reader_process_exit_needs_separate_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        trial = _Trial(tmp_path, patch)
+        failed = trial.run()
+    request = _request(failed)
+    before = _files(trial.queue.root / failed.job_id)
+    stopped = subprocess.run(
+        [sys.executable, "-B", "-c", _CRASH_READER, str(tmp_path), failed.job_id],
+        input=request.model_dump_json().encode(),
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+    assert stopped.returncode == 73, stopped.stderr
+    queue = ModelQueue(tmp_path, tmp_path / "unavailable")
+    monkeypatch.setattr(model_jobs, "solve", trial.solve)
+    trial.extract.side_effect = model_run.extract
+    monkeypatch.setattr(model_jobs, "extract", trial.extract)
+    [waiting] = queue.read(failed.job_id)
+    pending = waiting.pending_extraction
+    assert pending and not waiting.can_reextract
+    assert waiting.extractions == failed.extractions
+    with pytest.raises(ValueError):
+        queue.reextract(failed.job_id, request)
+    recovery = ExtractRequest.model_validate(
+        {**request.model_dump(), "interrupted_extraction_id": pending.extraction_id}
+    )
+    current = queue.reextract(failed.job_id, recovery)
+    assert current == queue.reextract(failed.job_id, recovery)
+    assert current.can_reextract and not current.pending_extraction
+    assert current.extractions[-1].interrupted and not current.frequencies_hz
+    assert current.extraction_id == pending.extraction_id
+    assert current.extractions[-1].started_at == pending.started_at
+    assert not list(queue.root.glob("extract-*.lock"))
+    trial.extract.assert_called_once()
+    done = queue.reextract(failed.job_id, _request(current))
+    assert done.frequencies_hz == [10.0, 20.0] and done.run_id == failed.run_id
+    assert done.extractions[:-1] == current.extractions
+    assert len(done.extractions) == 3 and trial.extract.call_count == 2
+    assert before == _files(queue.root / failed.job_id)
+    trial.solve.assert_called_once()
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty", "altered", "source"])
+def test_corrupt_evidence_cannot_release_pending_claim(
+    trial: _Trial, fault: str
+) -> None:
+    prior = trial.run()
+    trial.extract.side_effect = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        trial.queue.reextract(prior.job_id, _request(prior))
+    [ticket] = trial.queue.read(prior.job_id)
+    pending = ticket.pending_extraction
+    assert pending
+    root = trial.queue.root
+    lock = root / (pending.extraction_id + ".lock")
+    if fault == "missing":
+        lock.unlink()
+    elif fault == "empty":
+        lock.write_bytes(b"")
+    elif fault == "altered":
+        contents = lock.read_bytes()
+        lock.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    else:
+        (root / prior.job_id / "source.inp").write_bytes(b"changed")
+    data = _request(prior).model_dump()
+    with pytest.raises(ValidationError):
+        ExtractRequest.model_validate(dict(data, interrupted_extraction_id=None))
+    request = ExtractRequest.model_validate(
+        dict(data, interrupted_extraction_id=pending.extraction_id)
+    )
+    with pytest.raises(ValueError):
+        trial.queue.reextract(prior.job_id, request)
+    assert trial.queue._records(prior.job_id)[0] == ticket
+    assert trial.extract.call_count == 2
+    trial.solve.assert_called_once()

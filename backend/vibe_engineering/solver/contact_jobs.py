@@ -12,19 +12,32 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import jobs, model_run, r05
+from . import job_log, jobs, mesh_archive, model_run, r05
+from .archive_files import read as _read
 from .contact import Conditions, Frozen, build
 from .contact_geometry import Stack, inspect, read_stack
 from .contact_results import OUTPUTS, Results, extract
 from .job_summary import JobStatus, JobSummary
+from .model_extraction import (
+    Extraction,
+    ExtractionId,
+    MeshExtractRequest,
+    PendingExtraction,
+    TicketChanged,
+    check_history,
+)
 from .model_input import MAX_INPUT, Deck
 from .scheduler import LocalScheduler
 from .step_mesh import mesh_root
 from .step_topology import MAX_TOPOLOGY
 
+_write = mesh_archive.write
+_receipt = mesh_archive.receipt
+
 _lock = RLock()
 _active: set[Path] = set()
 _RUN_INPUT_MIB = 4
+_RECORD_LIMIT = 256 * 1024
 
 
 class Conflict(ValueError):
@@ -56,6 +69,13 @@ class Ticket(Frozen):
     contact_points: int | None = None
     iterations: int | None = None
 
+    extraction_id: ExtractionId | None = None
+    can_reextract: bool = False
+    extractions: list[Extraction] = Field(default_factory=list)
+    pending_extraction: PendingExtraction | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
     def identity(self) -> bytes:
         return self.model_dump_json(
             include={
@@ -72,23 +92,6 @@ class Ticket(Frozen):
         ).encode()
 
 
-def _read(path: Path, limit: int) -> bytes:
-    if not 0 < r05.check_path(path).st_size <= limit:
-        raise ValueError
-    with path.open("rb") as f:
-        data = f.read(limit + 1)
-    if len(data) > limit:
-        raise ValueError
-    return data
-
-
-def _write(path: Path, data: bytes) -> None:
-    with path.open("xb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-
-
 def _job_id(request_id: str) -> str:
     # 请求号只用于寻址，不进入路径。实际派发另有随机票据与运行号。
     return "job-" + sha256(request_id.encode()).hexdigest()[:32]
@@ -96,11 +99,9 @@ def _job_id(request_id: str) -> str:
 
 def _record(ticket: Ticket) -> bytes:
     raw = ticket.model_dump_json().encode()
+    if len(raw) + 32 > _RECORD_LIMIT:
+        raise ValueError("接触票据超出记录上限。")
     return sha256(raw).digest() + raw
-
-
-def _receipt(folder: Path) -> Path:
-    return folder.with_name("request-" + folder.name[4:] + ".bin")
 
 
 def _exists(folder: Path) -> bool:
@@ -112,10 +113,11 @@ def _exists(folder: Path) -> bool:
 
 
 def _load_record(path: Path, job_id: str) -> Ticket:
-    record = _read(path, 16384)
+    record = _read(path, _RECORD_LIMIT)
     if sha256(record[32:]).digest() != record[:32]:
         raise ValueError
     ticket = Ticket.model_validate_json(record[32:])
+    check_history(ticket)
     if (
         job_id != ticket.job_id
         or ticket.job_id != _job_id(ticket.request_id)
@@ -177,10 +179,10 @@ def _advance(folder: Path, previous: bytes, ticket: Ticket) -> bytes:
         r05.check_path(folder, directory=True)
         path = folder / "ticket.bin"
         if (
-            _read(path, 16384) != previous
+            _read(path, _RECORD_LIMIT) != previous
             or _ticket(folder).ticket_id != ticket.ticket_id
         ):
-            raise OSError("票据已更改")
+            raise TicketChanged("票据已更改")
         temp = folder / (uuid4().hex + ".tmp")
         _write(temp, record)
         temp.replace(path)
@@ -280,41 +282,90 @@ class ContactQueue:
             raise Conflict("冻结接触输入、网格或拓扑校验失败。") from exc
         return model, stack, deck
 
+    def _verify(self, ticket: Ticket) -> None:
+        mesh_archive.verify_run(
+            self.root / ticket.job_id, ticket, OUTPUTS, _RUN_INPUT_MIB * 1024**2
+        )
+        snapshot = self.root / ticket.model_id
+        r05.check_path(snapshot, directory=True)
+        if (
+            Frozen.model_validate_json(
+                _read(snapshot / "model.json", 16384)
+            ).model_dump()
+            != ticket.model_dump(include=set(Frozen.model_fields))
+            or r05.digest(snapshot / "mesh.inp") != ticket.mesh_sha256
+            or r05.digest(snapshot / "topology.json") != ticket.topology_sha256
+            or r05.digest(snapshot / "input.inp") != ticket.input_sha256
+        ):
+            raise ValueError
+
+    @staticmethod
+    def _clear(ticket: Ticket) -> None:
+        for key in Results.model_fields:
+            setattr(ticket, key, None)
+
     def _checked(self, ticket: Ticket) -> Ticket:
-        if ticket.status == "completed":
-            folder = self.root / ticket.job_id
-            run = folder / "run"
+        if (
+            ticket.status == "completed"
+            or ticket.can_reextract
+            or ticket.pending_extraction
+        ):
             try:
-                for p in (self.root, folder, run, self.root / ticket.model_id):
-                    r05.check_path(p, directory=True)
-                snapshot = self.root / ticket.model_id
-                if (
-                    not ticket.pid
-                    or not ticket.run_id
-                    or ticket.exit_code != 0
-                    or not ticket.finished_at
-                    or not ticket.started_at
-                    or any(getattr(ticket, key) is None for key in Results.model_fields)
-                    or Frozen.model_validate_json(
-                        _read(snapshot / "model.json", 16384)
-                    ).model_dump()
-                    != ticket.model_dump(include=set(Frozen.model_fields))
-                    or r05.digest(snapshot / "mesh.inp") != ticket.mesh_sha256
-                    or r05.digest(snapshot / "topology.json") != ticket.topology_sha256
-                    or r05.digest(snapshot / "input.inp") != ticket.input_sha256
-                    or r05.digest(run / "mod.inp") != ticket.input_sha256
-                    or _read(run / "started.json", 4096) != ticket.identity()
-                    or ticket.outputs_sha256
-                    != {n: r05.digest(run / n) for n in OUTPUTS}
+                self._verify(ticket)
+                if not ticket.finished_at or (
+                    ticket.status == "completed"
+                    and any(
+                        getattr(ticket, key) is None for key in Results.model_fields
+                    )
                 ):
                     raise ValueError
+                mesh_archive.check_claim(self.root / ticket.job_id, ticket)
             except (OSError, ValueError):
                 ticket.status = "incomplete"
+                ticket.can_reextract = False
+                ticket.pending_extraction = None
                 ticket.message = "本次运行身份、输入或原始输出校验失败。"
         if ticket.status != "completed":
-            for key in Results.model_fields:
-                setattr(ticket, key, None)
+            self._clear(ticket)
         return ticket
+
+    def _extract(self, ticket: Ticket, source: tuple[Frozen, Stack, Deck]) -> None:
+        def parse() -> None:
+            result = extract(self.root / ticket.job_id / "run", *source)
+            if not isinstance(result, Results):
+                raise TypeError
+            for key, value in result.model_dump().items():
+                setattr(ticket, key, value)
+
+        mesh_archive.extract_attempt(
+            ticket,
+            parse=parse,
+            verify=lambda: self._verify(ticket),
+            clear=lambda: self._clear(ticket),
+            success="已核对接触传力、位移场与支承反力，未采信。",
+            failure="接触输出、收敛、位移或反力平衡检查未通过。",
+        )
+
+    def reextract(self, job_id: str, request: MeshExtractRequest) -> Ticket:
+        def load() -> tuple[Ticket, bytes]:
+            records = self._records(job_id)
+            if not records:
+                raise LookupError
+            return records[0], _record(records[0])
+
+        def prepare(ticket: Ticket) -> tuple[Frozen, Stack, Deck]:
+            self._verify(ticket)
+            return self.frozen(ticket.model_id)
+
+        return mesh_archive.retry_archive(
+            request,
+            folder=self.root / job_id,
+            load=load,
+            prepare=prepare,
+            advance=_advance,
+            extract=self._extract,
+            checked=self._checked,
+        )
 
     def _records(self, job_id: str | None) -> list[Ticket]:
         with _lock:
@@ -330,6 +381,17 @@ class ContactQueue:
             else:
                 tickets = _history(self.root)
         return sorted(tickets, key=lambda t: t.submitted_at, reverse=True)
+
+    def archived_log(self, job_id: str) -> job_log.Archive:
+        records = self._records(job_id=job_id)
+        if not records:
+            raise LookupError
+        ticket = records[0]
+        return job_log.archive(
+            self.root / ticket.job_id,
+            ticket,
+            frozen=self.root / ticket.model_id / "input.inp",
+        )
 
     def summaries(self) -> list[JobSummary]:
         return [JobSummary.model_validate(t) for t in self._records(None)]
@@ -445,23 +507,23 @@ class ContactQueue:
                         f"CalculiX 退出码 {ticket.exit_code}，请检查接触和日志。"
                     )
                 else:
-                    result = extract(run, model, stack, deck)
-                    for key, value in result.model_dump().items():
-                        setattr(ticket, key, value)
-                    ticket.status = "completed"
-                    ticket.message = "已核对接触传力、位移场与支承反力，未采信。"
+                    self._verify(ticket)
+                    ticket.message = "接触作业原始输出摘要已固定，正在提取。"
+                    previous = _advance(folder, previous, ticket)
+                    self._extract(ticket, (model, stack, deck))
             except subprocess.TimeoutExpired:
                 ticket.status = "failed"
                 ticket.message = "超出单次求解时限，已终止本次求解。"
             except (OSError, ValueError, ArithmeticError, LookupError):
                 if ticket.exit_code == 0:
                     ticket.status = "incomplete"
-                    ticket.message = "接触输出、收敛、位移或反力平衡检查未通过。"
+                    ticket.message = "接触运行身份、冻结输入或归档输出不完整。"
+                    self._clear(ticket)
                 else:
                     ticket.status = "unknown" if ticket.run_id else "failed"
                     ticket.message = "请检查本次冻结输入、执行状态与本机环境。"
             ticket.finished_at = jobs._now()
-            _advance(folder, previous, self._checked(ticket))
+            _advance(folder, previous, ticket)
         except (ValueError, OSError):
             logging.getLogger(__name__).error(
                 "接触票据 %s 登记失败，需复核执行状态。", ticket.job_id

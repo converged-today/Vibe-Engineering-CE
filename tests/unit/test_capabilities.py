@@ -53,12 +53,14 @@ def test_features_require_all_dependencies(gmsh: bool, solver: bool) -> None:
         "model-reports",
         "model-extraction",
         "deck-summaries",
+        "deck-extraction",
         "scheduler",
         "scheduler-resources",
         "job-cancel",
+        "job-logs",
     ):
         assert catalog.features[name].available is solver
-    for name in ("contact", "mechanics-v4", "job-summaries"):
+    for name in ("contact", "mechanics-v4", "job-summaries", "mesh-extraction"):
         assert catalog.features[name].available is (gmsh and solver)
     headers = catalog.legacy_headers()
     assert ("X-VE-Replay-Sources" in headers) is gmsh

@@ -23,7 +23,13 @@ from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.step_mesh import DamagedMesh
 
 from .contact import contact_json
-from .tickets import _no_query, _request_id, register_cancel
+from .tickets import (
+    _no_query,
+    _request_id,
+    register_cancel,
+    register_log_pages,
+    register_mesh_extraction,
+)
 
 
 async def _body(request: Request) -> dict[str, object]:
@@ -105,7 +111,9 @@ def mechanics_router(
     )
     queue = MechanicsQueue(workspace, solver, kind)
     queue.scheduler = scheduler
+    register_log_pages(router, "/jobs", queue.archived_log)
     register_cancel(router, "/jobs", queue.cancel, Ticket)
+    register_mesh_extraction(router, queue.reextract, Ticket)
 
     async def settings_body(request: Request) -> dict[str, object]:
         # 连接器和逐体材料可包含多条曲线、显示单位等，沿用连接器接口的上限。

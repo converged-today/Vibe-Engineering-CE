@@ -171,7 +171,12 @@ def create_app(
         if personal and request.headers.get("x-ve-workspace", project) != project:
             return JSONResponse({"detail": "本机工作区已切换。"}, status_code=409)
         if (
-            path == "/api/personal/jobs"
+            (
+                path == "/api/personal/jobs"
+                or (
+                    path.startswith("/api/personal/jobs/") and path.endswith("/extract")
+                )
+            )
             and request.method == "POST"
             and deck_sha
             and request.headers.get("x-ve-deck", deck_sha) != deck_sha

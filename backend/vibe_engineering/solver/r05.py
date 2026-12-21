@@ -4,6 +4,7 @@ import math
 import os
 import stat
 import subprocess
+import sys
 from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -32,6 +33,8 @@ def _fits_ccx(run: Path) -> bool:
 def _short_name(path: Path) -> Path:
     import ctypes
 
+    if sys.platform != "win32":
+        raise RunPathTooLong
     buffer = ctypes.create_unicode_buffer(32768)
     size = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
     if not 0 < size < len(buffer):
@@ -209,6 +212,10 @@ def log_tail(folder: Path, expected: str) -> str:
     return raw[-LOG_TAIL_BYTES:].decode("utf-8", errors="replace")
 
 
+class ExtractionError(ValueError):
+    """可写入票据的阶段诊断，不携带路径或原文。"""
+
+
 def extract(folder: Path, expected: str) -> tuple[list[float], dict[str, str]]:
     run = folder / "run"
     check_path(folder, directory=True)
@@ -223,21 +230,30 @@ def extract(folder: Path, expected: str) -> tuple[list[float], dict[str, str]]:
         or b"Job finished" not in log
         or b"*ERROR" in log.upper()
     ):
-        raise ValueError
-    values = _frequencies(outputs["R05.dat"])
-    _check_fields(outputs["R05.frd"], values, deck)
+        raise ExtractionError("R05 求解日志版本、分析类型或完成状态不符。")
+    try:
+        values = _frequencies(outputs["R05.dat"])
+    except (ValueError, ArithmeticError, LookupError) as exc:
+        raise ExtractionError("R05 DAT 六阶频率表校验失败。") from exc
+    try:
+        _check_fields(outputs["R05.frd"], values, deck)
+    except (ValueError, ArithmeticError, LookupError) as exc:
+        raise ExtractionError("R05 FRD 振型、节点或约束校验失败。") from exc
     return values, {key: sha256(data).hexdigest() for key, data in outputs.items()}
+
+
+def output_digests(folder: Path, expected: str) -> dict[str, str]:
+    """解析前独立固定同一次求解的原始文件，缺件或超限时不生成清单。"""
+    run = folder / "run"
+    check_path(folder.parent, directory=True)
+    check_path(folder, directory=True)
+    check_path(run, directory=True)
+    read_input(folder / "R05.inp", expected)
+    read_input(run / "R05.inp", expected)
+    return {name: sha256(_output(run / name)).hexdigest() for name in OUTPUTS}
 
 
 def verify(folder: Path, expected: str, outputs: dict[str, str]) -> None:
     """重开只认登记的同一次输入和产物，禁止用同名文件或历史值兜底。"""
-    run = folder / "run"
-    check_path(folder, directory=True)
-    check_path(run, directory=True)
-    if (
-        expected not in INPUTS
-        or digest(folder / "R05.inp") != expected
-        or digest(run / "R05.inp") != expected
-        or outputs != {name: digest(run / name) for name in OUTPUTS}
-    ):
+    if outputs != output_digests(folder, expected):
         raise ValueError

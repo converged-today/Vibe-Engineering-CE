@@ -12,15 +12,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from vibe_engineering.api.job_request import read_job_body, workspace_command
-from vibe_engineering.solver import r05
+from vibe_engineering.solver.job_log import Archive, Page
 from vibe_engineering.solver.job_summary import TicketSummary
 from vibe_engineering.solver.jobs import (
     CancelConflict,
     CancelRequest,
+    ExtractRequest,
     Queue,
     RequestReused,
     Ticket,
 )
+from vibe_engineering.solver.model_extraction import MeshExtractRequest, TicketChanged
 from vibe_engineering.solver.scheduler import LocalScheduler
 
 
@@ -53,6 +55,54 @@ async def _cancel_request(request: Request) -> CancelRequest:
     except ValueError:
         pass
     raise HTTPException(422, "撤销仅接受票据号、请求号与输入摘要。")
+
+
+def register_log_pages(
+    router: APIRouter,
+    path: str,
+    load: Callable[[str], Archive],
+) -> None:
+    @router.get(path + "/{job_id}/log/pages/{page}")
+    def log_page(job_id: str, page: str) -> Page:
+        if not re.fullmatch(r"latest|[1-9][0-9]{0,5}", page):
+            raise HTTPException(422, "请指定从 1 开始的日志页码或 latest。")
+        try:
+            return load(job_id).page(None if page == "latest" else int(page))
+        except LookupError as exc:
+            raise HTTPException(404, "未找到该作业或日志页。") from exc
+        except (ValueError, OSError) as exc:
+            raise HTTPException(409, "运行尚未结束或原始输入、日志无法核实。") from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(503, "无法读取本机作业票据。") from exc
+
+
+def register_mesh_extraction(
+    router: APIRouter,
+    reextract: Callable[[str, MeshExtractRequest], BaseModel],
+    ticket_type: type[BaseModel],
+) -> None:
+    @router.post("/jobs/{job_id}/extract", response_model=ticket_type)
+    def extract_job(
+        job_id: str, payload: Annotated[dict[str, object], Depends(workspace_command)]
+    ) -> BaseModel:
+        try:
+            request = MeshExtractRequest.model_validate(payload)
+        except ValueError as exc:
+            raise HTTPException(
+                422, "请核对原票据、运行、冻结模型、网格与失败提取号。"
+            ) from exc
+        try:
+            return reextract(job_id, request)
+        except LookupError as exc:
+            raise HTTPException(404, "找不到该作业。") from exc
+        except (ValueError, TicketChanged) as exc:
+            raise HTTPException(
+                409, "提取号、原运行或冻结输入输出无法核实，请刷新作业。"
+            ) from exc
+        except OSError as exc:
+            raise HTTPException(
+                503, "本机作业提取记录无法读写，请核对原票据。"
+            ) from exc
 
 
 def register_cancel(
@@ -101,7 +151,27 @@ def ticket_router(
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = Queue(workspace, solver, deck)
     queue.scheduler = scheduler
+    register_log_pages(router, "/jobs", queue.archived_log)
     register_cancel(router, "/jobs", queue.cancel, Ticket)
+
+    @router.post("/jobs/{job_id}/extract")
+    def reextract(
+        job_id: str, payload: Annotated[dict[str, object], Depends(workspace_command)]
+    ) -> Ticket:
+        try:
+            request = ExtractRequest.model_validate(payload)
+        except ValueError as exc:
+            raise HTTPException(
+                422, "请核对原票据、请求、运行、输入和失败提取号。"
+            ) from exc
+        try:
+            return queue.reextract(job_id, request)
+        except LookupError as exc:
+            raise HTTPException(404, "找不到该作业。") from exc
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (OSError, sqlite3.Error) as exc:
+            raise HTTPException(503, "无法核对或更新本次提取记录。") from exc
 
     @router.post("/jobs")
     def submit(request_id: Annotated[str, Depends(_request_id)]) -> Ticket:
@@ -132,9 +202,8 @@ def ticket_router(
         if job.status != "completed" or job.run_id is None:
             raise HTTPException(409, "仅可读取已通过完整性校验的成功运行日志。")
         try:
-            text = r05.log_tail(queue.folder(job), job.outputs_sha256["ccx.log"])
-        except (ValueError, OSError) as exc:
+            return queue.archived_log(job_id).tail()
+        except (LookupError, ValueError, OSError, sqlite3.Error) as exc:
             raise HTTPException(409, "本次求解日志缺失或摘要不符。") from exc
-        return {"job_id": job.job_id, "run_id": job.run_id, "text": text}
 
     return router

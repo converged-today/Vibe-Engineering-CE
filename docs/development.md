@@ -22,9 +22,27 @@
 - 排队项可上移、置顶或确认撤销。暂停和降限不打断已领取的作业。重启恢复默认设置，旧票据不重派。对 `/api/personal/scheduler` 执行 PATCH 或向其 `/priority` 子路径 POST 时，须带工作区头和 GET 返回的最新 `token`。演示队列单独运行。
 - 在 `/api/personal/` 下，R05、自带 INP、力学与接触分别用 `job-summaries`、`model-job-summaries`、`{kind}/job-summaries` 查询执行状态。撤销排队时向原票据详情路径追加 `/cancel`，POST 提交 `ticket_id`、`request_id` 和 `input_sha256`。显示结果前复核详情和原始输出。
 - 「本机作业 → 打开 INP」检查后可勾选报告项。静力位移和反力共用一次求解，模态可选频率。先向 `models/{model_id}/report-plan` 预览，用户确认后带计划摘要和请求号提交到 `report-jobs`。在作业行点「报告项」单独撤销，最后一项仅在未领取时可撤销。报告项只读，未采信。
-- 自带 INP 求解正常退出但解析失败时，在「监控 → 重新提取」确认。向 `model-jobs/{job_id}/extract` 提交原票据、请求、模型、运行、两份输入摘要及失败提取号。重送同号只核对回执。原文件缺失、身份不符或上次提取中断待核实时禁止重试。
+- 求解正常退出且原件完整，但结果解析失败时，在「监控 → 重新提取」确认。只重读原运行，不重算或自动采信。已处理的失败号重送只查回执。原件缺失、身份不符或提取中断待核实时禁止重试。
 - 设计正式版 V、试验方案 T、设计记录、冻结输入与运行分开追踪。查看方案不改变装配采用。图树表共用对象标识。缺少原始场或身份不匹配时拒显。
 - 示例队列只用于演练。真实作业由已配置的本机服务派发，须先预检、冻结并确认。重送复用请求号，主动重算换新号。按票据、运行和输入输出摘要查证。重开、恢复和只读回看不得触发计算。
+
+### 归档日志与重提取 · 第 05、09 章
+
+在「监控 → 求解日志」展开已结束作业的日志。服务声明 `job-logs` 时，向下表详情路径追加 `/log/pages/latest` 或 `/log/pages/1` 发起 GET。每页 50 行，按页筛选和查找。首错位置和同文次数按整份 `ccx.log` 统计，行号从 1 开始，字节偏移从 0 开始。日志级别不改变求解终态。
+
+每次读取核对原运行、冻结输入、求解文件与日志摘要。失败或缺少结果文件时，独立的 `log_sha256` 只用于诊断。未登记摘要的旧日志不补录。
+
+向原作业详情路径追加 `/extract`，用 POST 提交 `X-VE-Workspace` 头和原票据中的 `ticket_id`、`request_id`、`run_id`、`input_sha256`、`extraction_id`。下表路径均相对 `/api/personal/`。
+
+| 作业 | 详情路径 | 额外字段 |
+| --- | --- | --- |
+| R05 八孔模态 | `jobs/{job_id}` | 无 |
+| 自带 INP | `model-jobs/{job_id}` | `model_id`、`normalized_sha256` |
+| 双体接触与八类力学 | `{kind}/jobs/{job_id}` | `model_id`、`mesh_id`、`candidate_sha256` |
+
+若重提取已领取但没有完成记录，在「监控 → 核实中断」确认。向同一接口提交原失败号，另带 `interrupted_extraction_id`，值取自 `pending_extraction.extraction_id`。服务核对本机文件锁、领取凭据、冻结输入和归档输出。仍在提取或证据不全时保留原状。确认中断只补记一次未完成尝试，需另行确认「重新提取」才会按新失败号读取。
+
+隔离回归可执行 `uv run --locked pytest -q tests/unit/test_{model,r05,contact,mechanics}_extraction.py`。
 
 ## 增量保存与变更查询
 
@@ -54,12 +72,12 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{session,project-catalog,project-library,job-summaries,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs --workers=1
+npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs --workers=1
 cd ..
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )

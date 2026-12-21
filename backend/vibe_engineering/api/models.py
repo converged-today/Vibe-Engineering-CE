@@ -24,7 +24,7 @@ from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.surface_support import SurfaceInput, support_deck
 
 from .job_request import workspace_command
-from .tickets import _no_query, _request_id, register_cancel
+from .tickets import _no_query, _request_id, register_cancel, register_log_pages
 
 _Payload = Annotated[dict[str, object], Depends(workspace_command)]
 
@@ -114,6 +114,7 @@ def model_router(
     router = APIRouter(prefix="/api/personal", dependencies=[Depends(_no_query)])
     queue = ModelQueue(workspace, solver)
     queue.scheduler = scheduler
+    register_log_pages(router, "/model-jobs", queue.archived_log)
     register_cancel(router, "/model-jobs", queue.cancel, ModelTicket)
 
     @router.post("/models", response_model_exclude_none=True)

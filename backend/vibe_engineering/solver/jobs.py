@@ -1,6 +1,7 @@
 """R05 单工况的本机队列。每个工作区、每个请求最多派发一次。"""
 
 import logging
+import math
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -16,9 +17,21 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import r05
+from . import job_log, r05
 from .job_summary import JobStatus, TicketSummary
+from .model_extraction import (
+    DeckExtractRequest,
+    Extraction,
+    ExtractionId,
+    PendingExtraction,
+    TicketChanged,
+    check_history,
+    record,
+    retry,
+)
 from .scheduler import DispatchKey, LocalScheduler, Resources
+
+ExtractRequest = DeckExtractRequest
 
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="r05")
 _dispatch = RLock()
@@ -163,6 +176,16 @@ class Ticket(BaseModel):
     frequencies_hz: list[float] = Field(default_factory=list)
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
 
+    log_sha256: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda v: v is None
+    )
+    extraction_id: ExtractionId | None = None
+    can_reextract: bool = False
+    extractions: list[Extraction] = Field(default_factory=list)
+    pending_extraction: PendingExtraction | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
     def identity(self) -> bytes:
         # 本次实际启动的身份随原始产物保存。相同输入重算也不能互换整个目录。
         return self.model_dump_json(
@@ -198,6 +221,7 @@ def _load(row: sqlite3.Row) -> Ticket:
         or ticket.solver_sha256 != r05.SOLVER_SHA256
     ):
         raise OSError("票据身份不一致")
+    check_history(ticket)
     return ticket
 
 
@@ -263,22 +287,51 @@ class Queue:
             ticket.message = "原执行状态待核实，未重复启动。"
         return ticket
 
+    def _run_files(self, ticket: Ticket) -> dict[str, str]:
+        folder = self.folder(ticket)
+        outputs = r05.output_digests(folder, ticket.input_sha256)
+        if (
+            not ticket.run_id
+            or not ticket.pid
+            or ticket.pid <= 0
+            or ticket.exit_code != 0
+            or r05.digest(folder / "run" / "started.json")
+            != sha256(ticket.identity()).hexdigest()
+        ):
+            raise ValueError("运行身份或退出状态不匹配。")
+        return outputs
+
+    @staticmethod
+    def _six_modes(values: list[float]) -> bool:
+        return (
+            len(values) == r05.MODES
+            and all(math.isfinite(v) and v > 0 for v in values)
+            and values == sorted(values)
+        )
+
     def _checked(self, ticket: Ticket) -> Ticket:
-        if ticket.status == "completed":
-            folder = self.folder(ticket)
+        if (
+            ticket.status == "completed"
+            or ticket.can_reextract
+            or ticket.pending_extraction
+        ):
             try:
-                r05.verify(folder, ticket.input_sha256, ticket.outputs_sha256)
-                marker = folder / "run" / "started.json"
-                if (
-                    not ticket.run_id
-                    or not ticket.pid
-                    or ticket.exit_code != 0
-                    or len(ticket.frequencies_hz) != r05.MODES
-                    or r05.digest(marker) != sha256(ticket.identity()).hexdigest()
+                if ticket.extractions and (
+                    not ticket.started_at or not ticket.finished_at
                 ):
                     raise ValueError
+                if self._run_files(ticket) != ticket.outputs_sha256:
+                    raise ValueError
+                if ticket.status == "completed" and not self._six_modes(
+                    ticket.frequencies_hz
+                ):
+                    raise ValueError
+                if ticket.input_sha256 != self.snapshot:
+                    ticket.can_reextract = False
             except (OSError, ValueError):
                 ticket.status = "incomplete"
+                ticket.can_reextract = False
+                ticket.pending_extraction = None
                 ticket.message = "运行身份、输入或原始输出校验失败，请核对该次运行。"
         if ticket.status != "completed":
             ticket.frequencies_hz = []
@@ -307,6 +360,20 @@ class Queue:
                     rows = db.execute("SELECT * FROM tickets ORDER BY rowid DESC")
                 tickets = [self._current(row) for row in rows]
         return tickets
+
+    def archived_log(self, job_id: str) -> job_log.Archive:
+        records = self._records(job_id=job_id)
+        if not records:
+            raise LookupError
+        ticket = records[0]
+        folder = self.folder(ticket)
+        return job_log.archive(
+            folder,
+            ticket,
+            frozen=folder / "R05.inp",
+            deck=True,
+            diagnostic=ticket.log_sha256,
+        )
 
     def summaries(self) -> list[TicketSummary]:
         return [TicketSummary.model_validate(ticket) for ticket in self._records()]
@@ -414,8 +481,71 @@ class Queue:
                 ),
             )
             if updated.rowcount != 1:
-                raise OSError("原票据缺失或已变更")
+                raise TicketChanged("原票据缺失或已变更")
         return raw
+
+    def _extract(self, ticket: Ticket, folder: Path) -> None:
+        started = _now()
+        ticket.status = "incomplete"
+        ticket.can_reextract = False
+        ticket.frequencies_hz = []
+        try:
+            values, digests = r05.extract(folder, ticket.input_sha256)
+        except (OSError, ValueError, ArithmeticError, LookupError, RuntimeError) as exc:
+            ticket.can_reextract = True
+            ticket.message = (
+                str(exc)
+                if isinstance(exc, r05.ExtractionError)
+                else "R05 日志、六阶频率或振型解析失败。"
+            )
+        else:
+            if digests == ticket.outputs_sha256 and self._six_modes(values):
+                ticket.frequencies_hz = values
+                ticket.status = "completed"
+                ticket.message = "六阶频率与振型已校验，未采信。"
+            else:
+                ticket.message = "提取结果与原始输出或六阶工况不一致。"
+        # 不用提取期间变化的文件更新原始摘要。
+        try:
+            if self._run_files(ticket) != ticket.outputs_sha256:
+                raise ValueError
+        except (OSError, ValueError):
+            ticket.status = "incomplete"
+            ticket.can_reextract = False
+            ticket.frequencies_hz = []
+            ticket.message = "提取期间运行身份、冻结输入或原始输出发生变化。"
+        record(ticket, started)
+
+    def reextract(self, job_id: str, request: ExtractRequest) -> Ticket:
+        def load() -> tuple[Ticket, bytes]:
+            if not self.root.exists():
+                raise LookupError
+            with _dispatch, self._db() as db:
+                row = db.execute(
+                    "SELECT * FROM tickets WHERE job_id=?", (job_id,)
+                ).fetchone()
+                if not row:
+                    raise LookupError
+                return _load(row), row["record"]
+
+        def prepare(ticket: Ticket) -> Path:
+            if (
+                ticket.input_sha256 != self.snapshot
+                or not ticket.started_at
+                or self._run_files(ticket) != ticket.outputs_sha256
+            ):
+                raise ValueError
+            return self.folder(ticket)
+
+        return retry(
+            request,
+            root=self.root,
+            load=load,
+            prepare=prepare,
+            save=self._save,
+            extract=self._extract,
+            checked=self._checked,
+        )
 
     def _execute(self, ticket: Ticket) -> None:
         folder = self.folder(ticket)
@@ -446,12 +576,10 @@ class Queue:
                         f"CalculiX 退出码 {ticket.exit_code}，请查看本次日志。"
                     )
                 else:
-                    ticket.frequencies_hz, ticket.outputs_sha256 = r05.extract(
-                        folder, ticket.input_sha256
-                    )
-                    ticket.status = "completed"
-                    ticket.message = "六阶频率与振型已校验，未采信。"
-                    self._checked(ticket)
+                    ticket.outputs_sha256 = self._run_files(ticket)
+                    ticket.message = "R05 原始输出摘要已固定，正在提取。"
+                    previous = self._save(ticket, previous)
+                    self._extract(ticket, folder)
             except r05.RunPathTooLong:
                 ticket.status = "failed"
                 ticket.message = (
@@ -461,6 +589,8 @@ class Queue:
                 if ticket.exit_code == 0:
                     ticket.status = "incomplete"
                     ticket.message = "求解已退出，输入、日志或六阶输出不完整。"
+                    ticket.can_reextract = False
+                    record(ticket, _now())
                 elif ticket.run_id:
                     ticket.status = "unknown"
                     ticket.message = "已启动，无法核实执行结果。"
@@ -468,6 +598,7 @@ class Queue:
                     ticket.status = "failed"
                     ticket.message = "未启动，请核对求解程序、冻结输入和工作目录。"
             ticket.finished_at = _now()
+            ticket.log_sha256 = job_log.capture(folder, ticket, deck=True)
             self._save(ticket, previous)
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).error(

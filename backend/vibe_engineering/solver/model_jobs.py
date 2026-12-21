@@ -13,14 +13,17 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import jobs, model_paths, r05
+from . import job_log, jobs, model_paths, r05
 from .job_summary import JobStatus, ModelJobSummary
 from .model_extraction import (
     Extraction,
     ExtractionId,
     ExtractRequest,
+    PendingExtraction,
+    TicketChanged,
     check_history,
     record,
+    retry,
 )
 from .model_input import MAX_INPUT, Analysis, Deck, parse_model
 from .model_run import ExtractionError, extract, output_digests, solve
@@ -29,12 +32,7 @@ from .scheduler import LocalScheduler
 __all__ = ["ExtractRequest", "FrozenModel", "ModelQueue", "ModelTicket"]
 
 _lock = RLock()
-_retry_lock = RLock()
 _active: set[Path] = set()
-
-
-class _TicketChanged(OSError):
-    pass
 
 
 class FrozenModel(BaseModel):
@@ -90,9 +88,15 @@ class ModelTicket(FrozenModel):
     max_displacement: float | None = None
     reaction_force: list[float] = Field(default_factory=list)
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
+    log_sha256: str | None = Field(
+        default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda v: v is None
+    )
     extraction_id: ExtractionId | None = None
     can_reextract: bool = False
     extractions: list[Extraction] = Field(default_factory=list)
+    pending_extraction: PendingExtraction | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     def identity(self) -> bytes:
         return self.model_dump_json(
@@ -248,13 +252,21 @@ class ModelQueue:
         return output_digests(folder)
 
     def _checked(self, ticket: ModelTicket) -> ModelTicket:
-        if ticket.status == "completed" or ticket.can_reextract:
+        if (
+            ticket.status == "completed"
+            or ticket.can_reextract
+            or ticket.pending_extraction
+        ):
             try:
                 if ticket.extractions and not ticket.finished_at:
                     raise ValueError
                 if self._run_files(ticket) != ticket.outputs_sha256:
                     raise ValueError
-                if ticket.can_reextract or ticket.report_plan_sha256:
+                if (
+                    ticket.can_reextract
+                    or ticket.pending_extraction
+                    or ticket.report_plan_sha256
+                ):
                     self._verified_inputs(ticket)
                 if ticket.status == "completed" and (
                     len(ticket.frequencies_hz) != ticket.modes
@@ -265,6 +277,7 @@ class ModelQueue:
             except (OSError, ValueError, ArithmeticError, LookupError):
                 ticket.status = "incomplete"
                 ticket.can_reextract = False
+                ticket.pending_extraction = None
                 ticket.message = "本次运行身份、输入或原始输出校验失败。"
         if ticket.status != "completed":
             ticket.frequencies_hz = []
@@ -290,6 +303,20 @@ class ModelQueue:
                         if ticket.report_plan_sha256:
                             ticket.canceled_targets = model_paths.canceled(db, ticket)
         return tickets
+
+    def archived_log(self, job_id: str) -> job_log.Archive:
+        records = self._records(job_id=job_id)
+        if not records:
+            raise LookupError
+        ticket = records[0]
+        folder = self._folder(ticket)
+        return job_log.archive(
+            folder,
+            ticket,
+            frozen=folder / "source.inp",
+            normalized=ticket.normalized_sha256,
+            diagnostic=ticket.log_sha256,
+        )
 
     def summaries(self) -> list[ModelJobSummary]:
         return [ModelJobSummary.model_validate(t) for t in self._records(None)]
@@ -457,7 +484,7 @@ class ModelQueue:
                 ),
             )
             if result.rowcount != 1:
-                raise _TicketChanged("原票据缺失或已变更")
+                raise TicketChanged("原票据缺失或已变更")
         return raw
 
     def _verified_inputs(self, ticket: ModelTicket) -> tuple[Deck, bytes]:
@@ -526,9 +553,7 @@ class ModelQueue:
         record(ticket, started)
 
     def reextract(self, job_id: str, request: ExtractRequest) -> ModelTicket:
-        # 同进程的重复点击等候原回执，跨进程通过持久化原字节的条件更新领取。
-        # 提取期间不持有 SQLite 写锁，读取器不会进入求解器或创建运行目录。
-        with _retry_lock:
+        def load() -> tuple[ModelTicket, bytes]:
             if not self.root.exists():
                 raise LookupError
             with _lock, self._db() as db:
@@ -537,35 +562,23 @@ class ModelQueue:
                 ).fetchone()
                 if not row:
                     raise LookupError
-                ticket = _load(row)
-                original = row["record"]
-            replay = request.is_replay(ticket)
-            try:
-                deck, _ = self._verified_inputs(ticket)
-                if (
-                    not ticket.finished_at
-                    or self._run_files(ticket) != ticket.outputs_sha256
-                ):
-                    raise ValueError
-            except (OSError, ValueError, ArithmeticError, LookupError) as exc:
-                raise ValueError(
-                    "运行身份、冻结输入或原始产物不完整，拒绝重新提取。"
-                ) from exc
-            if replay:
-                return self._checked(ticket)
-            ticket.can_reextract = False
-            ticket.message = "已领取重新提取，未完成时请核对原票据。"
-            try:
-                claim = self._save(ticket, original)
-            except _TicketChanged:
-                # 其他进程可能在核验文件时先完成了领取。只回查，绝不再次尝试。
-                records = self._records(job_id)
-                if records and request.is_replay(records[0]):
-                    return self._checked(records[0])
-                raise
-            self._extract(ticket, deck)
-            self._save(ticket, claim)
-            return ticket
+                return _load(row), row["record"]
+
+        def prepare(ticket: ModelTicket) -> Deck:
+            deck, _ = self._verified_inputs(ticket)
+            if self._run_files(ticket) != ticket.outputs_sha256:
+                raise ValueError
+            return deck
+
+        return retry(
+            request,
+            root=self.root,
+            load=load,
+            prepare=prepare,
+            save=self._save,
+            extract=self._extract,
+            checked=self._checked,
+        )
 
     def _execute(self, ticket: ModelTicket) -> None:
         folder = self._folder(ticket)
@@ -619,6 +632,7 @@ class ModelQueue:
                     ticket.status = "failed"
                     ticket.message = "未启动，请核对模型、工作目录及求解程序。"
             ticket.finished_at = jobs._now()
+            ticket.log_sha256 = job_log.capture(folder, ticket, deck=False)
             self._save(ticket, previous)
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).error(

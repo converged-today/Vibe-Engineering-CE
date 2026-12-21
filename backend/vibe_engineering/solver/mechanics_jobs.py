@@ -16,9 +16,17 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import jobs, model_run, r05, step_mesh
-from .contact_jobs import _read, _receipt, _write
+from . import job_log, jobs, mesh_archive, model_run, r05, step_mesh
+from .archive_files import read as _read
 from .job_summary import JobStatus, JobSummary
+from .model_extraction import (
+    Extraction,
+    ExtractionId,
+    MeshExtractRequest,
+    PendingExtraction,
+    TicketChanged,
+    check_history,
+)
 from .model_input import MAX_INPUT, Deck, InvalidModel
 from .scheduler import LocalScheduler
 from .step_mesh import MeshSummary
@@ -60,6 +68,10 @@ _MODEL_PATTERN = "^(" + "|".join(KINDS) + ")-[a-f0-9]{64}$"
 _MODEL_LIMIT = 1024**2
 _RECORD_LIMIT = 2 * _MODEL_LIMIT
 _DECK_LIMIT = 8 * 1024**2
+
+_write = mesh_archive.write
+_receipt = mesh_archive.receipt
+
 _lock = RLock()
 _active: set[Path] = set()
 
@@ -140,6 +152,13 @@ class Ticket(BaseModel):
     outputs_sha256: dict[str, Digest] = Field(default_factory=dict)
     results: dict[str, object] | None = None
 
+    extraction_id: ExtractionId | None = None
+    can_reextract: bool = False
+    extractions: list[Extraction] = Field(default_factory=list)
+    pending_extraction: PendingExtraction | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
     def identity(self) -> bytes:
         return self.model_dump_json(
             include={
@@ -160,7 +179,13 @@ class Ticket(BaseModel):
         ).encode()
 
     def record(self) -> bytes:
-        raw = self.model_dump_json().encode()
+        # 旧成功票据的 finished.sha256 绑定原 JSON。不得为它补写新字段。
+        exclude = (
+            None
+            if self.extractions
+            else {"extraction_id", "can_reextract", "extractions"}
+        )
+        raw = self.model_dump_json(exclude=exclude).encode()
         if len(raw) + 32 > _RECORD_LIMIT:
             raise ValueError("票据超出记录上限。")
         return sha256(raw).digest() + raw
@@ -181,7 +206,11 @@ def _advance(folder: Path, previous: bytes, ticket: Ticket) -> bytes:
         r05.check_path(folder, directory=True)
         path = folder / "ticket.bin"
         if _read(path, _RECORD_LIMIT) != previous:
-            raise OSError("票据已更改。")
+            raise TicketChanged("票据已更改。")
+        if ticket.status == "completed":
+            run = folder / "run"
+            r05.check_path(run, directory=True)
+            _write(run / "finished.sha256", record[:32])
         temp = folder / (uuid4().hex + ".tmp")
         _write(temp, record)
         temp.replace(path)
@@ -459,6 +488,7 @@ class MechanicsQueue:
         if sha256(data[32:]).digest() != data[:32]:
             raise ValueError
         ticket = Ticket.model_validate_json(data[32:])
+        check_history(ticket)
         if (
             ticket.kind != self.kind
             or ticket.job_id != job_id
@@ -521,44 +551,89 @@ class MechanicsQueue:
                     )
         return sorted(tickets, key=lambda t: t.submitted_at, reverse=True)
 
+    def _verify(self, ticket: Ticket) -> None:
+        folder = self.root / ticket.job_id
+        mesh_archive.verify_run(folder, ticket, self.outputs, _DECK_LIMIT)
+        if self._snapshot(ticket.model_id)[0].model_dump(mode="json") != ticket.model:
+            raise ValueError
+        if ticket.status != "completed" and os.path.lexists(
+            folder / "run" / "finished.sha256"
+        ):
+            raise ValueError("运行已有完成标记，请核对原票据。")
+
     def _checked(self, ticket: Ticket) -> Ticket:
-        if ticket.status == "completed":
+        if (
+            ticket.status == "completed"
+            or ticket.can_reextract
+            or ticket.pending_extraction
+        ):
             folder = self.root / ticket.job_id
-            run = folder / "run"
             try:
-                for path in (self.root, folder, run):
-                    r05.check_path(path, directory=True)
-                if (
-                    not ticket.run_id
-                    or not ticket.started_at
-                    or not ticket.finished_at
-                    or not ticket.pid
-                    or ticket.exit_code != 0
-                    or ticket.results is None
+                self._verify(ticket)
+                if not ticket.finished_at:
+                    raise ValueError
+                if ticket.status == "completed" and (
+                    ticket.results is None
                     or (
                         self.kind == "statics"
                         and ticket.results.get("frd_sha256")
                         != ticket.outputs_sha256.get("mod.frd")
                     )
-                    or self._snapshot(ticket.model_id)[0].model_dump(mode="json")
-                    != ticket.model
-                    or _read(run / "started.json", 4096) != ticket.identity()
-                    or sha256(_read(run / "mod.inp", _DECK_LIMIT)).hexdigest()
-                    != ticket.input_sha256
-                    or ticket.outputs_sha256
-                    != {
-                        name: sha256(_read(run / name, limit * 1024**2)).hexdigest()
-                        for name, limit in self.outputs.items()
-                    }
-                    or _read(run / "finished.sha256", 32) != ticket.record()[:32]
+                    or _read(folder / "run" / "finished.sha256", 32)
+                    != ticket.record()[:32]
                 ):
                     raise ValueError
+                mesh_archive.check_claim(folder, ticket)
             except (OSError, ValueError, LookupError):
                 ticket.status = "incomplete"
+                ticket.can_reextract = False
+                ticket.pending_extraction = None
                 ticket.message = "本次运行身份、冻结输入、结果或原始输出校验失败。"
         if ticket.status != "completed":
             ticket.results = None
         return ticket
+
+    def _extract(self, ticket: Ticket, source: tuple[BaseModel, Deck]) -> None:
+        def parse() -> None:
+            result = self.adapter.extract(self.root / ticket.job_id / "run", *source)
+            if not isinstance(result, self.adapter.Results):
+                raise TypeError
+            values = result.model_dump(mode="json")
+            if self.kind == "statics" and values.get(
+                "frd_sha256"
+            ) != ticket.outputs_sha256.get("mod.frd"):
+                raise ValueError
+            ticket.results = values
+
+        mesh_archive.extract_attempt(
+            ticket,
+            parse=parse,
+            verify=lambda: self._verify(ticket),
+            clear=lambda: setattr(ticket, "results", None),
+            success=f"已核对{self.name}结果，未采信。",
+            failure="本次输出、收敛或平衡核对未通过。",
+        )
+
+    def reextract(self, job_id: str, request: MeshExtractRequest) -> Ticket:
+        def load() -> tuple[Ticket, bytes]:
+            records = self._records(job_id)
+            if not records:
+                raise LookupError
+            return records[0], records[0].record()
+
+        def prepare(ticket: Ticket) -> tuple[BaseModel, Deck]:
+            self._verify(ticket)
+            return self._frozen(ticket.model_id)
+
+        return mesh_archive.retry_archive(
+            request,
+            folder=self.root / job_id,
+            load=load,
+            prepare=prepare,
+            advance=_advance,
+            extract=self._extract,
+            checked=self._checked,
+        )
 
     def _records(self, job_id: str | None) -> list[Ticket]:
         with _lock:
@@ -574,6 +649,17 @@ class MechanicsQueue:
             else:
                 return []
         return tickets
+
+    def archived_log(self, job_id: str) -> job_log.Archive:
+        records = self._records(job_id=job_id)
+        if not records:
+            raise LookupError
+        ticket = records[0]
+        return job_log.archive(
+            self.root / ticket.job_id,
+            ticket,
+            frozen=self.root / ticket.model_id / "input.inp",
+        )
 
     def summaries(self) -> list[JobSummary]:
         return [JobSummary.model_validate(t) for t in self._records(None)]
@@ -595,22 +681,10 @@ class MechanicsQueue:
         return [self._checked(ticket) for ticket in self._records(job_id)]
 
     def log(self, job_id: str) -> dict[str, str]:
-        tickets = self.read(job_id)
-        if not tickets:
-            raise LookupError
-        ticket = tickets[0]
-        if not ticket.run_id or "ccx.log" not in ticket.outputs_sha256:
-            raise Conflict("本次运行尚无可校验日志。")
-        folder = self.root / job_id
         try:
-            for path in (self.root, folder, folder / "run"):
-                r05.check_path(path, directory=True)
-            if _read(folder / "run" / "started.json", 4096) != ticket.identity():
-                raise ValueError
-            text = r05.log_tail(folder, ticket.outputs_sha256["ccx.log"])
+            return self.archived_log(job_id).tail()
         except (ValueError, OSError) as exc:
             raise Conflict("运行身份或日志校验失败。") from exc
-        return {"job_id": job_id, "run_id": ticket.run_id, "text": text}
 
     def field(self, job_id: str) -> dict[str, object]:
         """仅从指定已完成静力作业的归档取场，不依赖当前网格或最新作业。"""
@@ -850,31 +924,22 @@ class MechanicsQueue:
                         f"CalculiX 退出码 {ticket.exit_code}，请检查求解日志。"
                     )
                 else:
-                    if (
-                        not ticket.run_id
-                        or ticket.outputs_sha256.keys() != self.outputs.keys()
-                    ):
-                        raise ValueError
-                    result = self.adapter.extract(run, model, deck)
-                    if not isinstance(result, self.adapter.Results):
-                        raise ValueError
-                    ticket.results = result.model_dump(mode="json")
-                    ticket.status = "completed"
-                    ticket.message = f"已核对{self.name}结果，未采信。"
+                    self._verify(ticket)
+                    ticket.message = f"{self.name}原始输出摘要已固定，正在提取。"
+                    previous = _advance(folder, previous, ticket)
+                    self._extract(ticket, (model, deck))
             except subprocess.TimeoutExpired:
                 ticket.status = "failed"
                 ticket.message = "超出单次求解时限，已终止本次求解。"
             except (OSError, ValueError, ArithmeticError, LookupError):
                 if ticket.exit_code == 0:
                     ticket.status = "incomplete"
-                    ticket.message = "本次输出、收敛或平衡核对未通过。"
+                    ticket.message = "本次运行身份、冻结输入或归档输出不完整。"
                 else:
                     ticket.status = "unknown" if ticket.run_id else "failed"
                     ticket.message = "请检查本次冻结输入、执行状态与本机环境。"
             ticket.finished_at = jobs._now()
-            if ticket.status == "completed":
-                _write(run / "finished.sha256", ticket.record()[:32])
-            _advance(folder, previous, self._checked(ticket))
+            _advance(folder, previous, ticket)
         except (ValueError, OSError):
             logging.getLogger(__name__).error(
                 "票据 %s 登记失败，需核实执行状态。", ticket.job_id

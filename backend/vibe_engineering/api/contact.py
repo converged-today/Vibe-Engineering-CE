@@ -3,14 +3,12 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
-from vibe_engineering.solver import r05
 from vibe_engineering.solver.contact import Conditions, Frozen
 from vibe_engineering.solver.contact_geometry import (
     Candidate,
@@ -24,7 +22,13 @@ from vibe_engineering.solver.model_input import InvalidModel
 from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.step_mesh import DamagedMesh
 
-from .tickets import _no_query, _request_id, register_cancel
+from .tickets import (
+    _no_query,
+    _request_id,
+    register_cancel,
+    register_log_pages,
+    register_mesh_extraction,
+)
 
 _FIELDS = {
     "mesh_id": "需要本机网格版本号，请重新选择网格。",
@@ -95,7 +99,9 @@ def contact_router(
     )
     queue = ContactQueue(workspace, solver)
     queue.scheduler = scheduler
+    register_log_pages(router, "/jobs", queue.archived_log)
     register_cancel(router, "/jobs", queue.cancel, Ticket)
+    register_mesh_extraction(router, queue.reextract, Ticket)
 
     @router.post("/candidates")
     def candidates(data: Annotated[dict[str, object], Depends(_body)]) -> Candidate:
@@ -140,22 +146,11 @@ def contact_router(
 
     @router.get("/jobs/{job_id}/log")
     def log(job_id: str) -> dict[str, str]:
-        job = get_job(job_id)
-        if not job.run_id or "ccx.log" not in job.outputs_sha256:
-            raise HTTPException(409, "该运行尚无可校验的日志。")
-        folder = queue.root / job.job_id
         try:
-            r05.check_path(queue.root, directory=True)
-            r05.check_path(folder, directory=True)
-            r05.check_path(folder / "run", directory=True)
-            if (
-                r05.digest(folder / "run" / "started.json")
-                != sha256(job.identity()).hexdigest()
-            ):
-                raise ValueError
-            text = r05.log_tail(folder, job.outputs_sha256["ccx.log"])
+            return queue.archived_log(job_id).tail()
+        except LookupError as exc:
+            raise HTTPException(404, "未找到接触作业。") from exc
         except (OSError, ValueError) as exc:
             raise HTTPException(409, "本次运行身份或日志校验失败。") from exc
-        return {"job_id": job_id, "run_id": job.run_id, "text": text}
 
     return router

@@ -56,17 +56,17 @@ def capabilities(
     register("kit", "personal-kit")
     register("archive", "modal-archive")
     register(
-        "models model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel",
+        "models model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-logs",
         "calculix",
     )
-    register("deck-summaries", "calculix", "modal-deck")
+    register("deck-summaries deck-extraction", "calculix", "modal-deck")
     register(
         "step-edit step-replay topology-mapping mesh-quality balanced-mesh "
         "graded-mesh mesh connectors",
         "gmsh",
     )
     register(
-        "mechanics mechanics-v2 mechanics-v3 mechanics-v4 contact job-summaries",
+        "mechanics mechanics-v2 mechanics-v3 mechanics-v4 contact job-summaries mesh-extraction",
         "gmsh",
         "calculix",
     )
