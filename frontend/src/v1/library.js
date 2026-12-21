@@ -1,4 +1,6 @@
-(()=>{
+import {same} from './mechanics-state.js'
+
+;(()=>{
 
 'use strict';
 const V=window.VE,$=(el,q)=>el.querySelector(q),all=(el,q)=>[...el.querySelectorAll(q)];
@@ -80,29 +82,70 @@ function reqData(rid){
  }
  return r
 }
-function officialRun(r){
- const n=node(r?.node);
- return !!(r&&r.accepted===true&&!r.trial&&!r.input?.trial&&n?.type==='analysis'&&!n.counterpart&&r.rev&&!String(r.rev).startsWith('草稿-'))
+const conditions=n=>n?.cases?.length?n.cases:[{id:'default',name:'默认工况'}]
+const caseKey=(n,caseId)=>caseId??conditions(n)[0].id
+const copy=value=>JSON.parse(JSON.stringify(value))
+const raw=x=>Number.isFinite(x)?String(x):'—'
+const actual=r=>!Number.isFinite(r.x)?'暂无正式读数':raw(r.x)+' '+(r.u||'单位待核对')
+const eligible=r=>r.id&&r.rev&&!r.trial&&!r.counterpart&&!r.frozen&&!r.input?.trial&&!String(r.rev).startsWith('草稿-')&&
+ (!r.status||['completed','done','已完成'].includes(r.status))
+function reading(r){
+ const {x,u}=valuePart(r?.value)
+ return {x:r&&Object.hasOwn(r,'rawValue')?(Number.isFinite(r.rawValue)?r.rawValue:null):x,u:r?.unit??u}
 }
-function acceptedResult(n){
- if(!n||n.counterpart||String(n.rev).startsWith('草稿-')||!n.value)return;
- return (S().runs||[]).find(r=>r.node===n.id&&r.rev===n.rev&&
-  (!r.input?.object||r.input.object===(n.input||n.parent))&&(!r.input?.analysisId||r.input.analysisId===n.id)&&
-  (!r.caseId||r.caseId===n.cases?.[0]?.id)&&(!r.input?.caseId||r.input.caseId===n.cases?.[0]?.id)&&
-  (!r.input?.revision||r.sourceRun||r.input.revision===n.rev)&&(!n.vtSnap||n.vtSnap===r.vtSnap)&&(!n.vtRun||n.vtRun===r.id)&&r.value===n.value&&officialRun(r))
+function sameCase(r,n,c){
+ const input=r.input||{},owner=n.input||n.parent
+ return eligible(r)&&r.node===n.id&&(!r.systemId||r.systemId===V.sys?.())&&(!input.systemId||input.systemId===V.sys?.())&&
+  (!input.object||input.object===owner)&&(!input.geometry?.pid||input.geometry.pid===owner)&&
+  (!input.analysisId||input.analysisId===n.id)&&(!input.kind||input.kind===n.kind)&&
+  (r.caseId??input.caseId??(conditions(n).length===1?c.id:null))===c.id&&(!input.caseId||input.caseId===c.id)
+}
+function matchesInput(r,n,c){
+ const target=c===conditions(n)[0]||!n.cases?.length?n:c
+ const input=r.input||{},source=r.sourceRun&&(S().runs||[]).find(item=>item.id===r.sourceRun)
+ if(r.sourceRun&&(!source||source.node!==n.id||source.vtSnap!==r.sourceSnap||source.value!==r.value||
+    source.solver!==r.solver||!sameCase(source,n,c)))return false
+ const rev=source?.rev||n.rev,snap=source?.vtSnap||n.vtSnap
+ return r.rev===n.rev&&(!c.rev||c.rev===n.rev)&&!n.mappingIssue&&!target.mappingIssue&&
+  (!r.solver||!(target.solver||n.solver)||r.solver===(target.solver||n.solver))&&
+  (!input.solver||input.solver===r.solver)&&(!input.revision||input.revision===rev)&&
+  (!input.geometry?.revision||input.geometry.revision===rev)&&(!input.geometry?.vtSnap||input.geometry.vtSnap===snap)&&
+  (n.vtSnap||'')===(r.vtSnap||'')&&(!input.vtSnap||input.vtSnap===snap)&&
+  (!r.key||target!==n||!V.vtCompatible||V.vtCompatible(r))
+}
+function caseResult(n,c){
+ const primary=c.id===conditions(n)[0].id,target=primary?n:c
+ const pending='暂无正式读数'
+ if(n.counterpart||String(n.rev).startsWith('草稿-'))return {pending:'草稿或对算'}
+ const evidence=V.caseEvidence?.(n,c.id)
+ // 外部冻结输入的唯一读口。未采信、已失效或不可核验时不得借用页面显示值。
+ if(evidence!=null||target.externalBinding){
+  const {value,unit,run,reason,candidates=[]}=evidence||{}
+  const valid=run?.accepted===true&&run.id&&run.node===n.id&&run.caseId===c.id&&run.rev===n.rev&&Number.isFinite(value)
+  return {x:valid?value:null,u:unit||'',run:valid?run:null,external:true,pending:reason||pending,candidates:valid?candidates:[]}
+ }
+ const value=target.value
+ if(value==null||value==='')return {pending:'待计算'}
+ const matches=(S().runs||[]).filter(r=>r.accepted===true&&sameCase(r,n,c)&&matchesInput(r,n,c)&&
+  (!target.vtRun||target.vtRun===r.id)&&r.value===value)
+ if(matches.length!==1)return {pending:matches.length?'采信记录不唯一':'尚未采信'}
+ const run=matches[0]
+ return {...reading(run),run,pending}
 }
 function current(src){
  const n=node(src.key);
  if(src.kind==='示例工况'){
-  const c=n?.cases?.find(x=>x.historic&&x.id===src.caseId),ok=c&&n.rev===c.rev&&!n.counterpart&&!String(c.rev).startsWith('草稿-');
+  const c=n?.cases?.find(x=>x.historic&&x.id===src.caseId),ok=c&&n.rev===c.rev&&!n.counterpart&&(!src.owner||analyzable(n,src.owner))&&!String(c.rev).startsWith('草稿-');
   const {x,u}=valuePart(ok?c.value:null);
   return {name:c?.name||'原工况不可用',x,u,ref:[c?.rev,'历史示例',ok?'':'输入已变更'].filter(Boolean).join(' · '),key:src.key,pending:'待复核'}
  }
  if(src.kind==='CAE'){
- if(src.owner&&!analyzable(n,src.owner))return {name:objectLabel(n),x:null,u:'',ref:'关联对象已改变',pending:'待复核'}
- const run=acceptedResult(n),{x,u}=valuePart(run?.value);
- const pending=n?.counterpart?'仅对算':String(n?.rev).startsWith('草稿-')?'草稿试算':n?.value?'尚未采信':'待计算';
- return {name:n?.cases?.length>1?objectLabel(n)+' · '+n.cases[0].name:objectLabel(n),x,u,ref:[n?.rev,run?.id||pending].filter(Boolean).join(' · ')||'缺少记录',key:src.key,alt:src.alt,pending};
+ if(n?.type!=='analysis'||src.owner&&!analyzable(n,src.owner)||src.objectId&&src.objectId!==(n.input||n.parent))
+  return {name:objectLabel(n),x:null,u:'',ref:'关联对象已改变',pending:'待复核'}
+ const caseId=caseKey(n,src.caseId),c=conditions(n).find(c=>c.id===caseId&&!c.historic)
+ if(!c)return {name:objectLabel(n),x:null,u:'',caseId,ref:'原工况不可用',pending:'待复核'}
+ const result=caseResult(n,c),name=objectLabel(n)+(n.cases?.length>1?' · '+c.name:'')
+ return {name,x:null,u:'',...result,caseId,caseName:c.name,ref:[n.rev,result.run?.id||result.pending].filter(Boolean).join(' · '),key:src.key};
  }
  if(src.kind==='CAD'){
   const design=V.vt?.current(src.key)
@@ -113,45 +156,101 @@ function current(src){
  return {name:src.name,x:Number.isFinite(src.x)?src.x:null,u:src.u,ref:src.kind+' · '+src.ref,pending:'缺少读数'}
 }
 function margin(m,x){
+ if(!Number.isFinite(x)||!Number.isFinite(m.lo)||modeList.indexOf(m.mode)<0)return null
+ if(modeList.indexOf(m.mode)>=2&&!Number.isFinite(m.hi))return null
  if(m.mode==='下限')return x-m.lo;
  if(m.mode==='上限')return m.lo-x;
- if(m.mode==='区间')return Math.min(x-m.lo,m.hi-x);
- if(m.mode==='公差')return m.hi-Math.abs(x-m.lo);
- return (x-m.hi)*100/Math.abs(m.hi)-m.lo
+ if(m.mode==='区间')return m.hi<m.lo?null:Math.min(x-m.lo,m.hi-x);
+ if(m.mode==='公差')return m.hi<0?null:m.hi-Math.abs(x-m.lo);
+ return m.hi?(x-m.hi)*100/Math.abs(m.hi)-m.lo:null
+}
+const scale={Hz:['frequency',0],kHz:['frequency',3],Pa:['pressure',0],kPa:['pressure',3],MPa:['pressure',6],GPa:['pressure',9],
+ mm:['length',-3],cm:['length',-2],m:['length',0],kg:['mass',0],g:['mass',-3],N:['force',0],kN:['force',3]}
+function converted(x,from,to){
+ if(!Number.isFinite(x)||!from||!to)return null
+ if(from===to)return x
+ const a=scale[from],b=scale[to]
+ if(!Array.isArray(a)||!Array.isArray(b)||a[0]!==b[0])return null
+ const [v,power=0]=String(x).split('e'),value=Number(v+'e'+(Number(power)+a[1]-b[1]))
+ return Number.isFinite(value)&&(value||!x)?value:null
+}
+const ruleOf=m=>({id:m.id,name:m.name,unit:m.unit,mode:m.mode,lo:m.lo,hi:m.hi,scope:m.scope,revision:m.revision||1})
+const diffUnit=m=>m.mode==='相对基线增幅'?'%':m.unit
+const displayDelta=x=>x!==0&&Math.abs(x)<.0001?(x>0?'+':'')+String(x):sign(x)
+function alternatives(r,src){
+ if(!r.run)return []
+ const n=node(src.key),c=conditions(n).find(item=>item.id===r.caseId)
+ if(r.external)return r.candidates.filter(a=>a.run?.id&&a.run.id!==r.run.id&&a.run.node===n.id&&
+  a.run.caseId===c.id&&a.run.rev===n.rev&&a.run.accepted!==true).map(a=>({
+   run:a.run,x:a.value,u:a.unit,comparable:a.comparable===true&&same(a.run.scope,r.run.scope),id:a.run.id}))
+ const alternatives=(S().runs||[]).filter(a=>a.id!==r.run.id&&a.accepted===false&&sameCase(a,n,c)).map(a=>{
+  const comparable=matchesInput(a,n,c)&&!!a.input&&!!r.run.input&&a.solver===r.run.solver&&
+   (!a.key||!r.run.key||a.key===r.run.key)&&same(a.input,r.run.input)
+  return {id:a.id,run:a,...reading(a),comparable}
+ })
+ if(Number.isFinite(src.alt)&&src.refKey===r.ref&&V.isExample())alternatives.push({
+   id:src.altRef,x:src.alt,u:r.u,comparable:src.comparable!==false,demo:true})
+ return alternatives
 }
 function goal(m){return (m.mode==='区间'?`${m.lo} ~ ${m.hi}`:m.mode==='公差'?`${m.lo} ± ${m.hi}`:m.mode==='相对基线增幅'?`相对 ${m.hi} ${m.unit} 增幅 ≥ ${m.lo}%`:(m.mode==='下限'?'≥ ':'≤ ')+m.lo)+(m.mode==='相对基线增幅'?'':' '+m.unit)}
 function evalMetric(m){
  const rows=m.sources.map(src=>{
- const r=current(src),ok=Number.isFinite(r.x)&&r.u===m.unit&&!!m.unit;
- const delta=ok?margin(m,r.x):null;
- const conflict=ok&&src.alt!=null&&src.refKey===r.ref&&((delta>=0)!==(margin(m,src.alt)>=0))&&src.resolved!==goal(m);
- return {...r,src,delta,status:conflict?'结果冲突':r.x===null?r.pending||'待计算':!ok?'单位待核对':delta<0?'未达标':'达标'}
+ const r=current(src),value=converted(r.x,r.u,m.unit),diff=margin(m,value)
+ const delta=Number.isFinite(diff)?diff:null
+ const candidates=alternatives(r,src).map(item=>{
+  const diff=margin(m,converted(item.x,item.u,m.unit))
+  const comparable=item.comparable&&Number.isFinite(diff)&&delta!=null
+  const reviewed=item.demo?src.resolved===goal(m):!r.external&&src.reviews?.some(decision=>
+    decision.accepted===r.run.id&&decision.candidate===item.id&&decision.rule.revision===(m.revision||1)&&decision.goal===goal(m))
+  const conflict=comparable&&!reviewed&&(delta>=0)!==(diff>=0)
+  return {...item,comparable,delta:comparable?diff:null,conflict,status:!comparable?'仅并列':reviewed?'已复核':diff<0?'未达标':'达标'}
+ })
+ const conflict=candidates.some(item=>item.conflict)
+ return {...r,src,value,candidates,delta,status:conflict?'结果冲突':r.x==null?'待验证':value==null?'单位待核对':
+  delta==null?m.mode==='相对基线增幅'&&!m.hi?'零基线不可计算':'判据待核对':delta<0?'未达标':'达标'}
  });
  const required=rows.filter(x=>x.src.role==='必验');
  const status=!required.length?'待绑定':required.some(x=>x.status==='结果冲突')?'结果冲突':required.some(x=>x.status==='未达标')?'未达标':required.some(x=>x.status!=='达标')?'待验证':'达标';
  return {rows,status}
 }
+V.evaluateMetric=evalMetric
 V.requirementStatus=rid=>{
  const states=(L().req?.[rid]?.list||[]).map(m=>evalMetric(m).status)
  return ['结果冲突','未达标','待验证','待绑定'].find(status=>states.includes(status))||(states.length?'达标':'待绑定')
+}
+function rowActions(row){
+ const actions=[]
+ if(row.run){
+  actions.push(btn('evidence','查看依据','','lib-link'))
+  if(row.external)actions.push(btn('source','核对结果','','lib-link'))
+  else if(row.candidates.some(a=>a.run))actions.push(btn('review','复核运行','','lib-link'))
+  if(!row.external&&V.isExample()&&row.delta!=null)actions.push(btn('contrast','对算复核','','lib-link'))
+ }
+ if(!actions.length)actions.push(btn('unlink','解绑','','lib-link'))
+ return actions.join('')
+}
+function comparison(row){
+ return row.candidates.map(item=>'<div class="lib-small">'+e(
+   [item.run?.rev,item.id,actual(item),item.status,item.conflict?'待复核':''].filter(Boolean).join(' · '))+'</div>').join('')
 }
 function metricCard(rid,m){
  const z=evalMetric(m),sample=z.rows.filter(x=>x.src.role==='必验'&&x.delta!=null).sort((a,b)=>a.delta-b.delta)[0];
  const main=m.id==='base';
  return `<section class="lib-box" data-mid="${e(m.id)}"><div class="lib-between"><h2>${e(m.name)}</h2><div class="lib-row">${badge(z.status)}${btn('editRule','编辑判据','pencil','lib-link')}</div></div>
  <div class="${main?'lib-hero':''}"><div><div class="lib-small lib-topgap">${e(m.scope||'指标范围')} · ${e(m.mode)}</div>
- ${main?`<div class="lib-number">${sample?num(sample.x):'—'} <small>${e(m.unit)}</small></div>`:''}
- <div class="lib-row"><strong>目标 ${e(goal(m))}</strong>${sample&&main?`<span class="${sample.delta>=0?'lib-ok':'lib-no'}">余量 ${sign(sample.delta)} ${e(m.unit)}</span>`:''}</div>
- ${main?`<div class="lib-small lib-topgap">最不利必验项　${e(sample?sample.name+' · '+sample.ref:'暂无可判定读数')}</div>`:''}</div>
+ ${main?`<div class="lib-number">${sample?num(sample.value):'—'} <small>${e(m.unit)}</small></div>`:''}
+ <div class="lib-row"><strong>目标 ${e(goal(m))}</strong>${sample?`<span class="${sample.delta>=0?'lib-ok':'lib-no'}">余量 ${displayDelta(sample.delta)} ${e(diffUnit(m))}</span>`:''}</div>
+ <div class="lib-small lib-topgap">最不利必验项　${e(sample?sample.name+' · '+sample.ref:'暂无可判定读数')}</div></div>
  ${main&&sample?.key==='modal'&&sample?.x===638&&node('modal')?.rev==='V8'?`<figure><img src="${V.img('result')}" alt="气缸体 V8 示例振型"><figcaption>V8 · 示意振型</figcaption></figure>`:main?`<div>${note('本页仅显示已有证据。查看对应振型需打开本次运行。')}</div>`:''}</div>
  <div class="lib-between lib-topgap"><h3>验证来源 ${m.sources.length}</h3>${btn('bind','绑定来源','plus','lib-link')}</div>
  ${!z.rows.length?note('仅有判据。绑定已计算的分析或补充测量结果后才能判定。'):`
- <div class="lib-tablewrap"><table class="lib-grid"><thead><tr><th>输入或证据</th><th>角色</th><th>实际值</th><th>余量</th><th>判定</th><th>操作</th></tr></thead><tbody>${z.rows.map(x=>`<tr data-sid="${e(x.src.id)}"><td>${x.key?btn('source',x.name,'','lib-link'):e(x.name)}<div class="lib-small">${e(x.ref)}</div></td><td><select data-role-key aria-label="${e(x.name)}的角色">${opts(roleOptions,x.src.role)}</select></td><td>${x.x!=null?num(x.x)+' '+e(x.u):'—'}</td><td>${x.delta!=null?sign(x.delta)+(m.mode==='相对基线增幅'?'%':''):'—'}</td><td>${badge(x.status)}</td><td>${x.src.kind==='CAE'&&x.delta!=null?btn('contrast','对算复核','','lib-link'):btn('unlink','解绑','','lib-link')}</td></tr>`).join('')}</tbody></table></div>`}
- ${z.rows.some(r=>r.status==='结果冲突')?note('两份可比结果位于判据两侧。保留原值，进入「对算复核」核对差异。','warn'):''}</section>`
+ <div class="lib-tablewrap"><table class="lib-grid"><thead><tr><th>输入或证据</th><th>角色</th><th>实际值</th><th>余量</th><th>判定</th><th>操作</th></tr></thead><tbody>${z.rows.map(x=>`<tr data-sid="${e(x.src.id)}"><td>${x.key?btn('source',x.name,'','lib-link'):e(x.name)}<div class="lib-small">${e(x.ref)}</div>${comparison(x)}</td><td><select data-role-key aria-label="${e(x.name)}的角色">${opts(roleOptions,x.src.role)}</select></td><td>${x.x!=null?e(actual(x)):'—'}</td><td>${x.delta!=null?displayDelta(x.delta)+(m.mode==='相对基线增幅'?'%':''):'—'}</td><td>${badge(x.status)}</td><td>${rowActions(x)}</td></tr>`).join('')}</tbody></table></div>`}
+ ${z.rows.some(r=>r.status==='结果冲突')?note('可比结果位于判据两侧。保留原采信值，待复核。','warn'):''}</section>`
 }
 function editRule(rid,m){
  const main=m?.id==='base',title=m?'编辑判据':'新增定量指标',r=reqData(rid);
  const rule=m||{name:'',unit:'',mode:'上限',lo:'',scope:''};
+ const rebind=o=>m&&((m.scope??'').trim()!==o.scope||m.unit!==o.unit)
  const html=label('指标名称',inp('name',rule.name,'text','required'))+`<div class="lib-row">${label('判据',`<select name="mode">${opts(main?['下限']:modeList,rule.mode)}</select>`)}${label('结果单位',inp('unit',rule.unit,'text',main?'readonly':'required'))}</div><div class="lib-row"><label class="lib-lab"><span data-k="lim">门限</span>${inp('lo',rule.lo,'number','required')}</label><label class="lib-lab"><span data-k="second"></span>${inp('hi',rule.hi??'','number')}</label></div>`+label('区域、步或阶',inp('scope',rule.scope))+`<div class="lib-note info" data-preview></div>`;
  const make=d=>({name:d.name.trim(),unit:d.unit.trim(),mode:d.mode,lo:d.lo.trim()?+d.lo:NaN,hi:+d.hi,scope:d.scope.trim()});
  const validate=o=>!o.unit||!Number.isFinite(o.lo)?'请填写门限与结果单位':o.mode==='区间'&&o.hi<o.lo?'上限须大于等于下限':o.mode==='公差'&&o.hi<0?'对称公差不能小于零':o.mode==='相对基线增幅'&&!o.hi?'基线不能为零':'';
@@ -159,10 +258,15 @@ function editRule(rid,m){
  const o=make(d);if(!o.name||!o.unit)return '请填写名称与单位';if(validate(o))return validate(o);
  if(r.list.some(item=>item!==m&&item.name===o.name))return '该需求中已有同名指标';
  if(m){
- const old=goal(m);if(m.scope!==o.scope||m.unit!==o.unit){m.sources=[];V.toast('范围或单位改变，请重新绑定适用来源')}
+ const old=goal(m)
+ const before=evalMetric(m)
+ ;(m.changes??=[]).push(copy({at:new Date().toISOString(),rule:ruleOf(m),status:before.status,
+  readings:before.rows.map(row=>({binding:row.src.id,role:row.src.role,run:row.run?.id,x:row.x,u:row.u,delta:row.delta,status:row.status}))}))
+ m.revision=(m.revision||1)+1
+ if(rebind(o)){m.sources=[];V.toast('范围或单位改变，请重新绑定适用来源')}
  Object.assign(m,o);if(main)S().threshold=m.lo;if(r.list[0]===m&&node(rid))node(rid).goal=goal(m);
  log(rid,`${m.name}　${old} → ${goal(m)} · ${evalMetric(m).status}`)
- }else{r.list.push({...o,id:id('met'),sources:[]});if(r.list.length===1)node(rid).goal=goal(o);log(rid,'新增指标 '+o.name)}
+ }else{r.list.push({...o,id:id('met'),revision:1,sources:[]});if(r.list.length===1)node(rid).goal=goal(o);log(rid,'新增指标 '+o.name)}
  },f=>{
  const update=()=>{
  const mode=f.elements.mode.value,hi=f.elements.hi,need=modeList.indexOf(mode)>=2;
@@ -170,16 +274,21 @@ function editRule(rid,m){
  $(f,'[data-k=lim]').textContent=mode==='区间'?'下限':mode==='公差'?'标称值':mode==='相对基线增幅'?'最低增幅 (%)':'门限';
  $(f,'[data-k=second]').textContent=mode==='区间'?'上限':mode==='公差'?'对称偏差':'基线值';
  const o=make(Object.fromEntries(new FormData(f)));
- const changed=m&&(m.scope!==o.scope||m.unit!==o.unit);
+ const changed=rebind(o);
  $(f,'[data-preview]').textContent=validate(o)||(changed?'单位或区域变化将解除当前指标的绑定，原始证据仍保留。':`${goal(o)}　·　${m?evalMetric({...m,...o}).status:'待绑定'}。修改门限只重判，不重新求解。`)
  };f.oninput=update;update()
  })
 }
+function caseChoices(owner){
+ return S().nodes.filter(n=>analyzable(n,owner)).flatMap(n=>conditions(n).flatMap((c,index)=>{
+  if(c.historic&&c.rev!==n.rev)return []
+  const src={owner,key:n.id,objectId:n.input||n.parent,caseId:c.id,kind:c.historic?'示例工况':'CAE'}
+  return [{id:index?n.id+'#'+c.id:n.id,src,value:actual(current(src)),
+   name:objectLabel(n)+' · '+(c.name||c.id)+(c.historic?'（历史示例）':'')}]
+ }))
+}
 function bind(rid,m){
- const owner=node(rid).parent
- const choices=S().nodes.filter(n=>analyzable(n,owner))
- const cases=choices.flatMap(n=>[{id:n.id,name:objectLabel(n),value:acceptedResult(n)?.value},
-  ...(n.cases||[]).filter(c=>c.historic&&c.rev===n.rev).map(c=>({id:n.id+'#'+c.id,name:objectLabel(n)+' · '+c.name+'（历史示例）',value:c.value}))])
+ const owner=node(rid).parent,cases=caseChoices(owner)
  const designs=S().nodes.filter(n=>model(n)&&inScope(n,owner))
  const html=`<div class="lib-row">${label('来源',`<select name="kind">${opts(['CAE','CAD','手工录入','人工试验',...(V.isExample()?['插件回读样例']:[])],'CAE')}</select>`)}
  ${label('角色',`<select name="role">${opts(['必验','参考'],'必验')}</select>`)}</div>
@@ -190,15 +299,18 @@ function bind(rid,m){
  form('绑定验证来源',html,'确认绑定',d=>{
  const src={id:id('b'),kind:d.kind,role:d.role};
  if(['CAE','CAD'].includes(d.kind)){
- const [key,caseId]=String(d.key||'').split('#');
- src.key=d.kind==='CAD'?d.cad:key;
- src.owner=owner;
- if(d.kind==='CAD'&&m.unit!=='kg')return '设计质量的单位为 kg，请核对指标单位';
- if(d.kind==='CAD'?!designs.some(n=>n.id===src.key):!cases.some(n=>n.id===d.key))return '请选择关联对象下的有效来源';
- if(caseId&&d.kind==='CAE'){src.caseId=caseId;src.kind='示例工况'}
+ if(d.kind==='CAD'){
+  if(!designs.some(n=>n.id===d.cad&&inScope(n,owner)))return '请选择关联对象下的有效来源'
+  if(converted(1,'kg',m.unit)==null)return '设计质量的单位为 kg，请核对指标单位'
+  Object.assign(src,{key:d.cad,owner})
+ }else{
+  const selected=cases.find(item=>item.id===d.key)
+  if(!selected||!caseChoices(owner).some(item=>same(item.src,selected.src)))return '请选择关联对象下的有效工况'
+  Object.assign(src,selected.src)
+ }
  if(!src.key||!node(src.key))return '来源在当前工程中不可用';
- if(m.sources.some(s=>s.key===src.key&&s.caseId===src.caseId))return '该来源已绑定';
- const cur=current(src);if(cur.x!=null&&cur.u!==m.unit)return '请先核对数据单位，目标单位为 '+m.unit
+ if(m.sources.some(s=>s.key===src.key&&caseKey(node(src.key),s.caseId)===caseKey(node(src.key),src.caseId)))return '该来源已绑定';
+ const cur=current(src);if(cur.x!=null&&converted(cur.x,cur.u,m.unit)==null)return '请先核对数据单位，目标单位为 '+m.unit
  }else{
  if(d.x===''||!Number.isFinite(+d.x)||!d.name.trim()||!d.ref.trim())return '工况、读数与记录编号都需要填写';
  Object.assign(src,{x:+d.x,u:m.unit,name:d.name.trim(),ref:d.ref.trim()})
@@ -208,12 +320,56 @@ function bind(rid,m){
 }
 function contrast(rid,m,src){
  const cur=current(src);
- form('对算复核 · '+cur.name,note(`原值 ${cur.x} ${cur.u}　·　${cur.ref}　·　${goal(m)}。下方可录入一份可比的演示对算结果。`)+label('对算候选值 ('+cur.u+')',inp('x',src.refKey===cur.ref?src.alt??'':'','number','required'))+label('方案或运行编号',inp('ref',src.altRef||'对算示例','text','required'))+label('处理',`<select name="keep">${opts(['登记候选，等待复核','核对后保留原证据'],'登记候选，等待复核')}</select>`)+label('复核理由',inp('why')),'记录',d=>{
+ if(!V.isExample()||cur.external||!cur.run)return
+ const compare=['同一输入、工况与提取范围','边界或范围不同，仅并列']
+ form('对算复核 · '+cur.name,note(`原值 ${cur.x} ${cur.u}　·　${cur.ref}　·　${goal(m)}。下方可录入一份演示对算结果。`)+label('对算候选值 ('+cur.u+')',inp('x',src.refKey===cur.ref?src.alt??'':'','number','required'))+label('方案或运行编号',inp('ref',src.altRef||'对算示例','text','required'))+label('可比性',`<select name="compare">${opts(compare,compare[src.comparable===false?1:0])}</select>`)+label('处理',`<select name="keep">${opts(['登记候选，等待复核','核对后保留原证据'],'登记候选，等待复核')}</select>`)+label('复核理由',inp('why')),'记录',d=>{
  if(current(src).ref!==cur.ref)return '输入已变更，请重新核对';
  if(d.keep.startsWith('核对')&&!d.why.trim())return '请填写保留原证据的理由';
- src.alt=+d.x;src.altRef=d.ref.trim();src.refKey=cur.ref;src.resolved=d.keep.startsWith('核对')?goal(m):'';
+ if(!d.x.trim()||!Number.isFinite(+d.x)||!d.ref.trim())return '请填写有效读数和记录编号'
+ src.alt=+d.x;src.altRef=d.ref.trim();src.refKey=cur.ref;src.comparable=d.compare===compare[0];src.resolved=d.keep.startsWith('核对')?goal(m):'';
  log(rid,`${cur.name} · ${src.altRef} ${d.x} ${cur.u} · ${d.keep} ${d.why}`)
  })
+}
+function showEvidence(title,data){
+ V.modal(title,`<div class="lib-dialog"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${e(JSON.stringify(data,null,2))}</pre></div>`,()=>{})
+}
+function reviewRuns(rid,m,src,row){
+ if(!row.run||row.external)return
+ const state=S(),before=copy(row),rule=copy(ruleOf(m)),options=row.candidates.filter(item=>item.run)
+ const labelFor=item=>[item.run.rev,item.id,actual(item),item.status].join(' · ')
+ form('复核运行 · '+row.name,note('原采信 '+row.run.id+' · '+actual(row)+' · '+goal(m))+
+  label('候选运行',`<select name="candidate">${options.map(item=>option(item.id,labelFor(item))).join('')}</select>`)+
+  '<div data-compare></div>'+label('决定','<select name="decision"><option value="keep">保留原证据</option><option value="replace">改用候选</option></select>')+
+  label('复核理由',inp('reason','','text','required'))+note('仅相同工况和输入可替换。替换后引用这一工况的指标将重新判定，固定报告保持不变。'),'确认复核',d=>{
+   const latest=evalMetric(m).rows.find(r=>r.src===src)
+   if(state!==S()||!latest||!same(before,copy(latest))||!same(rule,copy(ruleOf(m))))return '输入、运行或判据已改变，请重新核对'
+   const item=latest.candidates.find(c=>c.run&&c.id===d.candidate)
+   if(!item?.comparable||latest.external)return '输入不可比，仅能并列查看'
+   if(!d.reason.trim())return '请填写复核理由'
+   const replace=d.decision==='replace',n=node(src.key),c=conditions(n).find(x=>x.id===latest.caseId)
+   const target=c.id===conditions(n)[0].id?n:c
+   const [used,other]=replace?[item,latest]:[latest,item]
+   const decision={at:new Date().toISOString(),rule,goal:goal(m),binding:src.id,caseId:c.id,
+    accepted:used.run.id,candidate:other.run.id,previous:latest.run.id,reason:d.reason.trim(),replace}
+   ;(src.reviews??=[]).push(decision)
+   if(replace){
+    latest.run.accepted=false;item.run.accepted=true
+    target.vtRun=item.run.id;target.value=item.run.value
+    if(n.cases?.length)c.value=item.run.value
+    ;(item.run.history??=[]).push(copy(decision))
+   }
+   log(rid,row.name+' · '+(replace?'改用':'保留')+used.run.id+' · '+decision.reason)
+  },f=>{
+   const update=()=>{
+    const candidate=options.find(item=>item.id===f.elements.candidate.value)
+    const fprint=v=>e(JSON.stringify(v??'未附输入',null,2))
+    const details=(title,r)=>`<details><summary>${title}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${fprint(r.input)}</pre></details>`
+    $(f,'[data-compare]').innerHTML=note(candidate?.comparable?'输入和工况一致。':'输入有差异或证据不足，仅并列查看。')+
+     details('原采信输入',row.run)+details('候选输入',candidate.run)
+    $(f,'[type=submit]').disabled=!candidate?.comparable
+   }
+   f.elements.candidate.onchange=update;update()
+  })
 }
 V.req=(el,requested)=>{
  const ns=S().nodes.filter(n=>n.type==='req'),rid=ns.some(n=>n.id===requested)?requested:ns[0]?.id;
@@ -231,7 +387,17 @@ V.req=(el,requested)=>{
   const related=rid==='req1'&&node('doc1')||asDoc().find(d=>d.parent===n.parent)
   if(related)V.open('docs',related.id);else newDoc(n.parent)
  }
- if(k==='source')V.open(src.kind==='CAD'?'cad':'cae',src.key);
+ if(k==='source'){
+  if(src.kind==='CAD')return V.open('cad',src.key)
+  const n=node(src.key),cid=caseKey(n,src.caseId)
+  if(!n||!conditions(n).some(c=>c.id===cid))return V.toast('原工况已失效')
+  ;(S().activeCase??={})[src.key]=cid
+  return V.open('cae',src.key)
+ }
+ if(k==='review'||k==='evidence'){
+  const row=evalMetric(m).rows.find(row=>row.src===src)
+  return k==='review'?reviewRuns(rid,m,src,row):showEvidence('判定依据 · '+row.name,{rule:ruleOf(m),reading:row})
+ }
  if(k==='contrast')contrast(rid,m,src);
  if(k==='addRule'||k==='editRule')editRule(rid,m);
  if(k==='bind')bind(rid,m);
@@ -253,23 +419,51 @@ function reportRevision(parent){
  if(modelNode?.id==='engine'&&V.isExample())return node('block')?S().rev:node('cap')?.rev||modelNode.rev
  return modelNode?.rev||'未指定'
 }
-function report(){
- const lines=['# 工程验证报告','',V.isExample()?'个人开源版 · 交互样例':'个人开源版 · '+node('engine').name,'',`${node("block")?.name||node("cap")?.name||node("engine")?.name||"设计"} · 设计修订 ${reportRevision()}。具体分析输入按以下各条记录核对。`];
+// 归档以正文实际引用的对象为边界。同一次运行即使被多个指标引用也只保留一份。
+function evidenceSet(d){
+ return {template:'requirement-v1',system:V.sys?.()||S().systemKey,name:node('engine')?.name,
+  document:{version:d.version,parent:d.parent,design:reportRevision(d.parent),owner:objectLabel(node(d.parent))},
+  requirements:[],readings:[],runs:[],attachments:d.origin?[d.origin]:[]}
+}
+function capture(set,row,metric){
+ const {run,candidates=[],...data}=row
+ function index(r){
+  if(!r)return
+  const found=set.runs.findIndex(x=>x.id===r.id&&x.node===r.node&&x.caseId===r.caseId&&x.rev===r.rev&&x.ticket_id===r.ticket_id)
+  return found<0?set.runs.push(r)-1:found
+ }
+ const item={...data,metric,runIndex:index(run),
+  candidates:candidates.map(({run,...rest})=>({...rest,runIndex:index(run)}))}
+ return set.readings.push(item)-1
+}
+function report(set){
+ const lines=['# 工程验证报告','',V.isExample()?'个人开源版 · 交互样例':'个人开源版 · '+node('engine').name,'',
+   '设计修订 '+reportRevision()+'。具体分析输入按以下各条记录核对。']
  for(const n of S().nodes.filter(x=>x.type==='req')){
- const d=reqData(n.id);
- lines.push('','## '+objectLabel(n),'关联对象 · '+objectLabel(node(n.parent)),d.desc);
- if(!d.list.length)lines.push('暂无定量指标，待绑定。');
- for(const m of d.list){
- const z=evalMetric(m);
- lines.push('','**'+m.name+'**　'+goal(m)+'　·　'+z.status);
- for(const row of z.rows)lines.push(`- ${row.src.role} · ${row.name} · ${row.ref} · ${row.x==null?'待计算':num(row.x)+' '+row.u} · ${row.status}${row.delta!=null?'，余量 '+sign(row.delta)+(m.mode==='相对基线增幅'?'%':' '+row.u):''}${row.src.alt!=null&&row.src.refKey===row.ref?'，对算候选 '+row.src.alt+' '+row.u+'（'+row.src.altRef+'）':''}`)
+  const d=reqData(n.id),requirement={id:n.id,owner:n.parent,name:n.name,rev:n.rev,desc:d.desc,metrics:[]}
+  set.requirements.push(requirement)
+  lines.push('','## '+objectLabel(n),'关联对象 · '+objectLabel(node(n.parent)),d.desc)
+  if(!d.list.length)lines.push('暂无定量指标，待绑定。')
+  for(const m of d.list){
+   const z=evalMetric(m),rule=ruleOf(m),entries=z.rows.map(row=>capture(set,row,m.id))
+   requirement.metrics.push({rule,status:z.status,entries,changes:m.changes||[]})
+   lines.push('','**'+m.name+'**　'+goal(m)+'　·　'+z.status+' · 判据修订 '+rule.revision+(m.scope?' · '+m.scope:''))
+   for(const row of z.rows){
+    const value=actual(row)+(row.value!=null&&row.u!==m.unit?'（'+row.value+' '+m.unit+'）':'')
+    lines.push('- '+[row.src.role,row.name,row.ref,value,row.status,
+     row.delta!=null?'余量 '+displayDelta(row.delta)+' '+diffUnit(m):null].filter(Boolean).join(' · '))
+    for(const a of row.candidates)lines.push('- 对算候选 '+[a.id,actual(a),a.status,a.conflict?'待复核':''].filter(Boolean).join(' · '))
+   }
+  }
  }
+ lines.push('','## 本报告运行索引')
+ if(!set.runs.length)lines.push('没有引用正式运行。')
+ for(const r of set.runs){
+  lines.push('- '+[r.id,node(r.node)?.name||r.node,r.rev,r.vtSnap,r.caseId||r.input?.caseId,r.solver||'未附求解器',
+   r.mesh||'未附网格',r.value??'未附读数',r.accepted?'已采信':'候选记录',r.reason].filter(Boolean).join(' · '))
+  if(r.scope)lines.push('- '+[r.scope.object_id,r.scope.model_id,r.scope.input_sha256,r.ticket_id,r.request_id,r.extraction_id].filter(Boolean).join(' · '))
  }
- lines.push('','## 已采信运行索引（最近 10 条）');
- const refs=(S().runs||[]).filter(officialRun).slice(0,10);
- if(!refs.length)lines.push('当前没有已采信的正式运行。');
- for(const r of refs)lines.push(`- ${r.id} · ${node(r.node)?.name||r.node} · ${r.rev} · ${r.solver||'未附求解器'} · ${r.mesh||'未附网格'} · ${r.value||'未附读数'} · ${r.accepted?'已采信':'候选记录'}`);
- lines.push('','## 使用说明',(S().systemKey?'此报告采用演示数据。':'')+'验收时请核对几何、输入、单位、工况、求解器和实际结果文件。');
+ lines.push('','## 使用说明',(V.isExample()?'此报告采用演示数据。':'')+'请核对几何、输入、单位、工况、求解器和实际结果文件。')
  return lines.join('\n')
 }
 function docData(k){
@@ -277,19 +471,39 @@ function docData(k){
  if(!l.docs[k])l.docs[k]={kind:'md',body:k==='doc1'?'{{验证报告}}':'# '+(node(k)?.name||'设计说明')+'\n\n',version:1,changes:[],parent:node(k)?.parent||'engine'};
  return l.docs[k]
 }
-function resolveDoc(d){
- if(d.locked||d.kind!=='md')return d.body||'';
- const modal=node('modal')||node('capModal'),rid=node('modal')?'req1':'capModalReq',m=node(rid)&&reqData(rid).list[0];
- return d.body.replace(/\{\{(验证报告|一阶频率|当前设计|频率门限|分析结果:([A-Za-z0-9_-]+))\}\}/g,(_,key,analysisId)=>{
-  if(key==='验证报告')return report()
-  if(key==='当前设计')return reportRevision(d.parent)
-  if(key==='一阶频率')return acceptedResult(modal)?.value||'暂无正式读数'
-  if(key==='频率门限')return m?.unit==='Hz'?m.lo+' Hz':'暂无适用判据'
-  const n=node(analysisId)
-  if(!analyzable(n,d.parent))return '分析引用失效，请核对关联对象'
-  const run=acceptedResult(n)
-  return [objectLabel(n),n.rev,run?.id,run?.value||'暂无正式读数'].filter(Boolean).join(' · ')
+function resolveDoc(d,set){
+ if(d.locked||d.kind!=='md')return d.body||''
+ set??=evidenceSet(d)
+ const modal=node('modal')||node('capModal'),rid=node('modal')?'req1':'capModalReq',m=node(rid)&&reqData(rid).list[0]
+ let full
+ return d.body.replace(/\{\{(验证报告|一阶频率|当前设计|频率门限|分析结果:([A-Za-z0-9_-]+)(?:#([A-Za-z0-9_-]+))?)\}\}/g,(_,key,analysisId,cid)=>{
+  if(key==='验证报告')return full??=report(set)
+  if(key==='当前设计')return set.document.design
+  if(key==='频率门限'){
+   if(m?.unit!=='Hz')return '暂无适用判据'
+   set.document.frequencyRule=ruleOf(m)
+   return m.lo+' Hz'
+  }
+  const n=key==='一阶频率'?modal:node(analysisId)
+  if(!n||analysisId&&!analyzable(n,d.parent))return '分析引用失效，请核对关联对象'
+  const c=conditions(n).find(c=>c.id===caseKey(n,cid))
+  if(!c||c.historic&&n.rev!==c.rev)return '原工况已失效，暂无正式读数'
+  const src={kind:c.historic?'示例工况':'CAE',caseId:c.id,key:n.id}
+  const row=current(src)
+  capture(set,{...row,src})
+  if(key==='一阶频率')return actual(row)
+  return [objectLabel(n),c.name,n.rev,c.historic?'历史示例':row.run?.id,actual(row),row.x==null?row.pending:''].filter(Boolean).join(' · ')
  })
+}
+function snapshotDoc(n,d){
+ const evidence=evidenceSet(d)
+ evidence.document.id=n.id;evidence.document.name=n.name
+ const body=resolveDoc(d,evidence)
+ return copy({body,evidence})
+}
+V.requirementSnapshot=key=>{
+ const n=node(key),d=n?.type==='doc'&&docData(key)
+ if(d?.kind==='md')return d.locked?copy({body:d.body,evidence:d.evidence}):snapshotDoc(n,d)
 }
 
 function markup(md){
@@ -397,12 +611,13 @@ function csvBody(src){
 V.docs=(el,requested)=>{
  const l=L(),docs=asDoc();
  if(!docs.length){el.innerHTML=wrap('folder','工程资料','VibeFlow',btn('import','导入文件','upload')+btn('link','外部引用','link')+btn('new','新建文档','plus')+btn('newReport','生成报告','file-text','primary'),'<input type="file" hidden accept=".md,.csv,.txt,.png,.jpg,.jpeg,.pdf" data-import>'+note('还没有工程资料。可导入本地副本或新建 Markdown 文档。'));const file=$(el,'[data-import]');file.onchange=()=>file.dataset.mode==='link'?addExternal(file.files[0]):importFile(file.files[0]);on(el,k=>{if(k==='new')return newDoc();if(k==='newReport')return V.open('docs',addDoc('工程验证报告',{body:'{{验证报告}}',parent:'engine'}));file.dataset.mode=k;file.value='';file.click()});return}
- const n=docs.find(n=>n.id===requested)||docs[0],d=docData(n.id),edit=d.editing&&d.kind==='md'&&!d.locked,md=d.kind==='md',txt=resolveDoc(d);
+ const n=docs.find(n=>n.id===requested)||docs[0],d=docData(n.id),edit=d.editing&&d.kind==='md'&&!d.locked,md=d.kind==='md'
+ const preview=md&&!edit&&!d.locked?snapshotDoc(n,d):null,txt=preview?.body??resolveDoc(d)
  const rows=docs.map(x=>{const r=docData(x.id);return {id:x.id,label:objectLabel(x),icon:r.locked?'lock':r.kind==='image'?'image':r.kind==='csv'?'table':'file-text',sub:`D${r.version} · ${r.locked?'固定报告':r.kind==='external'?'外部引用':r.imported?'工程副本':r.body.includes('{{')?'动态引用':'工程文档'}${r.draft!=null?' · 草稿':''}`}});
  const content=d.kind==='external'?externalContent(el,d,n):edit?`<div class="lib-row lib-topgap">${btn('token','当前设计','','lib-chip')}${V.isExample()?btn('token','一阶频率','','lib-chip')+btn('token','频率门限','','lib-chip'):btn('reference','分析结果','','lib-chip')}${btn('token','验证报告','','lib-chip')}</div><textarea class="lib-editor" aria-label="Markdown 正文" maxlength="100000">${e(d.draft??d.body)}</textarea><div class="lib-small">插入动态引用后可跟随当前输入。草稿保存在本地，保存修订后更新正文。</div>`:md?`<div class="lib-mark">${markup(txt)}</div>`:d.kind==='csv'?csvBody(txt):d.kind==='image'&&/^data:image\/(png|jpeg);base64,/.test(txt)?`<img alt="${e(n.name)}" class="lib-preview" src="${e(txt)}">`:d.kind==='pdf'&&txt.startsWith('data:application/pdf;base64,')?`<iframe class="lib-pdf" title="PDF 预览" src="${e(txt)}"></iframe>`:'缺少内容';
  const tools=d.kind==='external'?btn('relink','重新定位','link','primary'):edit?btn('discard','放弃')+btn('save','保存修订','save','primary'):md?(d.locked?btn('copy','创建可编辑副本','copy'):btn('edit',d.draft!=null?'继续草稿':'编辑','pencil')+btn('lock','锁定报告','lock'))+btn('export','导出','download','primary'):btn('orig','下载副本','download');
  el.innerHTML=wrap('files','工程资料','VibeFlow / 文档与报告',btn('import','导入文件','upload')+btn('link','外部引用','link')+btn('new','新建文档','plus')+btn('newReport','生成报告','file-text','primary'),`<input type="file" hidden accept=".md,.csv,.txt,.png,.jpg,.jpeg,.pdf" data-import><div class="lib-panes">${pick(rows,n.id)}<article class="lib-paper"><div class="lib-work"><div><h2>${e(n.name)}</h2><div class="lib-small">D${d.version} · ${d.locked?'固定报告 · 只读':edit?'Markdown 草稿':d.kind==='external'?'外部引用 · 只读':d.imported?'工程副本':d.body.includes('{{')?'动态引用':'工程文档'} · ${e(objectLabel(node(d.parent)))}</div></div><div class="lib-row">${tools}</div></div>${d.locked?note(`锁定于 ${d.at}。原设计 ${d.design}，当时记录 ${d.ref||'未附'}。`,'info'):''}${content}
- <div class="lib-footer">${md&&!d.locked&&!edit?btn('extract','提取指标与参数','sparkles','lib-link'):''}${d.changes.length?btn('history','文档历史','history','lib-link'):''}<span class="lib-spacer"></span>${btn('req','工程需求','target','lib-link')}${!d.locked&&n.id==='doc1'?btn('cae','查看当前分析','arrow-up-right','lib-link'):''}</div></article></div>`);
+ <div class="lib-footer">${md&&!d.locked&&!edit?btn('extract','提取指标与参数','sparkles','lib-link'):''}${d.locked&&d.evidence?btn('evidence','查看固定证据','lock','lib-link'):''}${d.changes.length?btn('history','文档历史','history','lib-link'):''}<span class="lib-spacer"></span>${btn('req','工程需求','target','lib-link')}${!d.locked&&n.id==='doc1'?btn('cae','查看当前分析','arrow-up-right','lib-link'):''}</div></article></div>`);
  const file=$(el,'[data-import]');file.onchange=()=>file.dataset.mode==='import'?importFile(file.files[0]):addExternal(file.files[0],file.dataset.mode==='relink'?d:null);
  $(el,'[data-lib-pick]').onchange=ev=>V.open('docs',ev.target.value);
  if(edit)$(el,'textarea').oninput=ev=>{d.draft=ev.target.value;save()};
@@ -410,6 +625,7 @@ V.docs=(el,requested)=>{
  if(k==='select')V.open('docs',b.dataset.id);
  if(k==='new')newDoc(d.parent);
  if(k==='copy')newDoc(d.parent,n.name+' · 副本',txt);
+ if(k==='evidence'&&d.locked&&d.evidence)showEvidence('固定报告 · 证据快照',d.evidence)
  if(k==='newReport')V.open('docs',addDoc('工程验证报告 '+(docs.length+1),{body:'{{验证报告}}',parent:'engine'}));
  if(['import','link','relink'].includes(k)){file.dataset.mode=k;file.value='';file.click()}
  if(k==='edit'){d.editing=true;refresh()}
@@ -420,11 +636,12 @@ V.docs=(el,requested)=>{
    field.focus();d.draft=field.value;save()
   }
   if(k==='token')return insert(b.textContent.trim())
-  const choices=S().nodes.filter(x=>analyzable(x,d.parent))
+  const choices=caseChoices(d.parent)
   if(!choices.length)return V.toast('关联对象下没有可引用的分析，请先创建分析')
-  form('引用分析结果',label('分析',`<select name="key">${choices.map(x=>option(x.id,objectLabel(x)+' · '+(acceptedResult(x)?.value||'暂无正式读数'))).join('')}</select>`),'插入引用',q=>{
-   if(!analyzable(node(q.key),d.parent))return '分析已改变，请重新选择'
-   return ()=>insert('分析结果:'+q.key)
+  form('引用分析结果',label('分析与工况',`<select name="key">${choices.map(x=>option(x.id,x.name+' · '+x.value)).join('')}</select>`),'插入引用',q=>{
+   const selected=choices.find(item=>item.id===q.key)
+   if(!selected||!caseChoices(d.parent).some(item=>same(item.src,selected.src)))return '分析已改变，请重新选择'
+   return ()=>insert('分析结果:'+selected.src.key+'#'+selected.src.caseId)
   })
  }
  if(k==='discard'){d.editing=false;delete d.draft;refresh()}
@@ -442,10 +659,15 @@ V.docs=(el,requested)=>{
  else if(/^data:(application\/pdf|image\/(jpeg|png));base64,/.test(txt)){const a=document.createElement('a');a.href=txt;a.download=n.name;a.click()}
  }
  if(k==='export')form('导出当前文档',label('格式',`<select name="format">${option('md','Markdown · .md')+option('html','自包含 HTML · .html')+option('pdf','PDF · 使用系统打印另存')}</select>`)+note('按当前显示内容生成副本。需要固定引用时，请先锁定报告。'),'导出',q=>()=>exportDoc(n,d,q.format));
- if(k==='lock')form('固定当前报告',label('归档名称',inp('name',n.name+' · '+reportRevision(d.parent)+' · 归档','text','required'))+note('复制当前正文和已经解析的指标，另建只读记录。演示不复制真实的仿真场文件。'),'锁定副本',q=>{
+ if(k==='lock'&&preview)form('固定当前报告',label('归档名称',inp('name',n.name+' · '+reportRevision(d.parent)+' · 归档','text','required'))+note('锁定正文、判据、原值和所引用的运行记录。仿真场文件仍须在原工作区保留。'),'锁定副本',q=>{
  if(!q.name.trim())return '请填写名称';
- if(txt!==resolveDoc(d))return '来源已变化，请重新打开预览';
- const key=addDoc(q.name.trim(),{locked:true,body:txt,design:reportRevision(d.parent),parent:d.parent,at:new Date().toLocaleString('zh-CN'),ref:(S().runs||[]).filter(officialRun).slice(0,10).map(x=>x.id).join('、')});
+ if(node(n.id)!==n||!same(preview,snapshotDoc(n,d)))return '来源已变化，请重新打开预览';
+ const {evidence}=preview,at=new Date().toISOString()
+ evidence.lockedAt=at
+ const ref=evidence.runs.map(r=>r.id).join('、')
+ const body=txt+'\n\n## 固定报告索引\n'+evidence.template+' · '+n.name+' D'+d.version+' · '+at+
+  '\n设计 '+evidence.document.design+' · '+evidence.document.owner+'\n运行 '+(ref||'未附')
+ const key=addDoc(q.name.trim(),{locked:true,body,evidence,design:evidence.document.design,parent:d.parent,at,ref});
  return ()=>V.open('docs',key)
  });
  if(k==='history')V.modal('文档修订记录',`<div class="lib-dialog">${d.changes.map(x=>`<details><summary>D${x.v} · ${e(x.at)}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${e(x.body)}</pre></details>`).join('')}</div>`,()=>{});

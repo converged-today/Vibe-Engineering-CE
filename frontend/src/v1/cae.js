@@ -3361,6 +3361,8 @@ VE.cae=(el,id,snapshot=false)=>{
  if(n.standalone)top.querySelector('i').insertAdjacentHTML('afterend',tap('join','加入 Flow','workflow','primary'))
  if(selfManaged)top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend',
   tap('addCase','新建工况','plus')+tap('copyCase','复制工况','copy')+tap('externalHistory','实算记录','history'))
+ if(selfManaged) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('caseReview','核对结果','check'))
+ if(VE.session?.hasAnalysisBench&&VE.benchKind?.(n.kind)) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('bench','验证算例','calculator'))
  if(n.cases?.length>1){
   const active=s.activeCase??={},idx=Math.max(0,n.cases.findIndex(x=>x.id===active[id]))
   active[id]=n.cases[idx].id
@@ -3867,7 +3869,9 @@ VE.cae=(el,id,snapshot=false)=>{
   if(k==='trialHistory')return history()
   if(k==='jobs')return VE.jobs()
   inst.guard(()=>{
-   if(['addCase','copyCase','externalHistory'].includes(k))caseAction(k)
+   if(k==='caseReview')import('./external-mesh-binding.js').then(m=>m.openCaseReview(VE,n))
+   else if(k==='bench')VE.openBench(n)
+   else if(['addCase','copyCase','externalHistory'].includes(k))caseAction(k)
    else if(k==='new')VE.newAnalysis(n.parent)
    else if(k==='join')VE.actions.join(id)
    else if(k==='compare')VE.compare(id)

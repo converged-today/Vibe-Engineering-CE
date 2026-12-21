@@ -16,6 +16,13 @@ class InvalidPatch(Exception):
     pass
 
 
+class ObjectConflict(Conflict):
+    def __init__(self, revision: int, system: str, keys: set[str]) -> None:
+        super().__init__(revision)
+        self.system = system
+        self.keys = sorted(keys)
+
+
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(pairs)
     if len(result) != len(pairs) or "__proto__" in result:
@@ -129,6 +136,62 @@ def _updates(
     return result
 
 
+def _unique_ids(value: object) -> bool:
+    return (
+        isinstance(value, list)
+        and all(isinstance(k, str) and k.strip() for k in value)
+        and len(set(value)) == len(value)
+    )
+
+
+@dataclass(frozen=True)
+class ObjectTransaction:
+    base: int
+    upserts: dict[str, dict[str, Any]]
+    remove: list[str]
+    fields: dict[str, Any]
+    unset: list[str]
+    order: list[str] | None
+
+    @classmethod
+    def parse(cls, data: object, expected: int) -> Self:
+        if not isinstance(data, dict) or data.keys() - {
+            "base",
+            "upserts",
+            "remove",
+            "fields",
+            "unset",
+            "order",
+        }:
+            raise ValueError
+        base = data.get("base")
+        upserts, remove = data.get("upserts", {}), data.get("remove", [])
+        fields, unset = data.get("fields", {}), data.get("unset", [])
+        order = data.get("order")
+        if (
+            type(base) is not int
+            or not 0 < base <= expected
+            or not isinstance(upserts, dict)
+            or any(
+                not key.strip() or not isinstance(node, dict) or node.get("id") != key
+                for key, node in upserts.items()
+            )
+            or not _unique_ids(remove)
+            or upserts.keys() & set(remove)
+            or not isinstance(fields, dict)
+            or any(not key.strip() for key in fields)
+            or not _unique_ids(unset)
+            or fields.keys() & set(unset)
+            or "nodes" in fields
+            or "nodes" in unset
+            or "order" in data
+            and (not order or not _unique_ids(order))
+            or not (upserts or remove or fields or unset or order)
+        ):
+            raise ValueError
+        return cls(base, upserts, remove, fields, unset, order)
+
+
 @dataclass(frozen=True)
 class SessionPatch:
     expected: int
@@ -139,6 +202,7 @@ class SessionPatch:
     metadata_base: int
     fingerprint: str
     objects: dict[str, dict[str, NodeUpdate]] = field(default_factory=dict)
+    transactions: dict[str, ObjectTransaction] = field(default_factory=dict)
 
     @classmethod
     def parse(cls, data: bytearray) -> Self:
@@ -147,6 +211,7 @@ class SessionPatch:
             "expected_revision",
             "states",
             "objects",
+            "transactions",
             "index",
             "metadata",
             "bases",
@@ -171,7 +236,13 @@ class SessionPatch:
                 )
             )
             or ("index" in obj and not isinstance(index, str))
-            or not (states or metadata or index or obj.get("objects"))
+            or not (
+                states
+                or metadata
+                or index
+                or obj.get("objects")
+                or obj.get("transactions")
+            )
             or not isinstance(bases, dict)
             or bases.keys() - {"states", "metadata"}
             or ("metadata" in bases and metadata is None)
@@ -187,6 +258,12 @@ class SessionPatch:
             )
         ):
             raise ValueError
+        objects = _updates(obj.get("objects", {}), expected, states)
+        transactions = obj.get("transactions", {})
+        if not isinstance(transactions, dict) or any(
+            not key.strip() or key in states or key in objects for key in transactions
+        ):
+            raise ValueError
         return cls(
             expected,
             states,
@@ -195,7 +272,11 @@ class SessionPatch:
             versions,
             version,
             sha256(_canonical(obj)).hexdigest(),
-            _updates(obj.get("objects", {}), expected, states),
+            objects,
+            {
+                key: ObjectTransaction.parse(tx, expected)
+                for key, tx in transactions.items()
+            },
         )
 
     def merge(
@@ -204,7 +285,7 @@ class SessionPatch:
         head: bytes | None,
         read: Callable[[int], bytes] | None = None,
     ) -> bytes:
-        if self.objects:
+        if self.objects or self.transactions:
             # 节点更新须先由工程事务逐个核对基版、业务指纹和当前版本。
             raise InvalidPatch
         if self.expected > revision:

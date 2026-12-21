@@ -6,9 +6,11 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any, NamedTuple, Self
 
+from vibe_engineering.workspace import project_transactions
 from vibe_engineering.workspace.project_state import (
     Conflict,
     InvalidPatch,
+    ObjectConflict,
     SessionPatch,
     _canonical,
     decode,
@@ -148,7 +150,26 @@ def _fingerprint(state: dict[str, Any], node: dict[str, Any]) -> str:
 
 def _nodes(system: object) -> dict[str, str]:
     state = _row(system)
-    return {n["id"]: _fingerprint(state, n) for n in state.get("nodes", [])}
+    fingerprints = {n["id"]: _fingerprint(state, n) for n in state.get("nodes", [])}
+    # 旧边没有版本化端口，保持其历史指纹。普通关联和画布位置不改变输入。
+    bindings: dict[str, list[dict[str, Any]]] = {}
+    edges = state.get("edges")
+    for edge in edges if isinstance(edges, list) else []:
+        if (
+            isinstance(edge, dict)
+            and edge.get("kind") == "data"
+            and "targetVersion" in edge
+            and isinstance(edge.get("b"), str)
+            and edge["b"] in fingerprints
+        ):
+            bindings.setdefault(edge["b"], []).append(
+                {k: v for k, v in edge.items() if k != "label"}
+            )
+    for key, values in bindings.items():
+        fingerprints[key] = sha256(
+            _canonical([fingerprints[key], sorted(values, key=_canonical)])
+        ).hexdigest()
+    return fingerprints
 
 
 class ObjectDelta(NamedTuple):
@@ -316,6 +337,17 @@ class ObjectIndex:
             raise OSError("对象版本缺失")
         return end, results
 
+    def restore_point(
+        self, system: str, key: str, base: int, digest: str
+    ) -> int | None:
+        # 连续撤销时，最近一次操作本身可能就是撤销。按原对象摘要回查。
+        row = self.db.execute(
+            "SELECT * FROM object_version WHERE system_id=? AND object_id=? "
+            "AND revision<? AND sha256=? ORDER BY version DESC LIMIT 1",
+            (system, key, base, digest),
+        ).fetchone()
+        return Version.verified(self.project_id, row).revision if row else None
+
 
 def resolve_nodes(
     patch: SessionPatch,
@@ -325,7 +357,7 @@ def resolve_nodes(
     index: ObjectIndex | None = None,
 ) -> SessionPatch:
     """以最新系统为底稿替换已核对的节点。保留未触及的顺序、内容和界面状态。"""
-    if not patch.objects:
+    if not patch.objects and not patch.transactions:
         return patch
     if patch.expected > revision or head is None:
         raise Conflict(revision)
@@ -337,6 +369,60 @@ def resolve_nodes(
     # 同一基版只读取一次，校验完成前不修改工作台或原始增量请求。
     checks: dict[int, dict[str, dict[str, Any]]] = {}
     indexed = index is not None and index.start() is not None
+    for base in {tx.base for tx in patch.transactions.values()}:
+        old = current
+        if base != revision:
+            if read is None:
+                raise Conflict(revision)
+            old = _row(decode(read(base)))
+        old_owners = {row[0]: row[1] for row in old["systems"]}
+        for system, tx in patch.transactions.items():
+            if tx.base != base:
+                continue
+            state = states.get(system)
+            prior = old["states"].get(system)
+            if not state or not prior or owners.get(system) != old_owners.get(system):
+                if base != revision:
+                    raise ObjectConflict(
+                        revision, system, set(tx.upserts) | set(tx.remove)
+                    )
+                raise InvalidPatch
+            restore = None
+            undo = project_transactions.undo_target(prior, tx)
+            if undo is not None:
+                # 恢复旧输入须能回读被撤销的编辑之前的原件，不能仅凭客户端降版。
+                if index is None or not indexed or read is None:
+                    raise InvalidPatch("无法核验要撤销的输入版本。")
+                point = index.at(system, base, _nodes(prior)).get(undo)
+                if not point or base <= 1:
+                    raise InvalidPatch("缺少撤销前的原始保存点。")
+                wanted = _nodes({**prior, **tx.fields, "nodes": [tx.upserts[undo]]})[
+                    undo
+                ]
+                previous = index.restore_point(system, undo, base, wanted)
+                source = _row(decode(read(previous or max(1, point.revision - 1))))
+                restore = source["states"].get(system)
+                if not restore or {row[0]: row[1] for row in source["systems"]}.get(
+                    system
+                ) != owners.get(system):
+                    raise InvalidPatch("没有可恢复的原工况。")
+            if base != revision:
+                old_fingerprints = _nodes(prior)
+                now = _nodes(state)
+                modified = {
+                    k for k in old_fingerprints if old_fingerprints[k] != now.get(k)
+                }
+                if indexed and index is not None:
+                    modified.update(
+                        k
+                        for k, v in index.at(system, revision, now).items()
+                        if v.revision > base and v.change != "baseline"
+                    )
+                project_transactions.check_base(
+                    system, revision, tx, prior, state, modified, restore
+                )
+            expanded[system] = project_transactions.apply(state, tx, restore)
+            bases[system] = revision
     for system, updates in patch.objects.items():
         state = states.get(system, {})
         nodes = state.get("nodes", [])
@@ -396,7 +482,7 @@ def resolve_nodes(
                 ):
                     raise Conflict(revision)
     # 保留原始规范化请求摘要。合并结果取决于当前头部，不能用来识别重送。
-    return replace(patch, states=expanded, bases=bases, objects={})
+    return replace(patch, states=expanded, bases=bases, objects={}, transactions={})
 
 
 def describe(

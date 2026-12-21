@@ -3,7 +3,9 @@
 import sqlite3
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import Any
 
+from vibe_engineering.workspace import project_transactions
 from vibe_engineering.workspace.project_objects import ObjectDelta, prepare_objects
 from vibe_engineering.workspace.project_state import (
     SessionPatch,
@@ -23,6 +25,8 @@ class SessionChanges:
     metadata_changed: bool
     index_changed: bool
     objects: list[ObjectDelta]
+    relations: list[dict[str, Any]]
+    movements: list[dict[str, Any]]
 
     def encode(self, changes: list[dict[str, object]]) -> str:
         return _canonical(
@@ -31,6 +35,8 @@ class SessionChanges:
                 "metadata_changed": self.metadata_changed,
                 "index_changed": self.index_changed,
                 "object_changes": changes,
+                "relation_changes": self.relations,
+                "movements": self.movements,
             }
         ).decode()
 
@@ -59,6 +65,14 @@ def changed_scope(
         for key in keys
         if _canonical(previous.get(key)) != _canonical(current.get(key))
     )
+    relations = []
+    movements = []
+    for key in systems:
+        links, moves = project_transactions.changes(
+            key, previous.get(key), current.get(key)
+        )
+        relations.extend(links)
+        movements.extend(moves)
     return SessionChanges(
         systems,
         metadata is not None and _canonical(_metadata(old)) != _canonical(metadata),
@@ -70,6 +84,8 @@ def changed_scope(
             initial=initial,
             patch=isinstance(after, SessionPatch),
         ),
+        relations,
+        movements,
     )
 
 
@@ -165,6 +181,8 @@ class EventLog:
                     "metadata_changed": details["metadata_changed"],
                     "index_changed": details["index_changed"],
                     "object_changes": details.get("object_changes", []),
+                    "relation_changes": details.get("relation_changes", []),
+                    "movements": details.get("movements", []),
                 }
             )
         return events

@@ -1,6 +1,6 @@
 // 只有本地工作区持有会话版本。多个工作台不能用相同的旧版本相互覆盖。
 import {readCapabilities} from './capabilities.js'
-import {nodeChanges,verifySystemBases} from './object-patch.js'
+import {nodeChanges,objectTransaction,verifySystemBases} from './object-patch.js'
 import {sessionJournal} from './session-journal.js'
 
 const endpoint = '/api/personal/session'
@@ -9,7 +9,8 @@ const endpoint = '/api/personal/session'
 function capture(db) {
   if (!db) return null
   const {index, states, ...metadata} = db
-  return {index, metadata: JSON.stringify(metadata),
+  // 引用只用来区分原地编辑和整套示例重置。请求始终由捕获时的不可变字符串生成。
+  return {index, metadata: JSON.stringify(metadata), instances:new Map(Object.entries(states)),
     states: new Map(Object.entries(states).map(([id, state]) => [id, JSON.stringify(state)]))}
 }
 
@@ -52,24 +53,30 @@ export async function openSession(view) {
     const partial = supportsPatch && stored !== null
     const ids = partial ? changes(stored, snapshot) : [...snapshot.states.keys()]
     const states = Object.fromEntries(ids.map(id => [id, JSON.parse(snapshot.states.get(id) ?? 'null')]))
-    const objects = Object.create(null), verify = []
+    const objects = Object.create(null), transactions = Object.create(null), verify = []
     const payload = {expected_revision: revision}
     if (partial) {
       payload.states = states
       payload.bases = {states:Object.create(null)}
       for (const id of ids) {
         const base = systemBases.get(id) ?? initialBase
-        const delta = capabilities.hasObjectPatch &&
+        const replaced = stored.instances.get(id)!==snapshot.instances.get(id)
+        const delta = !replaced && capabilities.hasObjectPatch &&
           nodeChanges(stored.states.get(id), states[id], base, nodeBases.get(id))
         if (delta) {
           objects[id] = delta
           delete states[id]
         } else {
-          payload.bases.states[id] = base
+          const tx = !replaced && capabilities.hasObjectTransactions && objectTransaction(stored.states.get(id),states[id],base)
+          if (tx) {
+            transactions[id] = tx
+            delete states[id]
+          } else payload.bases.states[id] = base
           if (nodeBases.has(id)) verify.push(id)
         }
       }
       if (Object.keys(objects).length) payload.objects = objects
+      if (Object.keys(transactions).length) payload.transactions = transactions
       if (verify.length) await verifySystemBases(payload, verify, stored, workspace, journal.projectId)
       if (stored.metadata !== snapshot.metadata) {
         payload.metadata = JSON.parse(snapshot.metadata)
@@ -79,7 +86,7 @@ export async function openSession(view) {
     } else {
       payload.state = {...JSON.parse(snapshot.metadata), index: snapshot.index, states}
     }
-    return {snapshot, ids, objects, id: crypto.randomUUID(), method: partial ? 'PATCH' : 'PUT',
+    return {snapshot, ids, objects, transactions, id: crypto.randomUUID(), method: partial ? 'PATCH' : 'PUT',
       body: JSON.stringify(payload)}
   }
 
@@ -96,7 +103,7 @@ export async function openSession(view) {
     while (pending || changed(stored, latest)) {
       try {
         pending ??= await prepare(latest)
-        const {snapshot, method, ids, objects} = pending
+        const {snapshot, method, ids, objects, transactions} = pending
         const result = await journal.write(pending)
         conflict = result.status === 409
         if (result.status >= 400 && result.status < 500) pending = undefined
@@ -104,6 +111,8 @@ export async function openSession(view) {
           const detail = (await result.json().catch(()=>null))?.detail
           if (detail?.code === 'REQUEST_ID_REUSED') throw Error('保存请求号已用于其他内容，请先导出副本再重新打开')
           if (detail?.code === 'RESYNC_REQUIRED') throw Error('工程已切换，请先导出副本再重新打开')
+          if (detail?.code==='VERSION_CONFLICT'&&Array.isArray(detail.object_ids)&&detail.object_ids.length)
+            throw Error('对象版本冲突（'+detail.object_ids.length+' 项），请先导出副本再重新打开')
           throw Error('版本冲突，请先导出副本再重新打开')
         }
         if (result.status === 422) {
@@ -122,9 +131,11 @@ export async function openSession(view) {
         else {
           if (saved > revision + 1) lastGap = saved
           for (const key of ids) {
-            if (objects[key] && (systemBases.get(key) ?? initialBase) < lastGap) {
+            const edits = objects[key] ?? transactions[key]?.upserts
+            if (edits && (systemBases.get(key) ?? initialBase) < lastGap) {
               const versions = nodeBases.get(key) ?? new Map()
-              for (const id of Object.keys(objects[key])) versions.set(id,saved)
+              for (const id of Object.keys(edits)) versions.set(id,saved)
+              for (const id of transactions[key]?.remove ?? []) versions.delete(id)
               nodeBases.set(key, versions)
             } else {
               systemBases.set(key, saved)

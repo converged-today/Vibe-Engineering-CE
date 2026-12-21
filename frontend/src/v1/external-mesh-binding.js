@@ -424,3 +424,72 @@ export function openExternalHistory(view,node,current) {
     }
   },660)
 }
+
+// 只核对当前正式工况。入口与跨版本的只读历史分开，所有请求均为读取。
+export async function openCaseReview(view,node) {
+  const {reviewCase}=await import('./external-evidence.js')
+  const {esc:E}=view
+  const activeTab=view.active()
+  if(activeTab?.k!=='cae'||activeTab.id!==node.id||activeTab.vtLook)return
+  view.modal('核对结果 · 当前工况','<section class="ce-modal ce-aux" data-review-case></section>',body=>{
+    const box=body.querySelector('[data-review-case]')
+    const active=()=>box.isConnected&&view.active()===activeTab&&view.node(node.id)===node
+    const progress=message=>{box.textContent=message}
+    async function load(ref,binding,guard){
+      if(!view.tickets?.modelTicket||!view.session.hasModels)throw Error('请连接原工作区的本机服务。')
+      const bytes=await getBytes(view.session.workspace,binding.source_sha256)
+      guard()
+      const mesh=parseExternalMesh(bytes,binding.unit)
+      const prepared=await prepareExternal(mesh,binding)
+      guard()
+      verifyExternalModel(prepared,mesh,binding,binding.model)
+      const job=await view.tickets.modelTicket(ref,active)
+      guard()
+      if(job)verifyExternalModel(prepared,mesh,binding,job)
+      return job
+    }
+    async function run(){
+      progress('正在核对输入、原件和提取记录…')
+      try{
+        const result=await reviewCase(view,node,active,load)
+        if(!active())return
+        const {items,selected,canUse,warnings,history}=result
+        const selectedLabel=selected?'已采信 · '+selected.quantity+' '+selected.value+' '+selected.unit:
+          canUse?'未采信 · 请先核对候选和原记录':'试算只读 · 当前结果不能用于正式指标'
+        box.innerHTML='<h4>'+E(selectedLabel)+'</h4>'+
+          warnings.map(w=>'<p class="ve-red">'+E(w.request)+' · '+E(w.reason)+'</p>').join('')+
+          items.map((p,i)=>'<article><div class="ce-row"><b>'+E(p.quantity+' '+p.value+' '+p.unit)+'</b>'+
+            (selected===p?'当前选用':'候选')+
+            (canUse?'<button class="btn" data-decide="'+i+'">'+(selected===p?'复核后保留':'复核并选用')+'</button>':'')+
+            '</div><details><summary>'+E(p.finished_at+' · '+p.run_id)+'</summary><pre>'+E(JSON.stringify(p,null,2))+'</pre></details></article>').join('')+
+          (history.length?'<h4>采信记录</h4>'+history.map(r=>'<p>'+E(r.time+' · '+r.proof.run_id+' · '+r.reason)+'</p>').join(''):'')+
+          '<div data-confirm></div><div class="ve-act">'+view.button('close','关闭','','btn')+'</div>'
+        for(const button of box.querySelectorAll('[data-decide]'))button.onclick=()=>{
+          const proof=items[Number(button.dataset.decide)]
+          const panel=box.querySelector('[data-confirm]')
+          panel.innerHTML='<h4>'+E(proof.run_id+' · '+proof.value+' '+proof.unit)+'</h4>'+
+            '<p>核对本工况所有候选后再确认。原运行和已固定报告保留。</p>'+
+            '<label class="ve-field">复核理由<input maxlength="320"></label><button class="primary">确认采信</button>'
+          const input=panel.querySelector('input')
+          input.focus()
+          panel.querySelector('button').onclick=async()=>{
+            if(!input.value.trim())return view.toast('请先填写复核理由。')
+            progress('正在重新核验…')
+            try{
+              await result.decide(proof,input.value)
+              if(active())await run()
+            }catch(error){if(active())progress(error.message)}
+          }
+        }
+      }catch(error){if(active())progress(error.message)}
+    }
+    try{
+      const identity=analysisIdentity(view,node)
+      box.style.overflowWrap='anywhere'
+      box.innerHTML='<p>'+E(analysisSummary(view,node,identity))+'</p>'+
+        '<p>核验正式版本当前工况的归档输入、运行与提取。首份合格的正式结果将用于指标。重试只列为候选，已有选用不会被覆盖。此操作不会启动求解。</p>'+
+        '<div class="ve-act">'+view.button('close','取消','','btn')+'<button class="primary" data-read-case>核验归档</button></div>'
+      box.querySelector('[data-read-case]').onclick=run
+    }catch(error){progress(error.message)}
+  },690)
+}

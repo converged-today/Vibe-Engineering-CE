@@ -26,6 +26,13 @@
 - 设计正式版 V、试验方案 T、设计记录、冻结输入与运行分开追踪。查看方案不改变装配采用。图树表共用对象标识。缺少原始场或身份不匹配时拒显。
 - 示例队列只用于演练。真实作业由已配置的本机服务派发，须先预检、冻结并确认。重送复用请求号，主动重算换新号。按票据、运行和输入输出摘要查证。重开、恢复和只读回看不得触发计算。
 
+### 工况与验证算例 · 第 04–06、10、12 章
+
+- 自建分析在「核对结果 → 核验归档」复查外部网格、冻结输入、票据、输出摘要和提取。正式版首份合格结果按工况采信，重试列为候选。更换需填写理由。重开后须再次核验。静力读取最大位移（mm），模态读取首阶频率（Hz）。需求可分别绑定必验、参考，锁定报告保留当时的来源。
+- STEP 网格页可复制工况或新增对算方案。仅带入当前网格和应用过的条件，各自复核后再运行。无工况标识的旧静力票据在本机作业页查看。
+- 在新建分析中选谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力，打开「验证算例」。选择第 10 或 12 章参数，冻结并计算 SI 解析参考，按需导出 JSON。可导入独立回读核对，保留 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。此入口不派发作业、不核实运行来源、不参与采信。
+- [算例接口](../backend/vibe_engineering/api/analysis_bench.py)使用 `X-VE-Workspace`。GET `/api/personal/analysis-bench/{kind}` 取参数。向子路径 `/freeze` POST 含 `params` 的 JSON 对象，向 `/verify` POST 回读文件并用 `X-VE-Input` 传当前输入摘要。请求上限分别为 512 KiB 和 2 MiB。
+
 ### 停止、日志与重提取 · 第 05、09 章
 
 服务声明 `job-stop` 且原作业详情返回 `can_stop: true` 时，在「监控 → 请求停止」核对工况、耗时和影响。确认后向详情路径追加 `/stop`，用 POST 提交 `X-VE-Workspace` 头和原 `ticket_id`、`request_id`、`run_id`、`input_sha256`。同一运行重送只查回执。
@@ -58,7 +65,13 @@
 
 `GET /api/personal/session` 同时读取快照、工程 UUID 与事件游标。后续请求用 `X-VE-Project-Id` 绑定工程。工作台在重新联网或窗口获得焦点时检查 `session.saved`，提示其他窗口的变更，保留本地草稿。旧工程从首次新保存开始记录事件。
 
-服务声明 `object-patch` 后，单独编辑已有节点时提交 `objects[系统 ID][节点 ID] = {base, node}`，其中 `base` 为该节点已知的保存点，`node` 为完整节点。同一系统的不同节点可以并发保存。新增、删除、改归属和节点外字段仍走 `states`。同一系统不能同时出现在两者中。合并过其他窗口的修改后，整系统写入前重新核对原件，冲突时保留本地编辑。
+同一系统的单次 PATCH 只能选一种写法。已合并其他窗口的内容时，整系统写入前重新核对原件，冲突保留本地编辑。
+
+| 变更 | 写入方式 |
+| --- | --- |
+| 单独编辑已有节点 | `object-patch` 用 `objects[系统 ID][节点 ID] = {base, node}` 提交节点基版和完整节点。不同节点可并发保存。 |
+| 增删、移动、换输入或关联 | `object-transactions` 用 `transactions[系统 ID]` 一起提交 `base`、`upserts`、`remove`、可选 `order` 及系统字段 `fields`、`unset`。服务核对端口、版本、工况和下游失效。事件中的 `relation_changes`、`movements` 供回查。 |
+| 新建系统、重置或旧服务 | `states` 按系统保存，校验系统基版。 |
 
 「对象概览 → 对象变更」按系统与节点查询。事件的 `object_changes` 列出对象标识、变更类型和序号。对象序号、V/T 设计版本和保存点分别计数。只读接口 `GET /api/personal/objects` 可指定保存点 `revision`，`GET /api/personal/objects/history` 按对象序号翻页。
 
@@ -102,13 +115,14 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,job-path-plan,model-extraction,object-history,object-transaction,parametric,mesh-reuse,external-analysis,external-evidence,external-mesh*,requirement-evidence,flow-bindings,step-cases}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- plugin-center.spec.mjs personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
+npm test -- analysis-bench.spec.mjs external-evidence.spec.mjs requirement-evidence.spec.mjs plugin-center.spec.mjs personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
 cd ..
+node tests/live/v1-assistant.cjs
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )
 ```

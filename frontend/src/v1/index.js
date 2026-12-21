@@ -19,6 +19,8 @@ import './agent.js'
 import './plugin-center.js'
 import './library.js'
 import {assistantClient} from './assistant-client.js'
+import {caseEvidence} from './external-evidence.js'
+import {benchKind,openBench} from './analysis-bench.js'
 import './cae.js'
 import './flow.js'
 import './revisions.js'
@@ -41,6 +43,9 @@ const view = window.VE
 try {
   view.session = await openSession(view)
   view.assist = assistantClient(view)
+  view.caseEvidence = (node,id) => caseEvidence(view,node,id)
+  view.benchKind = benchKind
+  view.openBench = node => openBench(view,node)
   view.recoveryDialog = recoveryDialog
   view.scheduler = connectScheduler(view)
   view.tickets = connectTickets(view)

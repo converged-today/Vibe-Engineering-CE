@@ -58,6 +58,7 @@ export function sessionJournal(headers, workspace, capabilities, notify) {
 
   async function replay() {
     let external = false
+    let links = 0, moves = 0
     do {
       const response = await fetch('/api/personal/events?after=' + cursor + '&limit=100', {
         cache: 'no-store', headers: scope(),
@@ -74,12 +75,17 @@ export function sessionJournal(headers, workspace, capabilities, notify) {
         throw Error('工程事件不连续，请保留本地编辑后重开。')
       }
       for (const event of events) {
-        if (!own.delete(event.request_id) && (event.metadata_changed || event.systems.length)) external = true
+        if (!own.delete(event.request_id) && (event.metadata_changed || event.systems.length)) {
+          external = true
+          if (Array.isArray(event.relation_changes))links+=event.relation_changes.length
+          if (Array.isArray(event.movements))moves+=event.movements.length
+        }
       }
       cursor = page.cursor
       if (!page.has_more) break
     } while (true)
-    if (external) notify('其他窗口已更新工程，当前编辑已保留。保存后重新打开可查看更新。')
+    if (external) notify('其他窗口已更新工程'+(links?'，关联变更 '+links+' 项':'')+
+      (moves?'，移动 '+moves+' 项':'')+'，当前编辑已保留。保存后重新打开可查看更新。')
   }
 
   function refresh() {

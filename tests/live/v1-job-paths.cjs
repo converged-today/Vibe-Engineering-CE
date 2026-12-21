@@ -18,10 +18,24 @@ scenario('job-paths',async({page,act,shot,flush})=>{
   await act('sys:ice')
   const jobs=()=>page.evaluate(()=>VE.s.jobs.map(({id,node,status,stage,deps,run,received,reads})=>({id,node,status,stage,deps,run,received,reads})))
   const tick=count=>page.evaluate(n=>window.demoTicks(n),count)
+  // 与画布走同一端口校验和保存事务。取消预览时不能留下绑定或失效标记。
+  await flush()
+  const connect=(a,b)=>page.evaluate(([a,b])=>VE.connectFlow(a,b),[a,b])
+  const dialog=page.locator('#vedlg')
+  const snapshot=()=>page.evaluate(()=>JSON.stringify([VE.s.edges,VE.node('req1'),VE.node('engVerification')]))
+  const before=await snapshot()
+  await connect('modal','req1')
+  await dialog.locator('[name="fl-kind"][value=data]').check()
+  await dialog.locator('[data-flcancel]').click()
+  assert.equal(await snapshot(),before)
+  for(const [a,b] of [['modal','req1'],['req1','engVerification']]){
+    await connect(a,b)
+    await dialog.locator('[name="fl-kind"][value=data]').check()
+    await dialog.locator('[data-flok]').click()
+    await dialog.locator('[data-flok]').waitFor({state:'hidden'})
+  }
   const rows=await page.evaluate(()=>{
     VE.s.paused=true
-    const e=VE.s.edges
-    e.push({kind:'data',a:'modal',b:'req1'},{kind:'data',a:'req1',b:'engVerification'})
     VE.node('modal').value=''
     VE.node('modal').cases[0].value=''
     VE.runTo('doc1')
@@ -32,7 +46,6 @@ scenario('job-paths',async({page,act,shot,flush})=>{
   assert.equal((await jobs()).length,4)
   assert.deepEqual((await jobs()).find(x=>x.node==='req1').deps,[rows.modal])
   await act('canceljob:'+rows.engVerification)
-  const dialog=page.locator('#vedlg')
   const impact=await dialog.locator('[data-demo-impact]').innerText()
   for(const key of ['modal','engVerification','req1'])assert.ok(impact.includes(rows[key]))
   assert.match(impact,/继续执行/)

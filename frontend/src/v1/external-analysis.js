@@ -70,6 +70,8 @@ export function analysisIdentity(view,node) {
       !['part','assembly'].includes(part?.type)||part.standalone||
       !activeInput(view,node))
     throw Error('请先打开当前分析的可编辑工况。')
+  const issue=view.flowInputIssue?.(view.s,node)
+  if(issue)throw Error(issue)
   const analysis=analyses[node.kind]
   if (!analysis||(activeInput(view,node).solver||node.solver)!=='CalculiX') throw Error('外部网格绑定仅支持 CalculiX 静力或模态分析。')
   if (!view.session.projectId) throw Error('工程标识尚未确认，请先保存工作区。')

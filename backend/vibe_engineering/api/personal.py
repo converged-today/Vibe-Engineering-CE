@@ -35,7 +35,7 @@ from vibe_engineering.workspace.project import (
     ResyncRequired,
 )
 from vibe_engineering.workspace.project_files import MAX_BODY_BYTES
-from vibe_engineering.workspace.project_state import InvalidPatch
+from vibe_engineering.workspace.project_state import InvalidPatch, ObjectConflict
 
 __all__ = ["MAX_BODY_BYTES", "personal_router"]
 
@@ -81,6 +81,17 @@ def _storage() -> Iterator[None]:
                 "message": "工程或游标已变更，请保留编辑后重开。",
             },
         ) from exc
+    except ObjectConflict as exc:
+        raise HTTPException(
+            409,
+            {
+                "code": "VERSION_CONFLICT",
+                "revision": exc.revision,
+                "system_id": exc.system,
+                "object_ids": exc.keys,
+                "message": "节点或关联已变更，请保留本地编辑后重新加载。",
+            },
+        ) from exc
     except Conflict as exc:
         raise HTTPException(
             409,
@@ -93,7 +104,9 @@ def _storage() -> Iterator[None]:
     except MissingCheckpoint as exc:
         raise HTTPException(404, "未找到该保存点。") from exc
     except InvalidPatch as exc:
-        raise HTTPException(422, "请核对项目目录、系统与节点数据。") from exc
+        raise HTTPException(
+            422, str(exc) or "请核对项目目录、系统与节点数据。"
+        ) from exc
     except CheckpointTooLarge as exc:
         raise HTTPException(413, "合并后的工作台保存点超过 16 MiB。") from exc
     except (OSError, sqlite3.Error, ValueError, RecursionError) as exc:

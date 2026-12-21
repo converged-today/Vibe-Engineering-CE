@@ -6,6 +6,7 @@ import {setupJoint} from './step-joint.js'
 import {contactPanel,setupContact} from './step-contact.js'
 import {mountMesh} from './mesh-view'
 import {bindQuality,refusedQuality} from './quality-request.js'
+import {bindCaseCopy,guardMesh,staticCaseView,meshTemplate} from './step-cases.js'
 import {bindMeshActions,compatibleIndex} from './mesh-actions.js'
 import {replayCover,replayHistory} from './cover-replay.js'
 
@@ -556,6 +557,9 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
     alert.textContent=''
     const choice=support.value
     try {
+      const active=guardMesh(view,node,record,version)
+      const initial=version.topology?meshTemplate(node):null
+      const current=()=>el.isConnected&&active()&&(!initial||same(initial,meshTemplate(node)))
       checkConnectors(version)
       const source=readMaterial()
       const fixed=support.value==='faces'?faceSelection(mesh,version.support?.ids||[]):null
@@ -575,10 +579,11 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
       form.querySelector('fieldset').disabled=true
       const name=node.name.replace(/\.(step|stp)$/i,'').slice(0,96)+'-M'+(record.selected+1)+'.inp'
       if (fixed && !await view.session.flush()) throw Error('保存支承失败，请重试。')
-      if (!el.isConnected || record.versions[record.selected]!==version) return
+      if (!current()) return
       const spec=fixed?await supportInput(name,record,version,mesh,fixed,form):null
+      if (!current()) return
       const model=spec?await view.tickets.freezeSurface(spec):await view.tickets.freezeModel(name,text)
-      if (!el.isConnected || view.node(node.id)!==node || record.versions[record.selected]!==version) return
+      if (!current()) return
       if (choice!==support.value || (version.topology && !sameIds(renderer.selection().ids,version.support?.ids||[])) ||
           (fixed && !sameIds(fixed.ids,version.support.ids))) {
         throw Error('选区已更新，请重新预检查。')
@@ -592,9 +597,8 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
       if (fixed) model.supportSummary=`已复核固定支承 · ${fixed.sides.length} 个单元面 · ${fixed.nodes.length} 节点 · XYZ 三向`
       checkConnectors(version)
       model.mesh_id=version.mesh_id
-      if (el.isConnected) view.tickets.confirmModel(model,()=>{
-        if (!el.isConnected || view.node(node.id)!==node || node.stepMesh!==record ||
-            record.versions[record.selected]!==version || choice!==support.value ||
+      if (current()) view.tickets.confirmModel(model,()=>{
+        if (!current() || choice!==support.value ||
             (fixed && (!sameIds(fixed.ids,version.support?.ids||[]) || version.support?.mesh_id!==version.mesh_id)))
           throw Error('网格或支承已变化，请重新复核。')
         checkAssemblyConditions(version)
@@ -634,6 +638,8 @@ async function showMesh(view,el,id,statics=false) {
   const {esc:E,button:B,session}=view
   const version=record?.versions[record.selected]
   if (!version) throw Error('未找到该网格版本。')
+  const active=guardMesh(view,node,record,version)
+  const current=()=>el.isConnected&&active()
   el.textContent='正在核对 STEP 与网格…'
   const inpBytes=await getBytes(session.workspace,version.mesh.blob_sha256)
   const inp=reader.decode(inpBytes)
@@ -644,13 +650,13 @@ async function showMesh(view,el,id,statics=false) {
   const selecting=multi && !!topology && (assemblyPicker.has(version)||!!version.support?.ids.length)
   const modal=!multi||selecting
   const adapted=new Map([...refinements,['cone-rings','锥面分环加密'],['local-curvature','局部曲率加密'],['dense-curvature','曲面加密']])
-  if (!el.isConnected) return
+  if (!current()) return
   if (statics) {
     if (!session.hasMechanicsV3 || !topology || (multi&&!session.hasMechanicsV4)) throw Error('请在具备相应静力求解能力的工作区打开 STEP 网格。')
     const {mountStatics}=await import('./statics.js')
-    if (el.isConnected && view.node(id)===node && record.versions[record.selected]===version) {
+    if (current()) {
       el.textContent=''
-      el._dispose=mountStatics(view,el,version,mesh,record)
+      el._dispose=mountStatics(staticCaseView(view,node,record,version),el,version,mesh,record)
     }
     return
   }
@@ -670,6 +676,9 @@ async function showMesh(view,el,id,statics=false) {
         ${record.versions.map((item,i)=>`<button type="button" class="ve-q ${i===record.selected?'ve-on':''}" data-mesh-index="${i}" aria-pressed="${i===record.selected}">
           <span>M${i+1} · ${E(item.element_type)}<br><small>${numberText(item.size_mm)} mm</small></span></button>`).join('')}
         ${topology?`<button type="button" class="ve-q" data-reuse-mesh>${view.ico('layers')}复用网格</button>`:''}
+        ${topology&&session.hasMesh?`<button type="button" class="ve-q" data-mesh-copy="case">${view.ico('copy')}复制工况</button>
+        <button type="button" class="ve-q" data-mesh-copy="strategy">${view.ico('git-compare')}新增对算方案</button>
+        <p class="ve-sub">工况 ${E(node.meshCaseId||node.id)}<br>方案 ${E(node.meshStrategyId||node.id)}</p>`:''}
         <button type="button" class="ve-q" data-external-mesh>${view.ico('upload')}导入外部网格</button>
         <h3>几何</h3><p>${E(node.name)}</p>
         ${node.nativeRevision?`<p class="ve-sub" data-native-source>${E(node.nativeRevision.rev)} · 筋厚 ${E(node.nativeRevision.rib)} mm</p>`:''}
@@ -740,10 +749,11 @@ async function showMesh(view,el,id,statics=false) {
   el._dispose=renderer.dispose
   bindQuality(view,el,node,version,inp,exchange)
   bindMeshActions(view,el,node,record,version,mesh)
+  bindCaseCopy(view,el,node,compatibleIndex,current)
   el.querySelector('[data-file=step]').onclick=async()=>{
     try {
       const source=await getBytes(session.workspace,record.source.blob_sha256)
-      if (el.isConnected) view.download(source,node.name,'application/step')
+      if (current()) view.download(source,node.name,'application/step')
     } catch(error) {view.toast(error.message)}
   }
   el.querySelector('[data-file=inp]').onclick=()=>view.download(inpBytes,
@@ -752,7 +762,7 @@ async function showMesh(view,el,id,statics=false) {
   if (edit) edit.onclick=async()=>{
     try {
       const {openStepEdit}=await import('./step-edit.js')
-      if (!el.isConnected || view.node(id)!==node || record.versions[record.selected]!==version) return
+      if (!current()) return
       openStepEdit(view,node,(picked,stepEdit)=>{
         const settings={...version.settings}
         delete settings.profile
@@ -764,7 +774,7 @@ async function showMesh(view,el,id,statics=false) {
   if (general) general.onclick=async()=>{
     try {
       const {prepareStep}=await import('./step-replay.js')
-      if (!el.isConnected || view.node(id)!==node || record.versions[record.selected]!==version) return
+      if (!current()) return
       prepareStep(view,node,(picked,stepReplay)=>{
         const settings={...version.settings}
         delete settings.profile

@@ -34,6 +34,20 @@ class ObjectChange(BaseModel):
     change: Change
 
 
+class RelationChange(BaseModel):
+    system_id: str
+    source_id: str
+    target_id: str
+    kind: Literal["reference", "data"]
+    change: Literal["created", "updated", "deleted"]
+
+
+class Movement(BaseModel):
+    system_id: str
+    object_id: str
+    kind: Literal["parent", "position"]
+
+
 class ObjectInfo(BaseModel):
     object_id: str
     name: str | None

@@ -11,10 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from vibe_engineering.application.objects import (
     HistoryPage,
     HistoryQuery,
+    Movement,
     ObjectChange,
     ObjectsPage,
     ObjectsQuery,
     ProjectId,
+    RelationChange,
 )
 from vibe_engineering.workspace.portable import (
     BlobStore,
@@ -72,6 +74,8 @@ class SavedEvent(BaseModel):
     metadata_changed: bool
     index_changed: bool
     object_changes: list[ObjectChange] = Field(default_factory=list)
+    relation_changes: list[RelationChange] = Field(default_factory=list)
+    movements: list[Movement] = Field(default_factory=list)
 
 
 class EventPage(BaseModel):

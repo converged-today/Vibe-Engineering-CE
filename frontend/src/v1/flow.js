@@ -1,4 +1,5 @@
 // Flow · object references, display groups, typed links and execution previews.
+import {previewBinding,commitBinding,undoBinding,flowInputIssue,groupMembers,groupPlan} from './flow-bindings.js'
 (function(){
 'use strict';
 const W=window.VE, icon=W.ico, esc=x=>W.esc(String(x??'')), uid=()=>W.uid('group'), by=id=>{const n=W.node(id);return n?.standalone?undefined:n},
@@ -140,6 +141,8 @@ function status(n){
   if(n.type==='case')return n.historic?'历史记录':n.status;
   const j=live(n.id);
   if(j)return j.status==='running'?j.stage||'计算中':j.status==='blocked'?'等待输入':'排队中';
+  if(n.flowMissing?.length)return '待补输入';
+  if(flowInputIssue(W.s,n))return '待复核';
   if(n.type==='req')return W.requirementStatus(n.id);
   if(n.type==='analysis'&&n.rev!==W.s.rev&&n.input==='block'&&design(by('block'))?.key!==n.rev)return '可更新';
   return n.status||({doc:'工程资料',assembly:'当前配置',part:'已保存',analysis:'待配置',req:'待验证',plugin:'待运行'}[n.type]||'')
@@ -158,23 +161,22 @@ function meta(n) {
   return n.mass?n.mass+' kg':membersOfFlow().filter(t=>t.type==='analysis'&&t.input===n.id).length+' 项分析';
 }
 const undoStack=()=>{if(!undos.has(W.s))undos.set(W.s,[]);return undos.get(W.s)};
-function remember(link=false){
+function remember(){
   const g=state(),u=undoStack();
-  u.push({pos:copy(g.pos),groups:copy(g.groups),manual:copy(g.manual||[]),layoutKey:g.layoutKey,cam:copy(g.cam),edges:link?copy(W.s.edges):null});
+  u.push({pos:copy(g.pos),groups:copy(g.groups),manual:copy(g.manual||[]),layoutKey:g.layoutKey,cam:copy(g.cam)});
   if(u.length>40)u.shift();
 }
 W.undoFlow=()=>{
   const u=undoStack(),x=u[u.length-1];if(!x)return W.toast('当前没有可撤销的画布编辑');
-  if(x.edges&&(x.edges.some(e=>!by(e.a)||!by(e.b))||[...W.s.edges,...x.edges].some(e=>e.kind==='data'&&running(e.b))))return W.toast('引用已变化或有任务运行中，请在结束后复核连接');
+  if(x.binding)return undoLink(u,x);
   const g=state();Object.assign(g,{pos:x.pos,groups:x.groups,manual:x.manual,layoutKey:x.layoutKey,cam:x.cam,pick:[]});
-  if(x.edges)W.s.edges=x.edges;
   u.pop();W.render();W.toast('已还原上次画布操作');
 };
 W.group=(ids,name='工况组')=>{
   const g=state(), members=[...new Set(ids)].filter(id=>by(id)&&!g.groups.some(c=>c.ids.includes(id)));
   if(members.length<2){W.toast('请先选择至少两个未分组的节点');return}
   remember();
-  const c={id:uid(),name,ids:members,fold:false};g.groups.push(c);
+  const c={id:uid(),name,ids:members,members:groupMembers(W.s,members),fold:false};g.groups.push(c);
   const x=Math.max(468,...membersOfFlow().filter(n=>!members.includes(n.id)).map(n=>rect(n).x+wide+80));
   let y=90;members.forEach(id=>{g.pos[id]=xy(x,y);y+=rect(by(id)).h+28});
   g.cam=null;g.pick=[];W.save();return c;
@@ -198,58 +200,89 @@ function fitPanel(title,body,accept,ok='确定',more=''){
     el.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();el.querySelector('[data-flok]').click()}})
   })
 }
-function edgeType(a,b){
-  if(a.type==='doc'||a.type==='req'||b.type==='assembly'||b.type==='part')return '';
-  if(!['analysis','plugin','doc','req'].includes(b.type))return '';
-  if(b.type==='analysis'&&a.type==='analysis'){
-    if(/屈曲/.test(b.kind)&&/静力/.test(a.kind))return '预应力';
-    if(/疲劳/.test(b.kind))return '应力结果';
-    if(/热应力/.test(b.kind)&&/传热/.test(a.kind))return '温度场';
-    if(/谐响应|瞬态/.test(b.kind)&&/模态/.test(a.kind))return '模态基';
-    return '';
-  }
-  if(b.type==='doc')return a.type==='analysis'?'分析结果':'工程数据';
-  if(b.type==='req')return a.type==='analysis'?'结果指标':'';
-  if(a.type==='assembly'||a.type==='part')return b.type==='analysis'?'参与几何':'几何模型';
-  if(a.type==='plugin'&&b.type==='analysis')return '工具产物';
-  return '工程数据';
+W.flowInputIssue=flowInputIssue;
+W.connectFlow=(a,b)=>link(a,b);
+function editable(){
+  const tab=W.active?.();
+  if(tab?.vtLook||tab?.readOnly)throw Error('历史版本只读，请返回当前工作页');
 }
-function cycles(a,b,skip=-1){
-  const q=[b],visited=new Set();
-  while(q.length){const id=q.pop();if(id===a)return true;
-    if(visited.has(id))continue;visited.add(id);
-    W.s.edges.forEach((e,i)=>{if(e.a===id&&e.kind==='data'&&i!==skip)q.push(e.b)});
-  }
-  return false;
+const persist=()=>W.session.flush();
+async function undoLink(u,entry){
+  const s=W.s;
+  try{
+    editable();
+    await undoBinding(s,entry.binding,persist);
+    u.splice(u.indexOf(entry),1);
+    if(W.s===s){W.render();W.toast('已还原连接与输入')}
+  }catch(error){W.toast(error.message)}
 }
-function link(a,b,idx=-1){
+async function saveLink(preview,label,el,fail){
+  const u=undoStack(),s=W.s;
+  try{
+    editable();
+    const binding=await commitBinding(s,preview,{id:W.uid('edge'),label,persist});
+    u.push({binding});if(u.length>40)u.shift();
+    if(W.s!==s)return;
+    if(el?.isConnected)W.close();
+    W.render();W.toast(preview.request.remove?'已断开本条关系，保留原运行':preview.affected.length?'已更新输入，运行前请复核映射':'已保存关联，原输入保持不变')
+  }catch(error){if(el?.isConnected)fail(error.message);else W.toast(error.message)}
+}
+function impactText(plan){
+  const {binding,oldSource,affected,from,to}=plan;
+  const source=n=>[n.name,n.rev,n.vtSnap].filter(Boolean).join(' ');
+  const before=oldSource&&oldSource!==from?'替换 '+source(oldSource)+' → '+source(from)+'。':oldSource?'更新绑定。':'新增绑定。';
+  const review=plan.geometry?'请复核几何、材料、支承、接触和网格。':'';
+  return (binding?before+binding.output+' → '+binding.input+' · '+binding.unit+'。'+review:'断开 '+source(from)+' → '+source(to)+' 的输入。')+
+    '待复核 '+affected.map(n=>n.name).join('、')+'。保留原运行，确认后不自动执行。'
+}
+function link(a,b,index=-1){
   const x=by(a),y=by(b);if(!x||!y)return;
   if(a===b)return W.toast('不能连接自身');
   if(x.type==='doc'&&y.type==='doc')return W.toast('文档之间请在资料页添加引用');
-  const port=edgeType(x,y),old=idx<0?null:W.s.edges[idx],chosen=old?.kind||'reference',ordinary=(x.type==='doc'||y.type==='doc')?'资料依据':'普通关联';
-  const options='<div class="fl-duo"><strong>'+esc(x.name)+' '+esc(x.rev)+'</strong>'+icon('arrow-right',17)+'<strong>'+esc(y.name)+'</strong></div>'+
-    '<label class="fl-opt"><input type="radio" name="fl-kind" value="reference" '+(chosen==='reference'?'checked':'')+'><span><strong>'+ordinary+'</strong><small>记录来源和说明。不会改变计算输入。</small></span></label>'+
-    '<label class="fl-opt"><input type="radio" name="fl-kind" value="data" '+(!port?'disabled':'')+' '+(chosen==='data'?'checked':'')+'><span><strong>数据连接 · '+esc(port||'无兼容接口')+'</strong><small>'+(!port?'当前组合仅能建立普通关联。':'确认后纳入上游依赖。运行前仍需在对应工具核对实际输入。')+'</small></span></label>'+
+  const old=W.s.edges[index],ordinary=(x.type==='doc'||y.type==='doc')?'资料依据':'普通关联';
+  const plans={},errors={};
+  for(const kind of ['reference','data']){
+    try{editable();plans[kind]=previewBinding(W.s,{a,b,kind,index})}
+    catch(error){errors[kind]=error.message}
+  }
+  if(!plans.reference&&!plans.data)return W.toast(errors.data);
+  const chosen=old?.kind||'reference';
+  const option=(kind,title,detail)=>'<label class="fl-opt"><input type="radio" name="fl-kind" value="'+kind+'" '+(!plans[kind]?'disabled':chosen===kind?'checked':'')+'><span><strong>'+esc(title)+'</strong><small>'+esc(errors[kind]||detail)+'</small></span></label>';
+  const options='<div class="fl-duo"><strong>'+esc(x.name)+' '+esc(x.rev)+'</strong>'+icon('arrow-right',17)+'<strong>'+esc(y.name)+' '+esc(y.rev)+'</strong></div>'+
+    option('reference',ordinary,plans.reference?.disconnect?impactText(plans.reference):'记录来源和说明。不会改变计算输入。')+
+    option('data','数据连接 · '+(plans.data?.binding.port||'无兼容接口'),plans.data&&impactText(plans.data))+
     '<label>关系说明（可选）<input id="fl-note" maxlength="24" value="'+esc(old?.label||'')+'" placeholder="留空时按连接类型命名"></label>';
   fitPanel(old?'编辑连接':'确认连接',options,(el,fail)=>{
-    const kind=el.querySelector('[name="fl-kind"]:checked')?.value;
-    if(!kind||kind==='data'&&!port)return fail('请选择可用的连接类型');
-    if(W.s.edges.some((e,i)=>idx!==i&&e.kind===kind&&e.a===a&&e.b===b))return fail('两端已有同类连接，请在关联列表中编辑。');
-    if(kind==='data'&&cycles(a,b,idx))return fail('这条连接会形成循环依赖。请调整方向或建立普通关联。');
-    if((kind==='data'||old?.kind==='data')&&running(b))return fail('当前输入已用于队列，请等待任务结束后修改。');
-    const label=el.querySelector('#fl-note').value.trim()||(kind==='data'?port:ordinary);
-    const e={a,b,kind,label};if(kind==='data')Object.assign(e,{port,sourceRev:x.rev||''});
-    remember(true);
-    if(idx<0)W.s.edges.push(e);else W.s.edges[idx]=e;
-    W.close();W.render();W.toast(kind==='data'?'已记录输入依赖，运行前请复核映射':'已保存关联，原输入保持不变');
+    const plan=plans[el.querySelector('[name="fl-kind"]:checked')?.value];
+    if(!plan)return fail('请选择可用的连接类型');
+    const label=el.querySelector('#fl-note').value.trim()||plan.binding?.port||ordinary;
+    return saveLink(plan,label,el,fail)
   },old?'保存连接':'确认连接')
 }
-function unlink(i){
-  const e=W.s.edges[i];if(!e)return;
-  const go=()=>{remember(true);W.s.edges.splice(i,1);W.render();W.toast('已断开本条关系，节点与原运行保留')};
-  if(e.kind!=='data')return go();
-  if(running(e.b))return W.toast('请在当前任务结束后调整输入');
-  fitPanel('核对断开影响','<p>移除「'+esc(by(e.a)?.name)+'」到「'+esc(by(e.b)?.name)+'」的输入依赖。下次执行前请重新核对所需输入。已有计算记录会保留。</p>',()=>{W.close();go()},'断开连接');
+function unlink(index){
+  const e=W.s.edges[index];if(!e)return;
+  try{
+    editable();
+    const plan=previewBinding(W.s,{a:e.a,b:e.b,kind:e.kind,index,remove:true});
+    if(e.kind!=='data')return saveLink(plan,e.label);
+    fitPanel('核对断开影响','<p>'+esc(impactText(plan))+'</p>',(el,fail)=>saveLink(plan,e.label,el,fail),'断开连接');
+  }catch(error){W.toast(error.message)}
+}
+function runGroup(c,retry){
+  const s=W.s;
+  try{
+    editable();
+    const plan=groupPlan(W,s,c,retry);
+    const rows=plan.rows.map(row=>'<li><div><b>'+esc(row.name)+'</b><small>'+esc([row.rev,row.condition,row.solver,row.strategyId].filter(Boolean).join(' · '))+'</small></div><span>'+esc(row.reason||'待提交')+'</span></li>');
+    fitPanel('运行组内任务 · '+c.name,'<ul class="fl-listlinks">'+rows.join('')+'</ul><p class="fl-note">仅提交组内 '+plan.ids.length+' 项。组外依赖只读取已有结果。</p>',(el,fail)=>{
+      if(!plan.ids.length)return fail('组内没有符合条件的可运行任务');
+      try{
+        editable();
+        if(s!==W.s||!s.graph.groups.includes(c)||groupPlan(W,s,c,retry).stamp!==plan.stamp)return fail('组成员或输入已变化，请重新预览');
+        W.close();W.run(plan.ids)
+      }catch(error){fail(error.message)}
+    },'确认运行')
+  }catch(error){W.toast(error.message)}
 }
 function caption(n){
   return '<span class="fl-sym fl-'+esc(n.type)+'">'+icon(glyph[n.type]||'circle',16)+'</span><strong title="'+esc(n.name)+'">'+esc(n.name)+'</strong>';
@@ -781,7 +814,7 @@ W.flow=(el,id)=>{
    const ids=[...g.pick],x=Math.min(...ids.map(i=>g.pos[i].x)),y=Math.min(...ids.map(i=>g.pos[i].y));
    fitPanel('新建画布分组','<label>分组名称<input id="fl-group" maxlength="32" value="工况组 '+(g.groups.length+1)+'"></label><p>'+ids.map(i=>esc(by(i).name)).join('、')+'</p><p class="fl-note">分组可折叠或整组运行，成员的归属与输入保持原样。</p>',(box,fail)=>{
     const name=box.querySelector('#fl-group').value.trim();if(!name)return fail('请填写名称');
-    remember();const c={id:uid(),name,ids,fold:false};g.groups.push(c);
+    remember();const c={id:uid(),name,ids,members:groupMembers(s,ids),fold:false};g.groups.push(c);
     clear();pickGroup=c.id;W.close();W.sidebar?.();draw();W.save();
    },'打组')
  }
@@ -863,7 +896,18 @@ W.flow=(el,id)=>{
    if(code==='recover'&&g.preUpgrade){
      remember();g.manual=Object.keys(g.preUpgrade.pos).filter(by);Object.assign(g.pos,g.preUpgrade.pos);g.cam=g.preUpgrade.cam;g.layoutKey='';draw();W.save();return
    }
-   if(code==='casePick'){const obj=get(k);if(chosen()===k)return openRow(obj);return returnNode(obj)}
+   if(code==='casePick'){
+     const obj=get(k);
+     if(e.shiftKey||e.ctrlKey||e.metaKey){
+       if(obj.historic)return W.toast('历史工况只能回看');
+       const ids=new Set(g.pick.length?g.pick:by(s.selected)?[s.selected]:[]);
+       const id=source(obj).id;
+       if(ids.has(id)&&s.activeCase[id]===obj.caseId)ids.delete(id);else ids.add(id);
+       clear();selectRef(obj);g.pick=[...ids];draw();W.save();return
+     }
+     if(chosen()===k)return openRow(obj);
+     return returnNode(obj)
+   }
    if(code==='branch'){g.fitAll=false;return branch(k)}
    if(['grow','shrink','expandAll','collapseAll'].includes(code)){
      g.fitAll=code==='expandAll';return branch(chosen(),code==='expandAll'?'all':code==='collapseAll'?'none':code)
@@ -911,11 +955,7 @@ W.flow=(el,id)=>{
     case 'rename':return groupEdit(c);
     case 'fold':if(c&&g.m==='table')return tableAction('twist','grp_'+k);if(c){const source=connect;g.cam={...cam};c.fold=!c.fold;clear();connect=source}break;
     case 'unfold':if(c){remember();g.groups=g.groups.filter(t=>t!==c);clear();W.sidebar?.()}break;
-    case 'grun':case 'gretry':{
-      const ids=c?.ids.filter(i=>['analysis','plugin'].includes(by(i)?.type)&&!running(i)&&(code==='grun'||!by(i).value||mood(by(i))==='warn'));
-      if(!ids?.length)return W.toast('组内没有符合条件的可运行任务');
-      return W.run(ids)
-    }
+    case 'grun':case 'gretry':return c&&runGroup(c,code==='gretry');
     case 'gsummary':return summary(c);
     case 'pan':panning=!panning;break;
     case 'minus':return zoom(1/1.17);

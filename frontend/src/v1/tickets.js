@@ -79,7 +79,7 @@ export function connectTickets(view) {
     if (previous && (previous===retry?.requestId || previous===pending)) return false
     return !!(retry || pending)
   }
-  const associated=j=>j.request_id?.startsWith('inp.')
+  const associated=j=>j.request_id?.startsWith('inp.')||j.request_id?.startsWith('step.')
   function remember(id) {
     pending = id
     try {
@@ -580,7 +580,7 @@ export function connectTickets(view) {
       if (path==='/preflight' && (retry || blocked())) throw Error('请先到本机作业核对当前请求。')
       return request('/'+kind+path,data,['gap','clamp','statics'].includes(kind)?90000:15000)
     },
-    confirmMechanics:(kind,frozen,source)=>submit(mechanicsItem(kind,frozen),null,source),
+    confirmMechanics:(kind,frozen,source,link)=>submit(mechanicsItem(kind,frozen),null,source,link),
     confirmContact:(frozen,source)=>submit(contactItem(frozen),null,source),
     confirmModel:(model,source,link)=>submit(model,null,source,link),
     launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
