@@ -9,6 +9,8 @@ from collections.abc import Callable
 from hashlib import file_digest, sha256
 from pathlib import Path
 
+from . import job_stop
+
 SOLVER_SHA256 = "169fd8aa08231db949e8e68ab7cbf84c3b6d477638bf154593ab085936270f71"
 INPUTS = {
     "5c2d22475f2bb77862f67494e6e4c71f112789415aec1138cad4aa4e7df2dc47",
@@ -112,11 +114,10 @@ def solve(
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=job_stop.creation_flags(started),
         ) as process,
     ):
-        started(process.pid)
-        return process.wait()
+        return job_stop.wait(process, started, run / "R05.inp")
 
 
 def _frequencies(dat: bytes) -> list[float]:

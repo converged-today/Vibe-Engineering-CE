@@ -26,7 +26,11 @@
 - 设计正式版 V、试验方案 T、设计记录、冻结输入与运行分开追踪。查看方案不改变装配采用。图树表共用对象标识。缺少原始场或身份不匹配时拒显。
 - 示例队列只用于演练。真实作业由已配置的本机服务派发，须先预检、冻结并确认。重送复用请求号，主动重算换新号。按票据、运行和输入输出摘要查证。重开、恢复和只读回看不得触发计算。
 
-### 归档日志与重提取 · 第 05、09 章
+### 停止、归档日志与重提取 · 第 05、09 章
+
+服务声明 `job-stop` 且原作业详情返回 `can_stop: true` 时，在「监控 → 请求停止」核对工况、耗时和影响。确认后向详情路径追加 `/stop`，用 POST 提交 `X-VE-Workspace` 头和原 `ticket_id`、`request_id`、`run_id`、`input_sha256`。同一运行重送只查回执。
+
+`stop_requested_at` 记录请求时间。等待退出时仍占用调度资源，确认停止后显示「已停止」。若求解正常结束，按原流程核验结果。共享报告、重启后失去进程句柄或 Windows 无控制台时，不提供整次运行停止。
 
 在「监控 → 求解日志」查看已结束作业。服务声明 `job-logs` 时，向下表详情路径追加 `/log/pages/latest` 或 `/log/pages/1` 发起 GET。每页 50 行，可筛选和查找。行号从 1 开始，字节偏移从 0 开始。
 
@@ -74,12 +78,12 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
+node --test frontend/tests/{session,project-catalog,project-library,job-summaries,job-log,job-stop,scheduler,demo-job-paths,model-extraction,object-history,parametric,mesh-reuse,external-analysis,external-mesh*}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs --workers=1
+npm test -- personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-stop.spec.mjs --workers=1
 cd ..
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )

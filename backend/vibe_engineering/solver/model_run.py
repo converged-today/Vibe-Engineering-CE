@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from . import r05
+from . import job_stop, r05
 from .model_input import Deck, Vector
 
 TIMEOUT = 180
@@ -42,12 +42,11 @@ def solve(
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=job_stop.creation_flags(started),
         ) as process,
     ):
         try:
-            started(process.pid)
-            return process.wait(timeout=TIMEOUT)
+            return job_stop.wait(process, started, run / "mod.inp", TIMEOUT)
         except BaseException:
             process.kill()
             process.wait()

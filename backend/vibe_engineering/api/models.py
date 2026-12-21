@@ -24,7 +24,13 @@ from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.surface_support import SurfaceInput, support_deck
 
 from .job_request import workspace_command
-from .tickets import _no_query, _request_id, register_cancel, register_log_pages
+from .tickets import (
+    _no_query,
+    _request_id,
+    register_cancel,
+    register_log_pages,
+    register_stop,
+)
 
 _Payload = Annotated[dict[str, object], Depends(workspace_command)]
 
@@ -185,6 +191,10 @@ def model_router(
             matches = queue.read(job_id)
         if not matches:
             raise HTTPException(404, "找不到该模型作业。")
-        return matches[0]
+        ticket = matches[0]
+        queue.stops.describe(ticket)
+        return ticket
+
+    register_stop(router, "/model-jobs", get_job, queue.stops.request, ModelTicket)
 
     return router

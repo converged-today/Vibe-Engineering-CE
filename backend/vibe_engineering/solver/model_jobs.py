@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import job_log, jobs, model_paths, r05
+from . import job_log, job_stop, jobs, model_paths, r05
 from .job_summary import JobStatus, ModelJobSummary
 from .model_extraction import (
     Extraction,
@@ -84,6 +84,8 @@ class ModelTicket(FrozenModel):
     run_id: str | None = None
     pid: int | None = None
     exit_code: int | None = None
+    stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     frequencies_hz: list[float] = Field(default_factory=list)
     max_displacement: float | None = None
     reaction_force: list[float] = Field(default_factory=list)
@@ -159,6 +161,7 @@ class ModelQueue:
     def __init__(
         self, workspace: Path, solver: Path, *, scheduler: LocalScheduler | None = None
     ):
+        self.stops = job_stop.Controller()
         self.scheduler = scheduler
         self.root = workspace.resolve() / "model-jobs"
         self.solver = solver.absolute()
@@ -584,8 +587,11 @@ class ModelQueue:
         folder = self._folder(ticket)
         previous = ticket.model_dump_json().encode()
 
-        def started(pid: int) -> None:
+        def persist() -> None:
             nonlocal previous
+            previous = self._save(ticket, previous)
+
+        def started(pid: int) -> None:
             ticket.pid = pid
             ticket.started_at = jobs._now()
             ticket.run_id = "run-" + uuid4().hex
@@ -593,15 +599,21 @@ class ModelQueue:
             ticket.message = "CalculiX 正在求解自带模型。"
             with (folder / "run" / "started.json").open("xb") as stream:
                 stream.write(ticket.identity())
-            previous = self._save(ticket, previous)
+            persist()
 
+        control = job_stop.ManagedStart(
+            self.stops, ticket, folder, folder / "source.inp", started, persist
+        )
         try:
             ticket.message = "正在核对冻结模型与求解程序。"
-            previous = self._save(ticket, previous)
+            persist()
             try:
                 deck = self._prepare(ticket)
-                ticket.exit_code = solve(self.solver, folder, deck, started)
-                if ticket.exit_code:
+                ticket.exit_code = solve(self.solver, folder, deck, control)
+                if control.was_stopped(ticket.exit_code):
+                    ticket.status = "canceled"
+                    ticket.message = "已确认本次求解进程停止，未采信结果。"
+                elif ticket.exit_code:
                     ticket.status = "failed"
                     ticket.message = (
                         f"CalculiX 退出码 {ticket.exit_code}，请检查模型与本次日志。"
@@ -609,7 +621,7 @@ class ModelQueue:
                 else:
                     ticket.outputs_sha256 = self._run_files(ticket)
                     ticket.message = "原始输出摘要已固定，正在提取。"
-                    previous = self._save(ticket, previous)
+                    persist()
                     self._extract(ticket, deck)
             except subprocess.TimeoutExpired:
                 ticket.status = "failed"

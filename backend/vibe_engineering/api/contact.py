@@ -28,6 +28,7 @@ from .tickets import (
     register_cancel,
     register_log_pages,
     register_mesh_extraction,
+    register_stop,
 )
 
 _FIELDS = {
@@ -142,7 +143,11 @@ def contact_router(
             matches = queue.read(job_id)
         if not matches:
             raise HTTPException(404, "未找到接触作业。")
-        return matches[0]
+        ticket = matches[0]
+        queue.stops.describe(ticket)
+        return ticket
+
+    register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
 
     @router.get("/jobs/{job_id}/log")
     def log(job_id: str) -> dict[str, str]:

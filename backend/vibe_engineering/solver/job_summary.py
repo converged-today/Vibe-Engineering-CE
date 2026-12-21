@@ -19,6 +19,7 @@ class TicketSummary(BaseModel):
     submitted_at: str
     run_id: str | None
     status: JobStatus
+    stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ModelJobSummary(TicketSummary):

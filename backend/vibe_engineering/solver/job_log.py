@@ -37,6 +37,7 @@ class Ticket(Protocol):
     input_sha256: str
     outputs_sha256: dict[str, str]
     status: JobStatus
+    stop_requested_at: str | None
 
     def identity(self) -> bytes: ...
 
@@ -190,7 +191,10 @@ def _raw(folder: Path, ticket: Ticket, *, deck: bool) -> bytes:
         r05.check_path(path, directory=True)
     if (
         folder.name != ticket.job_id
-        or ticket.status not in {"completed", "failed", "incomplete"}
+        or (
+            ticket.status not in {"completed", "failed", "incomplete"}
+            and not (ticket.status == "canceled" and ticket.stop_requested_at)
+        )
         or not ticket.finished_at
         or not ticket.started_at
         or not ticket.run_id
@@ -205,7 +209,7 @@ def _raw(folder: Path, ticket: Ticket, *, deck: bool) -> bytes:
 def capture(folder: Path, ticket: Ticket, *, deck: bool) -> str | None:
     """只在求解退出时固定独立诊断摘要，不为旧票据补造输出清单。"""
     if (
-        ticket.status not in {"failed", "incomplete"}
+        ticket.status not in {"failed", "incomplete", "canceled"}
         or not ticket.run_id
         or ticket.outputs_sha256
     ):

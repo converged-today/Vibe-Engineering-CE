@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import Field
 
-from . import job_log, jobs, mesh_archive, model_run, r05
+from . import job_log, job_stop, jobs, mesh_archive, model_run, r05
 from .archive_files import read as _read
 from .contact import Conditions, Frozen, build
 from .contact_geometry import Stack, inspect, read_stack
@@ -56,6 +56,8 @@ class Ticket(Frozen):
     run_id: str | None = None
     pid: int | None = None
     exit_code: int | None = None
+    stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
@@ -213,6 +215,7 @@ class ContactQueue:
     def __init__(
         self, workspace: Path, solver: Path, *, scheduler: LocalScheduler | None = None
     ):
+        self.stops = job_stop.Controller()
         self.scheduler = scheduler
         self.meshes = mesh_root(workspace)
         self.root = self.meshes.parent / "contact-jobs"
@@ -471,16 +474,27 @@ class ContactQueue:
         run = folder / "run"
         previous = _record(ticket)
 
-        def started(pid: int) -> None:
+        def persist() -> None:
             nonlocal previous
+            previous = _advance(folder, previous, ticket)
+
+        def started(pid: int) -> None:
             ticket.pid = pid
             ticket.run_id = "run-" + uuid4().hex
             ticket.started_at = jobs._now()
             ticket.status = "running"
             ticket.message = "CalculiX 正在求解两体无摩擦接触。"
             _write(run / "started.json", ticket.identity())
-            previous = _advance(folder, previous, ticket)
+            persist()
 
+        control = job_stop.ManagedStart(
+            self.stops,
+            ticket,
+            folder,
+            self.root / ticket.model_id / "input.inp",
+            started,
+            persist,
+        )
         try:
             try:
                 model, stack, deck = self.frozen(ticket.model_id)
@@ -491,17 +505,20 @@ class ContactQueue:
                 ):
                     raise ValueError
                 ticket.message = "正在核对冻结接触输入与求解程序。"
-                previous = _advance(folder, previous, ticket)
+                persist()
                 run.mkdir()
                 with TemporaryDirectory(prefix="ve-cc-") as temp:
                     try:
                         ticket.exit_code = model_run.solve(
-                            self.solver, Path(temp), deck, started
+                            self.solver, Path(temp), deck, control
                         )
                     finally:
                         if ticket.run_id:
                             _archive(folder, Path(temp) / "run", ticket)
-                if ticket.exit_code:
+                if control.was_stopped(ticket.exit_code):
+                    ticket.status = "canceled"
+                    ticket.message = "已确认本次求解进程停止，未采信结果。"
+                elif ticket.exit_code:
                     ticket.status = "failed"
                     ticket.message = (
                         f"CalculiX 退出码 {ticket.exit_code}，请检查接触和日志。"
@@ -509,7 +526,7 @@ class ContactQueue:
                 else:
                     self._verify(ticket)
                     ticket.message = "接触作业原始输出摘要已固定，正在提取。"
-                    previous = _advance(folder, previous, ticket)
+                    persist()
                     self._extract(ticket, (model, stack, deck))
             except subprocess.TimeoutExpired:
                 ticket.status = "failed"

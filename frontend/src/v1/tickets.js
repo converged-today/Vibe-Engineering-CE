@@ -4,6 +4,7 @@ import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
 import {mountExtraction} from './model-extraction.js'
 import {logIdentity,mountJobLog} from './job-log.js'
+import {mountJobStop,stopped,stopRequested} from './job-stop.js'
 import {prepareReport,showReport} from './model-reports.js'
 import {contactItem,contactReport,completeContact,isContact} from './contact-results.js'
 
@@ -34,11 +35,11 @@ const modelInfo = j => ({
 })
 
 // 摘要只允许列表身份与执行状态进入本地记录，详情单独向完整校验接口读取。
-function ticketSummary({job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status}) {
+function ticketSummary({job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status,stop_requested_at}) {
   if (!/^job-[a-f0-9]{32}$/.test(job_id) || !/^ticket-[a-f0-9]{32}$/.test(ticket_id) ||
       !/^[a-f0-9]{64}$/.test(input_sha256) || !request_id || !submitted_at ||
       !Object.hasOwn(labels,status)) throw Error('作业摘要缺少有效票据。')
-  return {summary:true,job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status}
+  return {summary:true,job_id,ticket_id,request_id,input_sha256,run_id,submitted_at,status,stop_requested_at}
 }
 
 function modelSummary(j) {
@@ -152,6 +153,9 @@ export function connectTickets(view) {
   }
 
   function describe(j) {
+    if (j.status==='running'&&stopRequested(j))return '终止中'
+    if (stopped(j))return '已停止'
+    if (j.status==='canceled')return j.run_id||j.stop_requested_at?'待核实':'已取消排队'
     if (pendingCheck(j)) return '已执行 · 输出待核验'
     if (j.status === 'completed' && !validOutput(j)) return '输出不完整'
     return labels[j.status] || '待核实'
@@ -199,6 +203,8 @@ export function connectTickets(view) {
     else if (expected.model_id) keys.push('normalized_sha256','analysis','name')
     if ((expected.report_plan_sha256??null)!==(job.report_plan_sha256??null)) throw Error('报告计划与原票据不匹配。')
     if (expected.run_id || expected.status==='completed') keys.push('run_id')
+    if (expected.stop_requested_at)keys.push('stop_requested_at')
+    if (job.stop_requested_at!=null&&!stopRequested(job))throw Error('停止请求与运行记录不匹配。')
     if (keys.some(k=>expected[k]!==job[k]) ||
         (isMechanics(expected) && !expected.summary && !same(expected.model,job.model))) throw Error('票据与请求不匹配。')
     return job
@@ -250,16 +256,17 @@ export function connectTickets(view) {
         ${validOutput(job) && job.analysis==='static' && job.reaction_force?.length===3
           ? `<div class="ve-job" data-reaction>支承反力合计 · X / Y / Z<span class="ve-fill"></span>${job.reaction_force.map(v=>v.toPrecision(5)).join(' / ')} · 输入力单位</div>` : ''}
         <details id="ccx-files"><summary>执行记录与文件摘要</summary><pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere">${[
-          ['提交',job.submitted_at],['启动',job.started_at],['结束',job.finished_at],
+          ['提交',job.submitted_at],['启动',job.started_at],['请求停止',job.stop_requested_at],['结束',job.finished_at],
           ['进程号',job.pid],['退出码',job.exit_code],['前次作业',job.previous_job_id],
           ['求解器 SHA-256',job.solver_sha256],...Object.entries(job.outputs_sha256 || {}),
           ['日志 SHA-256',job.log_sha256],
         ].filter(([,value])=>value!=null).map(([k,value])=>esc(k)+'　'+esc(value)).join('\n')}</pre></details>
         ${showLog?'<details id="ccx-log"><summary>求解日志</summary><pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>':''}
-        ${paged&&!showLog&&job.run_id&&['completed','failed','incomplete'].includes(job.status)?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
+        ${paged&&!showLog&&job.run_id&&(['completed','failed','incomplete'].includes(job.status)||stopped(job))?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
+        ${stopRequested(job)?'<p class="ve-sub" data-stop-time>停止请求已登记　'+esc(job.stop_requested_at)+(job.status==='running'?' · 等待进程退出':'')+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
-        ${!blocked() && !associated(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+        ${!live(job) && !blocked() && !associated(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
       if (job.analysis==='statics' && validOutput(job)) {
         const open=document.createElement('button')
         open.type='button'
@@ -289,9 +296,14 @@ export function connectTickets(view) {
         target.querySelector('.ve-act').prepend(compare)
       }
       mountExtraction({view,target,job,request,refresh,monitor})
+      const path=routeFor(job)+encodeURIComponent(id)
+      const current=()=>{
+        const items=jobs.filter(item=>item.job_id===id)
+        return expected.status==='running'&&items.length===1&&same(items[0],expected)
+      }
+      mountJobStop({view,target,job,path,current,request,readTicket,verifyTicket,refresh,monitor})
       const log = target.querySelector('#ccx-log')
       if (!log)return
-      const path=routeFor(job)+encodeURIComponent(id)
       if (paged)return mountJobLog({view,target,job,log,path,request})
       log.ontoggle = async () => {
         if (!log.open) return

@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import job_log, jobs, mesh_archive, model_run, r05, step_mesh
+from . import job_log, job_stop, jobs, mesh_archive, model_run, r05, step_mesh
 from .archive_files import read as _read
 from .job_summary import JobStatus, JobSummary
 from .model_extraction import (
@@ -147,6 +147,8 @@ class Ticket(BaseModel):
     run_id: str | None = Field(default=None, pattern="^run-[a-f0-9]{32}$")
     pid: int | None = Field(default=None, gt=0)
     exit_code: int | None = None
+    stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     status: JobStatus = "queued"
     message: str = "已冻结，等待本机求解。"
     outputs_sha256: dict[str, Digest] = Field(default_factory=dict)
@@ -247,6 +249,7 @@ class MechanicsQueue:
         *,
         scheduler: LocalScheduler | None = None,
     ):
+        self.stops = job_stop.Controller()
         self.scheduler = scheduler
         self.kind = kind
         self.name = _NAMES[kind]
@@ -886,8 +889,11 @@ class MechanicsQueue:
         run = folder / "run"
         previous = ticket.record()
 
-        def started(pid: int) -> None:
+        def persist() -> None:
             nonlocal previous
+            previous = _advance(folder, previous, ticket)
+
+        def started(pid: int) -> None:
             for path in (self.root, folder, run):
                 r05.check_path(path, directory=True)
             ticket.pid = pid
@@ -896,8 +902,16 @@ class MechanicsQueue:
             ticket.status = "running"
             ticket.message = f"CalculiX 正在求解{self.name}模型。"
             _write(run / "started.json", ticket.identity())
-            previous = _advance(folder, previous, ticket)
+            persist()
 
+        control = job_stop.ManagedStart(
+            self.stops,
+            ticket,
+            folder,
+            self.root / ticket.model_id / "input.inp",
+            started,
+            persist,
+        )
         try:
             try:
                 model, deck = self._frozen(ticket.model_id)
@@ -908,17 +922,20 @@ class MechanicsQueue:
                 ):
                     raise ValueError
                 ticket.message = "正在核对冻结输入与求解程序。"
-                previous = _advance(folder, previous, ticket)
+                persist()
                 run.mkdir()
                 with TemporaryDirectory(prefix="ve-mc-") as temp:
                     try:
                         ticket.exit_code = model_run.solve(
-                            self.solver, Path(temp), deck, started
+                            self.solver, Path(temp), deck, control
                         )
                     finally:
                         if ticket.run_id:
                             _archive(folder, Path(temp) / "run", ticket, self.outputs)
-                if ticket.exit_code:
+                if control.was_stopped(ticket.exit_code):
+                    ticket.status = "canceled"
+                    ticket.message = "已确认本次求解进程停止，未采信结果。"
+                elif ticket.exit_code:
                     ticket.status = "failed"
                     ticket.message = (
                         f"CalculiX 退出码 {ticket.exit_code}，请检查求解日志。"
@@ -926,7 +943,7 @@ class MechanicsQueue:
                 else:
                     self._verify(ticket)
                     ticket.message = f"{self.name}原始输出摘要已固定，正在提取。"
-                    previous = _advance(folder, previous, ticket)
+                    persist()
                     self._extract(ticket, (model, deck))
             except subprocess.TimeoutExpired:
                 ticket.status = "failed"

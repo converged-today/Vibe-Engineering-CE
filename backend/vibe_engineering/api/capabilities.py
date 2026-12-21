@@ -56,7 +56,7 @@ def capabilities(
     register("kit", "personal-kit")
     register("archive", "modal-archive")
     register(
-        "models model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-logs",
+        "models model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-stop job-logs",
         "calculix",
     )
     register("deck-summaries deck-extraction", "calculix", "modal-deck")

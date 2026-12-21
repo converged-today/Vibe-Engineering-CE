@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import job_log, r05
+from . import job_log, job_stop, r05
 from .job_summary import JobStatus, TicketSummary
 from .model_extraction import (
     DeckExtractRequest,
@@ -43,6 +43,10 @@ class CancelRequest(BaseModel):
     ticket_id: str = Field(pattern=r"^ticket-[0-9a-f]{32}$")
     request_id: str = Field(pattern=r"^\w[\w.:-]{0,127}$")
     input_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class StopRequest(CancelRequest):
+    run_id: str = Field(pattern=r"^run-[0-9a-f]{32}$")
 
 
 class CancelConflict(ValueError):
@@ -127,7 +131,7 @@ def _cancel[T: BaseModel](
         or summary.input_sha256 != request.input_sha256
     ):
         raise CancelConflict("票据、请求号或输入摘要不匹配。")
-    if summary.status == "canceled":
+    if summary.status == "canceled" and not summary.run_id:
         return ticket
     if summary.status == "unknown" or scheduler is None:
         raise CancelConflict("作业状态待核实，无法撤销。")
@@ -173,6 +177,8 @@ class Ticket(BaseModel):
     run_id: str | None = None
     pid: int | None = None
     exit_code: int | None = None
+    stop_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    can_stop: bool = Field(default=False, exclude_if=lambda v: not v)
     frequencies_hz: list[float] = Field(default_factory=list)
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
 
@@ -236,6 +242,7 @@ class Queue:
         *,
         scheduler: LocalScheduler | None = None,
     ) -> None:
+        self.stops = job_stop.Controller()
         self.scheduler = scheduler
         self.root = workspace.resolve() / "jobs"
         self.solver = solver.absolute()
@@ -551,8 +558,11 @@ class Queue:
         folder = self.folder(ticket)
         previous = ticket.model_dump_json().encode()
 
-        def started(pid: int) -> None:
+        def persist() -> None:
             nonlocal previous
+            previous = self._save(ticket, previous)
+
+        def started(pid: int) -> None:
             ticket.pid = pid
             ticket.started_at = _now()
             ticket.run_id = "run-" + uuid4().hex
@@ -560,17 +570,23 @@ class Queue:
             ticket.message = "CalculiX 正在求解 R05 八孔模态。"
             with (folder / "run" / "started.json").open("xb") as stream:
                 stream.write(ticket.identity())
-            previous = self._save(ticket, previous)
+            persist()
 
+        control = job_stop.ManagedStart(
+            self.stops, ticket, folder, folder / "R05.inp", started, persist
+        )
         try:
             ticket.message = "正在核对冻结输入和求解程序。"
-            previous = self._save(ticket, previous)
+            persist()
             try:
                 r05.check_path(self.root, directory=True)
                 ticket.exit_code = r05.solve(
-                    self.solver, folder, ticket.input_sha256, started
+                    self.solver, folder, ticket.input_sha256, control
                 )
-                if ticket.exit_code != 0:
+                if control.was_stopped(ticket.exit_code):
+                    ticket.status = "canceled"
+                    ticket.message = "已确认本次求解进程停止，未采信结果。"
+                elif ticket.exit_code:
                     ticket.status = "failed"
                     ticket.message = (
                         f"CalculiX 退出码 {ticket.exit_code}，请查看本次日志。"
@@ -578,7 +594,7 @@ class Queue:
                 else:
                     ticket.outputs_sha256 = self._run_files(ticket)
                     ticket.message = "R05 原始输出摘要已固定，正在提取。"
-                    previous = self._save(ticket, previous)
+                    persist()
                     self._extract(ticket, folder)
             except r05.RunPathTooLong:
                 ticket.status = "failed"

@@ -1,5 +1,6 @@
 // 第 05、09 章 AC-042。只读已归档的 ccx.log，日志级别不参与作业状态判断。
 import {same} from './mechanics-state.js'
+import {stopped} from './job-stop.js'
 
 const size=50
 const levels={info:'信息',warning:'警告',error:'错误'}
@@ -9,7 +10,7 @@ const digest=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s)
 export function logIdentity(job) {
   const {job_id,ticket_id,request_id,run_id,input_sha256}=job
   const log_sha256=job.outputs_sha256?.['ccx.log']??job.log_sha256
-  if (job.summary||!['completed','incomplete','failed'].includes(job.status)||
+  if (job.summary||(!['completed','incomplete','failed'].includes(job.status)&&!stopped(job))||
       typeof job.finished_at!=='string'||!Number.isFinite(Date.parse(job.finished_at))||
       !['job','ticket','run'].every(k=>typeof job[k+'_id']==='string'&&new RegExp('^'+k+'-[0-9a-f]{32}$').test(job[k+'_id']))||
       typeof request_id!=='string'||!request_id||!digest(input_sha256)||!digest(log_sha256)||

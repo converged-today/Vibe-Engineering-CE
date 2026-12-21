@@ -206,7 +206,8 @@ def test_routes_use_only_the_bound_queue(
 ) -> None:
     root = tmp_path / "工作区"
     queues: dict[Kind, Mock] = {
-        k: create_autospec(MechanicsQueue, instance=True, spec_set=True) for k in KINDS
+        k: create_autospec(MechanicsQueue(root, tmp_path / "ccx.exe", k), spec_set=True)
+        for k in KINDS
     }
 
     def bind(workspace: Path, solver: Path, kind: Kind) -> Mock:

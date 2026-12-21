@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from vibe_engineering.api.job_request import read_job_body, workspace_command
+from vibe_engineering.solver import job_stop
 from vibe_engineering.solver.job_log import Archive, Page
 from vibe_engineering.solver.job_summary import TicketSummary
 from vibe_engineering.solver.jobs import (
@@ -20,6 +21,7 @@ from vibe_engineering.solver.jobs import (
     ExtractRequest,
     Queue,
     RequestReused,
+    StopRequest,
     Ticket,
 )
 from vibe_engineering.solver.model_extraction import MeshExtractRequest, TicketChanged
@@ -103,6 +105,41 @@ def register_mesh_extraction(
             raise HTTPException(
                 503, "本机作业提取记录无法读写，请核对原票据。"
             ) from exc
+
+
+def register_stop(
+    router: APIRouter,
+    path: str,
+    get_job: Callable[[str], job_stop.Ticket],
+    stop: Callable[[job_stop.Ticket], None],
+    ticket_type: type[BaseModel],
+) -> None:
+    @router.post(path + "/{job_id}/stop", response_model=ticket_type)
+    def stop_job(
+        job_id: str, payload: Annotated[dict[str, object], Depends(workspace_command)]
+    ) -> job_stop.Ticket:
+        try:
+            request = StopRequest.model_validate(payload)
+        except ValueError as exc:
+            raise HTTPException(
+                422, "停止仅接受票据号、请求号、运行号与输入摘要。"
+            ) from exc
+        ticket = get_job(job_id)
+        if (
+            ticket.job_id != job_id
+            or ticket.ticket_id != request.ticket_id
+            or ticket.request_id != request.request_id
+            or ticket.input_sha256 != request.input_sha256
+            or ticket.run_id != request.run_id
+        ):
+            raise HTTPException(409, "停止请求与原运行不匹配。")
+        try:
+            stop(ticket)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise HTTPException(
+                409, "无法核实本机受管进程或登记停止请求，请刷新作业。"
+            ) from exc
+        return get_job(job_id)
 
 
 def register_cancel(
@@ -194,7 +231,11 @@ def ticket_router(
             matches = queue.read(job_id=job_id)
         if not matches:
             raise HTTPException(404, "找不到该作业。")
-        return matches[0]
+        ticket = matches[0]
+        queue.stops.describe(ticket)
+        return ticket
+
+    register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
 
     @router.get("/jobs/{job_id}/log")
     def get_log(job_id: str) -> dict[str, str]:

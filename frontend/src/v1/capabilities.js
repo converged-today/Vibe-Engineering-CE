@@ -4,7 +4,7 @@ const features = [
   'mesh', 'mesh-quality', 'balanced-mesh', 'graded-mesh', 'material-library',
   'mechanics', 'mechanics-v2', 'mechanics-v3', 'mechanics-v4', 'connectors',
   'contact', 'models', 'job-summaries', 'model-summaries', 'deck-summaries', 'deck-extraction', 'model-reports', 'model-extraction', 'mesh-extraction',
-  'object-history', 'object-patch', 'scheduler', 'scheduler-resources', 'job-cancel', 'job-logs', 'session-patch', 'session-events', 'session-receipts',
+  'object-history', 'object-patch', 'scheduler', 'scheduler-resources', 'job-cancel', 'job-stop', 'job-logs', 'session-patch', 'session-events', 'session-receipts',
 ]
 
 export async function readCapabilities(headers, workspace) {
