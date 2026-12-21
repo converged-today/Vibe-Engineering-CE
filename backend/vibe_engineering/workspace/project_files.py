@@ -25,10 +25,16 @@ if sys.platform == "win32":
     _MOVEFILE_WRITE_THROUGH = 0x8
 
 
-def entry(path: Path, *, directory: bool = False) -> os.stat_result | None:
+def entry(
+    path: Path, *, directory: bool = False, rollback_journal: bool = False
+) -> os.stat_result | None:
     """只允许逐级检查过的本机目录和无其他链接的普通文件。"""
     try:
         info = path.lstat()
+        # macOS 上并发提交删除 SQLite 回滚日志时，lstat 偶尔仍返回已解除链接的文件。
+        # 仅对这个瞬态复查一次。替换后的条目仍须完整通过下方检查。
+        if rollback_journal and stat.S_ISREG(info.st_mode) and info.st_nlink == 0:
+            info = path.lstat()
     except FileNotFoundError:
         return None
     if (
@@ -45,13 +51,14 @@ def transaction(
     path: Path, *, mode: Literal["ro", "rw", "rwc", "query"] = "ro"
 ) -> Iterator[sqlite3.Connection]:
     # 仅在私有初始化目录允许 SQLite 建库。已有入口决不能重建空库。
-    for suffix in ("", "-journal", "-wal", "-shm"):
+    for suffix in ("", "-wal", "-shm"):
         entry(path.with_name(path.name + suffix))
+    journal = entry(path.with_name(path.name + "-journal"), rollback_journal=True)
     # 未提交的脏页可能已写入主库。仅在存在回滚日志时允许 SQLite 自动恢复，
     # 工程查询仍禁止写 SQL。旧版源库始终以 mode=ro 打开。
     access = mode
     if mode == "query":
-        access = "rw" if entry(path.with_name(path.name + "-journal")) else "ro"
+        access = "rw" if journal else "ro"
     with closing(sqlite3.connect(f"{path.as_uri()}?mode={access}", uri=True)) as db, db:
         db.execute("PRAGMA trusted_schema=OFF")
         if mode in {"ro", "query"}:

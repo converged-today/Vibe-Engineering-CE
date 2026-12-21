@@ -1,8 +1,10 @@
 """AC-030 个人材料修订与静力赋材、工程保存、旧运行的隔离。"""
 
 import json
+import os
 import re
 import sqlite3
+import stat
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
@@ -211,6 +213,40 @@ def test_curve_points(tmp_path: Path) -> None:
         dry = {**ALLOY, "curve": no_density}
         assert client.post(URL, json={"material": dry}).json()["material"] == dry
         assert len(client.get(URL).json()["items"]) == 1
+
+
+@pytest.mark.parametrize("replacement", [None, 0, 2])
+def test_concurrent_journal_removal_rechecks_only_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replacement: int | None
+) -> None:
+    with _client(tmp_path) as client:
+        first = client.post(URL, json=CREATE).json()
+        database = tmp_path / DB
+        journal = database.with_name(database.name + "-journal")
+        original = Path.lstat
+        calls = 0
+
+        def during_commit(path: Path) -> os.stat_result:
+            nonlocal calls
+            if path != journal:
+                return original(path)
+            calls += 1
+            links = 0 if calls == 1 else replacement
+            if links is None:
+                raise FileNotFoundError
+            fields = list(original(database))
+            fields[stat.ST_NLINK] = links
+            return os.stat_result(fields)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "lstat", during_commit)
+            response = client.post(URL, json=first)
+        assert calls == 2
+        assert response.status_code == (200 if replacement is None else 503)
+        items = client.get(URL).json()["items"]
+        assert items == (
+            [first, {**first, "revision": 2}] if replacement is None else [first]
+        )
 
 
 def test_multiple_writers(tmp_path: Path) -> None:
