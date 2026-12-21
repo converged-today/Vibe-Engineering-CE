@@ -1,0 +1,55 @@
+{
+  "format": "solidcraft/91",
+  "name": "Bar",
+  "units": "mm",
+  "params": [
+    {
+      "name": "span",
+      "expr": "80 mm",
+      "unit": "mm",
+      "model": false
+    },
+    {
+      "name": "baseWidth",
+      "expr": "10 mm",
+      "unit": "mm",
+      "model": false
+    },
+    {
+      "name": "rise",
+      "expr": "baseWidth",
+      "unit": "mm",
+      "model": false
+    }
+  ],
+  "features": [
+    {
+      "id": 1,
+      "name": "Bar",
+      "type": "box",
+      "suppressed": false,
+      "body_names": [
+        "Bar"
+      ],
+      "requested_body_names": [
+        "Bar"
+      ],
+      "param_names": [
+        "d1",
+        "d2",
+        "d3"
+      ],
+      "corner": [
+        0,
+        0,
+        0
+      ],
+      "length": "span",
+      "width": "baseWidth",
+      "height": "rise",
+      "operation": "new_body"
+    }
+  ],
+  "next_id": 2,
+  "next_component_color_index": 0
+}

@@ -143,23 +143,122 @@ def _det(a: Vector, b: Vector, c: Vector) -> float:
     )
 
 
+# 在自然坐标中预计算形函数导数。同一单元族的角点、中心和积分点共用权重。
+_HEX = (
+    (-1, -1, -1),
+    (1, -1, -1),
+    (1, 1, -1),
+    (-1, 1, -1),
+    (-1, -1, 1),
+    (1, -1, 1),
+    (1, 1, 1),
+    (-1, 1, 1),
+)
+_HEX_EDGES = tuple(
+    (i, j)
+    for i, a in enumerate(_HEX)
+    for j, b in enumerate(_HEX)
+    if j > i and sum(x != y for x, y in zip(a, b, strict=True)) == 1
+)
+_TET_EDGES = ((0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3))
+type Gradients = tuple[tuple[float, ...], ...]
+
+
+def _hex_gradients(scale: float, corner: tuple[int, int, int]) -> Gradients:
+    r, s, t = (v * scale for v in corner)
+    return (
+        tuple(a * (1 + b * s) * (1 + c * t) / 8 for a, b, c in _HEX),
+        tuple(b * (1 + a * r) * (1 + c * t) / 8 for a, b, c in _HEX),
+        tuple(c * (1 + a * r) * (1 + b * s) / 8 for a, b, c in _HEX),
+    )
+
+
+def _tet_gradients(high: float, i: int) -> Gradients:
+    # L0 = 1 - L1 - L2 - L3。前四个基函数是 Li(2Li-1)，其余为 4LiLj。
+    weights = [high if j == i else (1 - high) / 3 for j in range(4)]
+    result = []
+    for axis in (1, 2, 3):
+        d = [-1, 0, 0, 0]
+        d[axis] = 1
+        row = [(4 * l - 1) * dl for l, dl in zip(weights, d, strict=True)]
+        row.extend(4 * (d[a] * weights[b] + weights[a] * d[b]) for a, b in _TET_EDGES)
+        result.append(tuple(row))
+    return tuple(result)
+
+
+_HEX_SAMPLES = [_hex_gradients(0, _HEX[0])] + [
+    _hex_gradients(scale, c) for scale in (1, 1 / math.sqrt(3)) for c in _HEX
+]
+_TET_SAMPLES = [_tet_gradients(0.25, 0)] + [
+    _tet_gradients(high, i)
+    for high in (1, (5 + 3 * math.sqrt(5)) / 20)
+    for i in range(4)
+]
+
+
+def _positive(a: Vector, b: Vector, c: Vector) -> None:
+    det = _det(a, b, c)
+    if not math.isfinite(det) or det <= 1e-12 * math.hypot(*a) * math.hypot(
+        *b
+    ) * math.hypot(*c):
+        raise InvalidModel("单元方向错误或近似退化。")
+
+
 def _geometry(kind: str, points: list[Vector]) -> None:
     if len(set(points)) != len(points):
         raise InvalidModel("单元内有重合节点。")
-    # 四面体角点体积、六面体各角相邻的三条有向边，拦截倒置和塌陷。
-    corners = (
-        [(0, 1, 2, 3)]
-        if kind != "C3D8"
-        else [(i, (i + 1) % 4, (i - 1) % 4, i + 4) for i in range(4)]
-        + [(i + 4, (i - 1) % 4 + 4, (i + 1) % 4 + 4, i) for i in range(4)]
-    )
-    for origin, x, y, z in corners:
-        a, b, c = points[origin]
-        edges = [
-            (points[i][0] - a, points[i][1] - b, points[i][2] - c) for i in (x, y, z)
-        ]
-        if _det(*edges) <= 1e-12 * math.prod(math.hypot(*e) for e in edges):
-            raise InvalidModel("单元方向错误或近似退化。")
+    # 先减去原点，避免远离坐标原点的薄件在形函数累加时丢失有效位。
+    x, y, z = points[0]
+    local = [(a - x, b - y, c - z) for a, b, c in points]
+    if kind != "C3D8":
+        _positive(local[1], local[2], local[3])
+        if kind == "C3D4":
+            return
+        if all(
+            2 * local[4 + i][k] == local[a][k] + local[b][k]
+            for i, (a, b) in enumerate(_TET_EDGES)
+            for k in range(3)
+        ):
+            return
+    for sample in _HEX_SAMPLES if kind == "C3D8" else _TET_SAMPLES:
+        jac: list[Vector] = []
+        for row in sample:
+            a = b = c = 0.0
+            for (u, v, w), weight in zip(local, row, strict=True):
+                a += weight * u
+                b += weight * v
+                c += weight * w
+            jac.append((a, b, c))
+        _positive(*jac)
+
+
+def _check_edges(cells: list[tuple[str, list[int]]]) -> None:
+    """单元混用时，二阶共边必须共享同一个中间节点。允许真实曲边。"""
+    mids: dict[tuple[int, int], int] = {}
+    owners: dict[int, tuple[int, int]] = {}
+    for kind, nodes in cells:
+        if kind != "C3D10":
+            continue
+        for i, (a, b) in enumerate(_TET_EDGES):
+            u, v = nodes[a], nodes[b]
+            edge = (u, v) if u < v else (v, u)
+            mid = nodes[i + 4]
+            if (
+                mids.setdefault(edge, mid) != mid
+                or owners.setdefault(mid, edge) != edge
+            ):
+                raise InvalidModel("二阶共边与中间节点的对应关系不一致。")
+    if not mids:
+        return
+    for kind, nodes in cells:
+        if any(n in owners for n in (nodes[:4] if kind == "C3D10" else nodes)):
+            raise InvalidModel("角点与二阶中间节点混用。")
+        if kind == "C3D10":
+            continue
+        for a, b in _HEX_EDGES if kind == "C3D8" else _TET_EDGES:
+            u, v = nodes[a], nodes[b]
+            if ((u, v) if u < v else (v, u)) in mids:
+                raise InvalidModel("一次与二阶单元共边，中间节点不匹配。")
 
 
 def _support(
@@ -433,7 +532,7 @@ class _Input:
         for label, (kind, nodes) in self.elements.items():
             if any(n not in ids for n in nodes):
                 raise InvalidModel(f"单元 {label} 引用了缺失节点。")
-            signature = tuple(sorted(nodes))
+            signature = tuple(sorted(nodes[:4] if kind == "C3D10" else nodes))
             if signature in seen:
                 raise InvalidModel(f"单元 {label} 连接与已有单元重复。")
             seen.add(signature)
@@ -446,6 +545,7 @@ class _Input:
             conn = [ids[n] for n in nodes]
             cells.append((kind, conn))
             lines.append(",".join(map(str, [len(cells), *conn])))
+        _check_edges(cells)
         if len(used) != len(ids):
             raise InvalidModel("存在未连接到实体单元的孤立节点。")
         # V1 第 04 章只要求已赋给实体的材料具备本分析必需的物性。

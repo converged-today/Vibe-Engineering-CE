@@ -10,6 +10,8 @@
 .vm-sheet .vm-versions { border-right:1px solid var(--line); }
 .vm-sheet .vm-info .primary:not(.s-btn) { width:100%; margin-top:9px; }
 .vm-sheet .vm-grid { grid-template-columns:152px minmax(225px,1fr) 266px; }
+.vm-import-tools { margin-bottom:12px; flex-wrap:wrap; }
+.vm-sheet .vm-versions .ve-q { white-space:normal; overflow-wrap:anywhere; }
 .vm-settings fieldset { border:0; padding:0; margin:0; min-width:0; }
 .vm-settings input[type=range] { accent-color:var(--blue); padding:0; }
 .vm-settings .ve-act { flex-wrap:wrap; }

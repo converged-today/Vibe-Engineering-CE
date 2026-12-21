@@ -1,11 +1,13 @@
 import {fingerprint, getBytes, putBytes} from './portable.js'
 import {decodeMesh,faceSelection} from './step-geometry'
 import {connectorPanel,setupConnectors} from './connectors.js'
-import {checkConnectors} from './mechanics-state.js'
+import {checkConnectors,savedContact,same} from './mechanics-state.js'
 import {setupJoint} from './step-joint.js'
 import {contactPanel,setupContact} from './step-contact.js'
 import {mountMesh} from './mesh-view'
 import {bindQuality,refusedQuality} from './quality-request.js'
+import {bindMeshActions,compatibleIndex} from './mesh-actions.js'
+import {replayCover,replayHistory} from './cover-replay.js'
 
 const endpoint='/api/personal/step-mesh'
 const originalProfiles=[['gap-refined','曲面接触加密'],['clamp-refined','螺栓圆边加密']]
@@ -65,9 +67,42 @@ async function generate(view,bytes,settings,signal) {
     volume_mm3:info.volume_mm3,mesh_volume_mm3:info.mesh_volume_mm3}}
 }
 
+function editMatches(v,h) {
+  return !!v && v.mesh_id===h.mesh_id && v.mesh.blob_sha256===h.mesh_sha256 &&
+    v.topology?.blob_sha256===h.topology_sha256 && h.status==='completed' &&
+    Array.isArray(h.steps) && h.steps.length>0 && h.steps.length<=8 && h.steps.every((s,i)=>
+      s?.operation==='offset' && s.index===i+1 && s.status==='done' &&
+      Number.isSafeInteger(s.face_id) && s.face_id>0 && Number.isFinite(s.offset_mm) && s.offset_mm!==0 &&
+      s.before?.volume_mm3>0 && s.after?.volume_mm3>0 &&
+      s.input_sha256===(i?h.steps[i-1].output_sha256:h.input_sha256)) &&
+    h.steps.at(-1).output_sha256===h.step_sha256
+}
+
+function editHistory(view,node) {
+  const h=node.stepEdit
+  if (!h) return ''
+  const E=view.esc,origin=view.node(h.source_id),record=origin?.stepMesh
+  const index=record?.versions.findIndex(v=>v.mesh_id===h.mesh_id)
+  if (!record || record.source.blob_sha256!==h.input_sha256 ||
+      node.stepMesh.source.blob_sha256!==h.step_sha256 || !editMatches(record.versions[index],h))
+    return '<p class="ve-red">直接编辑历史与来源不符，无法复用参数。</p>'
+  return `<details data-edit-history><summary>直接编辑历史 · ${E(h.steps.length)} 步</summary>
+    <p>${E(origin.name)} · M${index+1}</p>
+    <p>${E(h.kernel)} · ${E(h.source_unit)}</p>
+    ${h.steps.map(s=>`<p>${E(s.index)} · F${E(s.face_id)} 偏移 ${E(s.offset_mm)} mm<br>
+        体积 ${number(s.before.volume_mm3)} → ${number(s.after.volume_mm3)} mm³</p>`).join('')}
+    <p>源文件 SHA-256　${E(h.input_sha256)}</p>
+    ${record.selected===index?'':`<p>返回原件后请切回 M${index+1} 再编辑。</p>`}
+    ${view.button('stepMesh:'+origin.id,'返回原件修改参数','arrow-left','ve-q')}
+  </details>`
+}
+
 function promptStep(view,independent,node,returning) {
   const {esc:E,session}=view, owner=view.s
   const previous=node?.stepMesh
+  let stepEdit=returning?.stepEdit
+  let nativeRevision=returning?.nativeRevision,coverReplay=returning?.coverReplay
+  let parametricRevision=returning?.parametricRevision,stepReplay=returning?.stepReplay
   const recent=owner.nodes.filter(n=>n.stepMesh).reverse()
   const old=returning?.settings??previous?.versions[previous.selected]?.settings
   const select=(name,values)=>`<select name="${name}">${values.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select>`
@@ -86,6 +121,11 @@ function promptStep(view,independent,node,returning) {
     <p class="ve-sub" data-refine-hint hidden></p>
     <div class="ve-note">选择带明确单位的闭合实体文件，最大 8 MiB。保留原文件，工程显示单位为 mm。生成网格不会启动求解。</div>`:''
   view.modal(previous?'网格设置':'打开本地 STEP',`
+    ${!previous?`<div class="ve-row vm-import-tools">
+      ${session.hasKit?`<button type="button" class="btn" data-parametric>${view.ico('file-input')}打开原生模型</button>
+      <button type="button" class="btn" data-native-cover>${view.ico('box')}打开原生端盖</button>`:''}
+      <button type="button" class="btn" data-external-import>${view.ico('upload')}导入外部网格</button>
+    </div>`:''}
     <form class="vm-settings">
       <fieldset>
         ${previous?`<b>${E(node.name)}</b>`:field('STEP 文件','<input id="stepfile" type="file" accept=".step,.stp" required>')}
@@ -94,7 +134,7 @@ function promptStep(view,independent,node,returning) {
       <p class="ve-sub" role="status"></p><div class="ve-red" role="alert"></div>
       <button type="button" class="btn" data-quality-diagnose hidden>${view.ico('crosshair')}定位不合格单元</button>
       <div class="ve-act">
-        ${!previous?'<button type="button" class="btn" data-origin disabled>仅记录来源</button>':''}
+        ${!previous&&independent?'<button type="button" class="btn" data-origin disabled>仅记录来源</button>':''}
         <button type="button" class="btn" data-stop>取消</button>
         ${session.hasMesh?`<button type="submit" class="primary" id="step-generate" ${previous?'':'disabled'}>${previous?'生成网格':'导入并生成网格'}</button>`:''}
       </div>
@@ -104,6 +144,39 @@ function promptStep(view,independent,node,returning) {
     const file=body.querySelector('#stepfile'),go=body.querySelector('#step-generate')
     const stop=body.querySelector('[data-stop]'),origin=body.querySelector('[data-origin]')
     const info=body.querySelector('[role=status]'),err=body.querySelector('[role=alert]')
+    const parametric=body.querySelector('[data-parametric]')
+    if (parametric) parametric.onclick=async()=>{
+      try {
+        const {openParametric}=await import('./parametric.js')
+        if (!body.isConnected || owner!==view.s) return
+        await openParametric(view,async(picked,metadata)=>{
+          if (owner!==view.s || !(picked instanceof File) || !metadata ||
+              metadata.step_sha256!==await fingerprint(await picked.arrayBuffer()))
+            throw Error('原生设计记录和 STEP 不一致，请重新打开。')
+          if (owner===view.s) promptStep(view,independent,null,{picked,parametricRevision:metadata})
+        })
+      } catch(e) {if (body.isConnected) err.textContent=e.message;else view.toast(e.message)}
+    }
+    const native=body.querySelector('[data-native-cover]')
+    if (native) native.onclick=async()=>{
+      try {
+        const {openNativeRevision}=await import('./native-revision.js')
+        if (!body.isConnected || owner!==view.s) return
+        await openNativeRevision(view,async(picked,metadata)=>{
+          if (owner!==view.s || !(picked instanceof File) || !metadata ||
+              metadata.step_sha256!==await fingerprint(await picked.arrayBuffer()))
+            throw Error('原生版本和 STEP 摘要不符，请重新打开。')
+          if (owner===view.s) promptStep(view,independent,null,{picked,nativeRevision:metadata})
+        })
+      } catch(e) {if (body.isConnected) err.textContent=e.message;else view.toast(e.message)}
+    }
+    const external=body.querySelector('[data-external-import]')
+    if (external) external.onclick=async()=>{
+      try {
+        const {openExternalMesh}=await import('./external-mesh.js')
+        if (body.isConnected && owner===view.s) openExternalMesh(view)
+      } catch(e) {err.textContent=e.message}
+    }
     const diagnose=body.querySelector('[data-quality-diagnose]')
     const clearDiagnosis=()=>{diagnose.hidden=true;diagnose.onclick=null}
     form.addEventListener('input',clearDiagnosis)
@@ -115,12 +188,15 @@ function promptStep(view,independent,node,returning) {
     watcher.observe(body.parentElement,{childList:true})
     stop.onclick=()=>{controller?.abort();view.close()}
     if (file) {
-      origin.onclick=()=>independent(file.files[0].name)
+      if (origin) origin.onclick=()=>independent(file.files[0].name)
       file.onchange=()=>{
         const item=file.files[0]
+        if (item!==returning?.picked) {
+          nativeRevision=coverReplay=parametricRevision=stepReplay=stepEdit=undefined
+        }
         err.textContent=''
         const valid=item && /\.st(?:e)?p$/i.test(item.name)
-        origin.disabled=!valid
+        if (origin) origin.disabled=!valid
         if (go) go.disabled=!valid || !item.size || item.size>8388608
         info.textContent=item?item.name+' · '+(item.size/1024).toFixed(1)+' KiB':''
         if (item && (!valid || go?.disabled)) err.textContent='请选择 8 MiB 以内的非空 STEP 或 STP 文件。'
@@ -132,6 +208,16 @@ function promptStep(view,independent,node,returning) {
       transfer.items.add(returning.picked)
       file.files=transfer.files
       file.onchange()
+      nativeRevision=returning.nativeRevision
+      coverReplay=returning.coverReplay
+      parametricRevision=returning.parametricRevision
+      stepReplay=returning.stepReplay
+      stepEdit=returning.stepEdit
+      if (parametricRevision) info.textContent+=' · '+parametricRevision.rev+' · 已回读原生设计'
+      if (stepEdit) info.textContent+=' · 已完成 '+stepEdit.steps.length+' 步直接编辑'
+      if (stepReplay) info.textContent+=' · 已重放 '+stepReplay.steps.length+' 步几何准备'
+      if (coverReplay) info.textContent+=' · 已重放 3 步几何准备'
+      if (nativeRevision) info.textContent+=' · '+nativeRevision.rev+' · 筋厚 '+nativeRevision.rib+' mm'
     }
     const sizing=controls.namedItem('sizing'),fine=controls.namedItem('fineness'),length=controls.namedItem('length')
     const profile=controls.namedItem('profile'),order=controls.namedItem('order')
@@ -179,13 +265,61 @@ function promptStep(view,independent,node,returning) {
       if (origin) origin.disabled=true
       stop.textContent='停止生成'
       info.textContent='正在核验实体并生成网格…'
+      const selected=previous?.selected
+      const active=()=>!signal.aborted && body.isConnected && owner===view.s &&
+        (!node || view.node(node.id)===node && node.stepMesh===previous && previous.selected===selected)
       let bytes
       try {
+        if (previous) {
+          const index=await compatibleIndex(view,previous,settings,signal)
+          if (!active()) return
+          if (index>=0) {
+            previous.selected=index
+            stop.disabled=true
+            if (!await session.flush()) {
+              previous.selected=selected
+              view.save()
+              throw Error('未能保存网格选择。')
+            }
+            if (owner===view.s && body.isConnected) {
+              view.open('stepMesh',node.id)
+              view.toast('已复用网格 M'+(index+1)+'，未重新划分。')
+            }
+            return
+          }
+        }
         bytes=picked?await picked.arrayBuffer():await getBytes(session.workspace,previous.source.blob_sha256)
+        if (!active()) return
+        const history=stepEdit||stepReplay||coverReplay,design=parametricRevision||nativeRevision
+        const matches=sha=>{
+          if (design && design.step_sha256!==sha) throw Error('STEP 与所选原生版不一致。')
+          if (parametricRevision && !owner.parametric?.models.some(model=>
+            model.source.blob_sha256===design.source_sha256 && model.records.some(r=>
+              same(r.metadata,design) && r.step.blob_sha256===sha && r.native.blob_sha256===design.native_sha256)))
+            throw Error('原生修订已变更，请重新选择已保存设计。')
+          if (history) {
+            const source=view.node(history.source_id)?.stepMesh
+            if (history.step_sha256!==sha || source?.source.blob_sha256!==history.input_sha256 ||
+                !source?.versions.some(v=>v.mesh_id===history.mesh_id) || stepEdit && !editMatches(source.versions[source.selected],stepEdit))
+              throw Error('准备历史与来源不一致，请回到原网格重新重放。')
+          }
+        }
+        if (history||design) matches(await fingerprint(bytes))
+        if (!active()) return
         const {source,version}=await generate(view,bytes,settings,signal)
-        if (!body.isConnected || owner!==view.s) return
+        if (!active()) return
+        matches(source.blob_sha256)
+        const expected=design||stepEdit?.after||stepReplay?.after
+        if (expected && (version.source_unit!=='mm' || version.solids!==expected.solids ||
+            !(Math.abs(version.volume_mm3/expected.volume_mm3-1)<1e-5)))
+          throw Error('网格来源与已回读设计的单位、实体或体积不符。')
         const object=node||{id:view.uid('cad'),name:picked.name,type:'part',standalone:true,
           imported:true,rev:'V1',parent:'engine',stepMesh:{source,versions:[],selected:0}}
+        if (!node && nativeRevision) object.nativeRevision=structuredClone(nativeRevision)
+        if (!node && coverReplay) object.coverReplay=structuredClone(coverReplay)
+        if (!node && stepEdit) object.stepEdit=structuredClone(stepEdit)
+        if (!node && stepReplay) object.stepReplay=structuredClone(stepReplay)
+        if (!node && parametricRevision) object.parametricRevision=structuredClone(parametricRevision)
         const record=object.stepMesh,prior=record.selected
         const existing=record.versions.findIndex(v=>v.mesh_id===version.mesh_id)
         if (existing>=0) {
@@ -195,6 +329,13 @@ function promptStep(view,independent,node,returning) {
             throw Error('同版网格重建结果不同，请调整设置另建版本并复核选区。')
           }
           record.selected=existing
+          stop.disabled=true
+          if (!await session.flush()) {
+            record.selected=prior
+            view.save()
+            throw Error('未能保存网格选择。')
+          }
+          if (!body.isConnected || owner!==view.s) return
           view.open('stepMesh',object.id)
           view.toast('已打开相同输入与设置的网格版本')
           return
@@ -227,7 +368,7 @@ function promptStep(view,independent,node,returning) {
                 if (diagnose.hidden || !body.isConnected || owner!==view.s) return
                 openMeshQuality(view,report,()=>{
                   if (owner===view.s && (!node || view.node(node.id)===node))
-                    promptStep(view,independent,node,{settings,picked})
+                    promptStep(view,independent,node,{settings,picked,nativeRevision,coverReplay,parametricRevision,stepReplay,stepEdit})
                 })
               } catch(failure) {err.textContent=failure.message}
             }
@@ -271,9 +412,17 @@ const sameIds=(a,b)=>ordered(a).join()===ordered(b).join()
 const validName=name=>typeof name==='string' && name.trim()===name && name.length>0 &&
   [...name].length<=48 && !/[<>\p{Cc}]/u.test(name)
 
+// 同一网格页的选面器与接触检查分别控制高亮，切换时不修改已保存的条件。
+const assemblyPicker=new WeakSet()
+function checkAssemblyConditions(v) {
+  if (v.solids<=1) return
+  if (savedContact(v)||v.statics||v.joint||v.connectors?.some(c=>c.enabled))
+    throw Error('请先清除接触、静力和已启用的连接器条件，或复用网格新建独立工况。')
+}
 function checkSupport(version,mesh) {
   const {mesh_id,ids,sets}=version.support
-  if (mesh_id!==version.mesh_id || !version.topology || version.solids!==1 ||
+  if (ids?.length) checkAssemblyConditions(version)
+  if (mesh_id!==version.mesh_id || !version.topology ||
       !Array.isArray(ids) || !Array.isArray(sets)) throw Error('固定支承与当前网格版本不符。')
   faceSelection(mesh,ids)
   const names=new Set()
@@ -297,6 +446,7 @@ function faceControls(view,el,version,controls,mesh) {
       }
       if (ids.length && version.statics) throw Error('请先到静力分析工作页清除已应用的条件，再应用模态支承。')
       if (ids.length && version.joint) throw Error('此网格已应用连接器静力，请先停用连接器再应用模态支承。')
+      if (ids.length) checkAssemblyConditions(version)
       state.ids=[...ids]
       version.support=state
       const field=el.querySelector('[name=support]')
@@ -332,9 +482,10 @@ function modalMaterial(view,form,node,record,version) {
   const field=name=>form.elements.namedItem(name)
   const trigger=form.querySelector('[data-modal-library]'),density=field('density')
   const info=form.querySelector('[data-modal-material]'),error=form.querySelector('[role=alert]')
+  const materialLabel=version.solids>1?'全部 '+version.solids+' 个实体':'实体 1'
   const check=()=>{
     const invalid=!(density.valueAsNumber>0)
-    const message=invalid?'实体 1 的模态密度须为正数，单位 kg/m³。':''
+    const message=invalid?materialLabel+' 的模态密度须为正数，单位 kg/m³。':''
     density.setCustomValidity(message)
     return message
   }
@@ -358,12 +509,12 @@ function modalMaterial(view,form,node,record,version) {
       library(view,null,m=>{
         verify()
         if (m.curve) throw Error('当前模态输入仅支持常量材料，无法直接带入温度曲线。')
-        if (!(m.density_kg_m3>0)) throw Error('实体 1 的模态分析需要密度，请选择含密度的材料。')
+        if (!(m.density_kg_m3>0)) throw Error(materialLabel+' 的模态分析需要密度，请选择含密度的材料。')
         field('young').value=m.young_mpa
         field('poisson').value=m.poisson
         density.value=m.density_kg_m3
         check()
-        info.textContent='实体 1 · '+m.name+' · '+m.source
+        info.textContent=materialLabel+' · '+m.name+' · '+m.source
         error.textContent=''
       },false,verify)
     } catch(e) {error.textContent=e.message}
@@ -408,6 +559,12 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
       checkConnectors(version)
       const source=readMaterial()
       const fixed=support.value==='faces'?faceSelection(mesh,version.support?.ids||[]):null
+      if (version.solids>1) {
+        checkAssemblyConditions(version)
+        const bodies=new Set(fixed?.ids.map(id=>mesh.byId.get(id)?.body))
+        if (!fixed || bodies.size!==version.solids || fixed.ids.some(id=>mesh.byId.get(id)?.cadId!=null))
+          throw Error('请为每个独立实体至少应用一个完整的 CAD 固定面。')
+      }
       if (fixed && !fixed.ids.length) throw Error('请先选面并应用固定支承。')
       if (version.topology && !sameIds(renderer.selection().ids,version.support?.ids||[])) {
         throw Error('选面尚未应用，请先应用或取消草稿。')
@@ -435,21 +592,28 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
       if (fixed) model.supportSummary=`已复核固定支承 · ${fixed.sides.length} 个单元面 · ${fixed.nodes.length} 节点 · XYZ 三向`
       checkConnectors(version)
       model.mesh_id=version.mesh_id
-      if (el.isConnected) view.tickets.confirmModel(model)
+      if (el.isConnected) view.tickets.confirmModel(model,()=>{
+        if (!el.isConnected || view.node(node.id)!==node || node.stepMesh!==record ||
+            record.versions[record.selected]!==version || choice!==support.value ||
+            (fixed && (!sameIds(fixed.ids,version.support?.ids||[]) || version.support?.mesh_id!==version.mesh_id)))
+          throw Error('网格或支承已变化，请重新复核。')
+        checkAssemblyConditions(version)
+        checkConnectors(version)
+      })
     } catch(error) {alert.textContent=error.message}
     finally {submit.disabled=false;form.querySelector('fieldset').disabled=false}
   }
 }
 
-function analysisFields(mesh,available,library) {
+function analysisFields(mesh,available,library,multi=false) {
   if (!available) return '<p class="ve-note">配置本机 CalculiX 后可检查模态输入。</p>'
   const numeric=(name,placeholder,limits='')=>`<input name="${name}" type="number" step="any" placeholder="${placeholder}" ${limits} required>`
   return `<form class="vm-settings" data-modal-setup><fieldset>
     ${field('支承',`<select name="support" required>
       <option value="">选择支承范围</option>
       ${mesh.faces?.length?'<option value="faces">固定支承 · 指定面</option>':''}
-      ${mesh.planes.map((p,i)=>`<option value="${i}">固定 · ${p.label}</option>`).join('')}
-      <option value="free">自由模态</option></select>`)}
+      ${multi?'':mesh.planes.map((p,i)=>`<option value="${i}">固定 · ${p.label}</option>`).join('')}
+      ${multi?'':'<option value="free">自由模态</option>'}</select>`)}
     <p class="ve-sub" data-region></p>
     ${library?`<button type="button" class="btn" data-modal-library>材料库</button>
       <p class="ve-sub" data-modal-material aria-live="polite"></p>`:''}
@@ -477,6 +641,8 @@ async function showMesh(view,el,id,statics=false) {
   const mesh=decodeMesh(inp,version,topology)
   if (version.support) checkSupport(version,mesh)
   const multi=version.solids>1
+  const selecting=multi && !!topology && (assemblyPicker.has(version)||!!version.support?.ids.length)
+  const modal=!multi||selecting
   const adapted=new Map([...refinements,['cone-rings','锥面分环加密'],['local-curvature','局部曲率加密'],['dense-curvature','曲面加密']])
   if (!el.isConnected) return
   if (statics) {
@@ -503,7 +669,23 @@ async function showMesh(view,el,id,statics=false) {
       <aside class="ve-scroll vm-versions"><h3>网格版本</h3>
         ${record.versions.map((item,i)=>`<button type="button" class="ve-q ${i===record.selected?'ve-on':''}" data-mesh-index="${i}" aria-pressed="${i===record.selected}">
           <span>M${i+1} · ${E(item.element_type)}<br><small>${numberText(item.size_mm)} mm</small></span></button>`).join('')}
+        ${topology?`<button type="button" class="ve-q" data-reuse-mesh>${view.ico('layers')}复用网格</button>`:''}
+        <button type="button" class="ve-q" data-external-mesh>${view.ico('upload')}导入外部网格</button>
         <h3>几何</h3><p>${E(node.name)}</p>
+        ${node.nativeRevision?`<p class="ve-sub" data-native-source>${E(node.nativeRevision.rev)} · 筋厚 ${E(node.nativeRevision.rib)} mm</p>`:''}
+        ${node.parametricRevision?`<details data-param-source><summary>原生设计 · ${E(node.parametricRevision.rev)}</summary>
+          <p>${E(node.parametricRevision.name)}</p>${node.parametricRevision.params.map(p=>
+            `<p>${E(p.name)}　${E(p.expression)}</p>`).join('')}</details>`:''}
+        ${session.hasStepEdit && topology?`<button class="ve-q" type="button" data-step-edit>${view.ico('move')}直接编辑</button>`:''}
+        ${editHistory(view,node)}
+        ${session.hasStepReplay?`<button class="ve-q" type="button" data-step-replay>${view.ico('history')}几何准备</button>`:''}
+        ${node.stepReplay?`<details data-step-history><summary>几何准备历史</summary>
+          <p>${E(node.stepReplay.kernel)}</p>${node.stepReplay.steps.map(s=>`<p>${E(s.index)} · ${E(({scale:'缩放',split:'平面分割',rotate:'旋转',translate:'平移'})[s.operation])}
+          ${E(s.factors?.join(' × ')??(s.axis+' '+(s.angle_deg!=null?s.angle_deg+'°':s.value+' '+s.unit)))}<br>
+          ${E(s.after.solids)} 个实体 · ${E(number(s.after.volume_mm3))} mm³</p>`).join('')}
+          <p>源文件 SHA-256　${E(node.stepReplay.input_sha256)}</p></details>`:''}
+        ${session.replaySources.includes(record.source.blob_sha256)?`<button class="ve-q" type="button" data-cover-replay>${view.ico('history')}端盖孔壁分割</button>`:''}
+        ${node.coverReplay?replayHistory(view,node.coverReplay):''}
         <p>文件单位　${E(version.source_unit)}</p><p>显示单位　mm</p>
         <p>实体　${E(version.solids)}</p><p>包围盒</p><p>${limits} mm</p>
         <details><summary>文件摘要</summary>
@@ -528,16 +710,21 @@ async function showMesh(view,el,id,statics=false) {
         <p>相对偏差　${numberText(100*Math.abs(version.mesh_volume_mm3/version.volume_mm3-1))}%</p>
         <p>收敛需按相同工况、位置与单位另行核对。</p></details>
         ${multi&&session.hasMechanicsV4?'<p class="ve-sub">用同一算法生成三档手动网格并分别运行间隙接触或螺栓预紧。可在「本机作业 → 查看输出」中比较收敛。</p>':''}
-        ${multi?contactPanel(session,version):`
+        ${multi&&topology&&session.hasTopologyMapping?`<button class="btn" type="button" data-assembly-support>
+          ${view.ico('crosshair')}${selecting?'返回装配接触':'装配固定支承'}</button>`:''}
+        ${!modal?contactPanel(session,version):`
+        ${selecting?'<p class="ve-sub">逐体选面。独立模态对全部实体采用同一材料，不计接触或连接器。</p>':''}
+        ${topology&&session.hasTopologyMapping?`<button class="btn" type="button" data-map-support>${view.ico('crosshair')}复核支承映射</button>`:''}
         ${topology?'<h3>固定支承</h3><div data-face-picker></div>':'<p class="ve-note">旧网格未记录 CAD 面，请重新生成以指定任意面。</p>'}
         `}
         ${topology&&session.hasMechanicsV3&&(!multi||session.hasMechanicsV4)?`<h3>静力分析</h3>
         ${multi?'<p class="ve-sub">适用于分离的独立实体。逐体指定材料和支承，不计面接触。</p>':''}
+        ${!multi&&session.hasTopologyMapping?`<button class="btn" type="button" data-transfer-statics>${view.ico('layers')}复核静力条件</button>`:''}
         <button class="btn" type="button" data-open-statics>${view.ico('activity')}打开静力分析工作页</button>
         ${version.statics?'<p class="ve-sub">已应用静力条件，运行前请重新复核。</p>':''}`:''}
-        ${multi?'':`<h3>模态分析</h3>
-        ${analysisFields(mesh,session.hasModels,session.hasMaterialLibrary&&session.hasMechanicsV4)}`}
-        ${topology && session.hasConnectors?connectorPanel(view,version,mesh):''}
+        ${!modal?'':`<h3>${multi?'独立实体模态':'模态分析'}</h3>
+        ${analysisFields(mesh,session.hasModels,session.hasMaterialLibrary&&session.hasMechanicsV4,multi)}`}
+        ${topology && session.hasConnectors && !selecting?connectorPanel(view,version,mesh):''}
       </aside>
     </div>
   </div>`
@@ -552,6 +739,7 @@ async function showMesh(view,el,id,statics=false) {
   }
   el._dispose=renderer.dispose
   bindQuality(view,el,node,version,inp,exchange)
+  bindMeshActions(view,el,node,record,version,mesh)
   el.querySelector('[data-file=step]').onclick=async()=>{
     try {
       const source=await getBytes(session.workspace,record.source.blob_sha256)
@@ -560,6 +748,34 @@ async function showMesh(view,el,id,statics=false) {
   }
   el.querySelector('[data-file=inp]').onclick=()=>view.download(inpBytes,
     node.name.replace(/\.(step|stp)$/i,'')+'-M'+(record.selected+1)+'.inp','text/plain')
+  const edit=el.querySelector('[data-step-edit]')
+  if (edit) edit.onclick=async()=>{
+    try {
+      const {openStepEdit}=await import('./step-edit.js')
+      if (!el.isConnected || view.node(id)!==node || record.versions[record.selected]!==version) return
+      openStepEdit(view,node,(picked,stepEdit)=>{
+        const settings={...version.settings}
+        delete settings.profile
+        promptStep(view,null,null,{picked,stepEdit,settings})
+      })
+    } catch(e) {view.toast(e.message)}
+  }
+  const general=el.querySelector('[data-step-replay]')
+  if (general) general.onclick=async()=>{
+    try {
+      const {prepareStep}=await import('./step-replay.js')
+      if (!el.isConnected || view.node(id)!==node || record.versions[record.selected]!==version) return
+      prepareStep(view,node,(picked,stepReplay)=>{
+        const settings={...version.settings}
+        delete settings.profile
+        promptStep(view,null,null,{picked,stepReplay,settings})
+      })
+    } catch(e) {view.toast(e.message)}
+  }
+  const prepare=el.querySelector('[data-cover-replay]')
+  if (prepare) prepare.onclick=()=>replayCover(view,node,(picked,coverReplay)=>{
+    promptStep(view,null,null,{picked,coverReplay,settings:version.settings})
+  })
   const staticsButton=el.querySelector('[data-open-statics]')
   if (staticsButton) staticsButton.onclick=()=>view.open('statics',id)
   const settings=el.querySelector('[data-settings]')
@@ -568,7 +784,20 @@ async function showMesh(view,el,id,statics=false) {
     const index=Number(button.dataset.meshIndex)
     if(record.selected!==index){record.selected=index;view.render()}
   })
-  if (multi) setupContact(view,el,version,mesh,renderer)
+  const toggle=el.querySelector('[data-assembly-support]')
+  if (toggle) toggle.onclick=()=>{
+    try {
+      if (selecting) {
+        if (version.support?.ids.length) throw Error('请先清空固定支承并应用，或复用网格新建接触工况。')
+        assemblyPicker.delete(version)
+      } else {
+        checkAssemblyConditions(version)
+        assemblyPicker.add(version)
+      }
+      view.render()
+    } catch(e) {view.toast(e.message)}
+  }
+  if (!modal) setupContact(view,el,version,mesh,renderer)
   else if (el.querySelector('[data-modal-setup]')) setupAnalysis(view,el,node,record,version,mesh,inp,renderer)
 }
 

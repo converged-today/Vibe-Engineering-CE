@@ -1,0 +1,23 @@
+.ve-dbody:has(> [data-parametric-editor]) {padding:0}
+[data-parametric-editor] {height:min(810px,calc(93dvh - 62px));min-height:450px;container-type:inline-size}
+[data-parametric-editor] [hidden] {display:none!important}
+[data-parametric-editor] button:disabled {opacity:.55;cursor:default}
+[data-parametric-editor] .vr-tools {flex-wrap:wrap}
+[data-parametric-editor] .vr-history {gap:6px;margin-left:8px;font-size:12px}
+[data-param-revisions] {display:flex;gap:4px;overflow:auto;max-width:32cqw}
+[data-param-revisions] .btn {padding:4px 8px}
+[data-param-model] {max-width:220px}
+[data-parametric-editor] .vr-stage {position:relative;min-height:170px}
+[data-parametric-editor] .vr-orbit iframe {opacity:1}
+[data-parametric-editor] .vr-body aside {padding-bottom:14px}
+[data-parametric-editor] aside .ve-row {gap:4px;flex-wrap:wrap}
+[data-parametric-editor] aside .btn {padding:6px 10px}
+[data-parametric-editor] .ve-act {margin:0;padding:10px 14px}
+[data-param-facts] {font-size:12px;padding:7px 14px;color:var(--sub);background:#f6f9fe;line-height:1.6}
+[data-param-facts]:empty {display:none}
+[data-param-status] {flex:1 1 230px;font-size:13px}
+@container (max-width:795px) {
+  [data-param-status] {flex-basis:100%}
+  [data-parametric-editor] .vr-body aside {padding:0 10px 10px}
+  [data-parametric-editor] .ve-act {padding:8px;gap:5px}
+}

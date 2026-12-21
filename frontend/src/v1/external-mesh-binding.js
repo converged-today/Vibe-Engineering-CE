@@ -1,0 +1,273 @@
+import {getBytes} from './portable.js'
+import {same} from './mechanics-state.js'
+import {bindingMaterials,prepareExternal,verifyExternalModel} from './external-mesh-deck.js'
+
+const field=(title,html)=>`<label class="ve-field">${title}${html}</label>`
+const numeric=(title,name)=>field(title,`<input name="${name}" type="number" step="any" required>`)
+const significant=x=>Number(x.toPrecision(7))
+const materialText=m=>m.elset+' · E '+m.young_mpa+' MPa · ν '+m.poisson+
+  (m.density_kg_m3?' · '+m.density_kg_m3+' kg/m³':'')
+const suffix=i=>i?'_'+(i+1):''
+
+function formHtml(view,mesh,source,button) {
+  const {esc:E}=view
+  const {sets,unit,points,count}=mesh.report
+  const types=mesh.report.element_types??[mesh.report.element_type]
+  const distribution={
+    C3D4:'一次三角面按三个角点均分',
+    C3D8:'四边形面按双线性形函数做 2 × 2 高斯积分',
+    C3D10:'二次三角面仅分配到三个边中点，各占三分之一'
+  }
+  const select=(name,material=false)=>`<select name="${name}" required>
+    <option value="">请选择</option>${sets.filter(s=>(s.kind==='ELSET')===material).map(s=>
+      `<option value="${E(material?s.name:s.kind+':'+s.name)}">${s.kind} · ${E(s.name)}（${s.count}${s.kind==='SURFACE'?' 条定义':''}）</option>`).join('')}</select>`
+  return `<div class="ce-modal">
+    <div class="ce-row"><b>${E(source.name)}</b><span>${unit} · ${points} 节点 / ${count} 单元 · ${types.join('、')}</span></div>
+    <p>独立工况 · 不映射 CAD，不继承 STEP 条件。求解采用 mm、N、s、MPa。更换原件或单位后须重新绑定。</p>
+    <form class="vm-settings" novalidate>
+      <div class="ve-row">${field('分析类型','<select name="analysis"><option value="static">静力分析</option><option value="frequency">模态分析</option></select>')}
+        ${field('固定支承 · XYZ 三向',select('fixed'))}</div>
+      <div class="ce-row"><h4>材料 · 各向同性线弹性</h4>${button('add-material','添加材料','plus')}</div>
+      <p>每个单元须分配一种材料。单元集可以跨单元类型，所选集合不能重叠。</p>
+      <div data-materials><fieldset data-material>
+        <div class="ve-row">${field('材料单元集',select('elset',true))}
+          ${numeric('弹性模量 · MPa','young_mpa')}${numeric('泊松比','poisson')}
+          <label class="ve-field" data-frequency hidden>密度 · kg/m³<input name="density_kg_m3" type="number" step="any" required></label>
+        </div>
+      </fieldset></div>
+      <hr>
+      <div data-static>
+        ${field('合力作用范围',select('load'))}
+        <div class="ve-row">${['X','Y','Z'].map(x=>numeric('F'+x+' · N','f'+x.toLowerCase())).join('')}</div>
+        <p>节点集均分合力。表面集按外表面积分配合力。${types.map(t=>distribution[t]).join('。')}。</p>
+      </div>
+      <div data-frequency hidden>${numeric('求解阶数 · 1 至 24 阶','modes')}<p>各材料密度由 kg/m³ 换算为 t/mm³。仅求解有固定支承的模态。</p></div>
+    </form>
+    <div class="ce-aux"><article aria-live="polite"></article>
+      <div data-consent hidden><label><input type="checkbox" name="review">我已核对原件、单位、材料、选区与求解条件</label></div>
+      <div role="alert" class="ve-red"></div>
+      <div class="ve-act">${button('check-binding','检查绑定','scan')}${button('freeze','冻结输入','check',true)}</div>
+    </div></div>`
+}
+
+function conditions(view,spec,prepared) {
+  const {esc:E}=view
+  const {support,applied}=prepared
+  const row=(title,v)=>`<div class="ce-row"><span>${title}</span><b>${E(v)}</b></div>`
+  const region=r=>r.choice+' · '+r.weights.size+' 节点'+(r.faces.size?' · '+r.faces.size+' 面 / '+significant(r.total)+' mm²':'')
+  const loaded=applied && [...applied.weights.values()].filter(w=>w>0).length
+  const ids=r=>[...r.weights.keys()].join('、')+(r.faces.size?'<br>单元侧　'+[...r.faces].join('　'):'')
+  return bindingMaterials(spec).map((m,i)=>row('ELSET · 材料 '+(i+1),materialText(m))).join('')+
+    row('固定支承 · XYZ',region(support)+' · '+prepared.dofs+' 自由度')+
+    (applied?row('合力 · X / Y / Z',spec.force_n.join(' / ')+' N')+row('作用范围',region(applied))+
+      (loaded!==applied.weights.size?row('实际受力节点',loaded+' 个 · 二次三角面仅边中点受力'):''):
+      row('有支承模态',spec.modes+' 阶'))+
+    `<details><summary>原始编号与求解输入 · ${spec.unit} → mm</summary>
+      <p>支承节点　${ids(support)}</p>${applied?'<p>加载选区节点　'+ids(applied)+'</p>':''}
+      <p>原件 SHA-256　${spec.source_sha256}<br>输入 SHA-256　${prepared.input}</p>
+      <pre>${E(prepared.content)}</pre></details>`
+}
+
+// 打开旧记录只校对来源、重建输入及查阅票据，不恢复执行权限。
+async function review(view,mesh,previous,binding,out) {
+  const {esc:E,tickets}=view
+  try {
+    if (binding.source_sha256!==previous.source.blob_sha256 || binding.unit!==previous.unit)
+      throw Error('原件或单位已变化。')
+    const prepared=await prepareExternal(mesh,binding)
+    const {model}=binding
+    verifyExternalModel(prepared,mesh,binding,model)
+    if (!out.isConnected) return
+    out.innerHTML=`<h4>上次冻结 · 只读</h4>${conditions(view,binding,prepared)}
+      <p>模型　${E(model.model_id)}<br>求解文件 SHA-256　${E(model.normalized_sha256)}</p>`
+    const list=document.createElement('div')
+    out.append(list)
+    if (tickets) await tickets.refresh()
+    if (!out.isConnected) return
+    const matches=tickets?.modelJobs(model.model_id)??[]
+    if (!matches.length) list.textContent='本机未找到对应票据，请到作业监控核对。'
+    for (const job of matches) {
+      if (!/^job-[a-f0-9]{32}$/.test(job.job_id) || !job.ticket_id || !job.request_id ||
+          job.model_id!==model.model_id || job.normalized_sha256!==model.normalized_sha256)
+        throw Error('票据与求解文件不符。')
+      verifyExternalModel(prepared,mesh,binding,job)
+      const item=document.createElement('div')
+      item.className='ce-row'
+      item.innerHTML=`<span>${E(job.job_id)}</span>${view.button('ccxMonitor:'+job.job_id,'查看作业','activity','btn')}`
+      list.append(item)
+      if (job.status==='completed' && job.run_id) {
+        const result=document.createElement('p')
+        const rf=job.reaction_force,hz=job.frequencies_hz
+        if (job.analysis==='static' && Number.isFinite(job.max_displacement) && job.max_displacement>=0 &&
+            rf?.length===3 && rf.every(Number.isFinite))
+          result.textContent='最大位移 '+significant(job.max_displacement)+' mm · 支承反力 '+rf.map(significant).join(' / ')+' N'
+        else if (job.analysis==='frequency' && hz?.length===job.modes && hz.every(x=>Number.isFinite(x)&&x>=0))
+          result.textContent='固有频率 '+hz.map(significant).join(' / ')+' Hz'
+        else throw Error('票据缺少完整结果。')
+        list.append(result)
+      } else {
+        const status=document.createElement('p')
+        status.textContent=job.message||'尚无完整结果，请核对作业。'
+        list.append(status)
+      }
+    }
+  } catch (e) {
+    out.textContent='无法复核上次绑定。'+e.message+' 请重新核对。'
+  }
+}
+
+export function openExternalBinding(view,{target,mesh,previous,saved,button,current}) {
+  const {session,tickets}=view
+  const source=structuredClone(previous)
+  const prior=target.externalBinding
+  const unchanged=()=>current() && same(previous,source)
+  if (prior) void review(view,mesh,source,prior,saved.querySelector('[data-binding]'))
+  const bind=saved.querySelector('[data-ce=bind]')
+  const materialCount=mesh.report.sets.filter(s=>s.kind==='ELSET').length
+  if (!materialCount ||
+      !mesh.report.sets.some(s=>s.kind==='NSET'||s.kind==='SURFACE')) {
+    bind.disabled=true
+    bind.previousElementSibling.textContent='请在原件中提供材料单元集和支承节点集或表面集。'
+  }
+  bind.onclick=()=>{
+    if (!unchanged() || saved.hidden || !saved.isConnected) return
+    view.modal('外部网格 · 手动绑定',formHtml(view,mesh,source,button),body=>{
+      const q=sel=>body.querySelector(sel)
+      const form=q('form'),get=name=>form.elements.namedItem(name)
+      const alert=q('[role=alert]'),article=q('article'),consent=q('[data-consent]'),agree=q('[name=review]')
+      const check=q('[data-ce=check-binding]'),freeze=q('[data-ce=freeze]')
+      const rows=q('[data-materials]'),add=q('[data-ce=add-material]')
+      const blank=rows.firstElementChild.cloneNode(true)
+      let prepared,checked,serial=0,saving=false
+      const active=()=>body.isConnected && unchanged() && target.externalBinding===prior
+      function read() {
+        const value=name=>get(name).valueAsNumber
+        const analysis=get('analysis').value
+        const materials=Array.from(rows.children,(_,i)=>{
+          const tag=suffix(i)
+          return {elset:get('elset'+tag).value,young_mpa:value('young_mpa'+tag),poisson:value('poisson'+tag),
+            ...(analysis==='frequency'?{density_kg_m3:value('density_kg_m3'+tag)}:{})}
+        })
+        const legacy=mesh.report.element_type==='C3D4' && materials.length===1
+        return {source_sha256:source.source.blob_sha256,unit:source.unit,analysis,fixed:get('fixed').value,
+          ...(legacy?{schema:1,...materials[0]}:{schema:2,materials}),
+          ...(analysis==='static'?{load:get('load').value,force_n:['fx','fy','fz'].map(value)}:{modes:value('modes')})}
+      }
+      function invalidate() {
+        serial++
+        checked=prepared=null
+        freeze.disabled=consent.hidden=true
+        agree.checked=false
+        alert.textContent=article.textContent=''
+        const modal=get('analysis').value==='frequency'
+        q('[data-static]').hidden=modal
+        for (const item of form.querySelectorAll('[data-frequency]')) item.hidden=!modal
+        add.disabled=rows.childElementCount>=Math.min(materialCount,64)
+      }
+      function updateRows() {
+        Array.from(rows.children).forEach((row,i)=>{
+          for (const input of row.querySelectorAll('[name]')) input.name=input.name.replace(/_\d+$/,'')+suffix(i)
+          row.setAttribute('aria-label','材料 '+(i+1))
+        })
+        invalidate()
+      }
+      add.onclick=()=>{
+        if (saving || add.disabled) return
+        const row=blank.cloneNode(true)
+        row.querySelector('.ve-row').insertAdjacentHTML('beforeend',button('remove-material','移除','trash'))
+        row.querySelector('button').onclick=()=>{
+          if (saving) return
+          row.remove()
+          updateRows()
+          add.focus()
+        }
+        rows.append(row)
+        updateRows()
+        row.querySelector('select').focus()
+      }
+      form.oninput=form.onchange=invalidate
+      form.onsubmit=event=>event.preventDefault()
+      updateRows()
+      agree.onchange=()=>{freeze.disabled=!checked||!agree.checked||saving}
+      check.onclick=async()=>{
+        if (!active()||saving) return
+        invalidate()
+        const id=serial,spec=read()
+        try {
+          const result=await prepareExternal(mesh,spec)
+          if (serial!==id || !active() || !same(read(),spec)) return
+          article.innerHTML='<h4>核对绑定 · 未冻结</h4>'+conditions(view,spec,result)
+          checked=spec
+          prepared=result
+          if (!session.hasModels || !tickets) throw Error('本机未配置 CalculiX，无法冻结和运行。')
+          consent.hidden=false
+          agree.focus()
+          body.scrollTop=body.scrollHeight
+        } catch (e) {
+          if (serial===id && active()) {
+            alert.textContent=e.message
+            body.scrollTop=body.scrollHeight
+          }
+        }
+      }
+      freeze.onclick=async()=>{
+        if (!active() || saving || !checked || !agree.checked || freeze.disabled) return
+        const spec=checked,plan=prepared
+        const valid=()=>active() && checked===spec && same(read(),spec) && agree.checked
+        if (!valid()) return invalidate()
+        saving=check.disabled=freeze.disabled=agree.disabled=true
+        for (const item of form.elements) item.disabled=true
+        alert.textContent=''
+        try {
+          try {await getBytes(session.workspace,spec.source_sha256)}
+          catch {throw Error('外部网格原件缺失或摘要不匹配，请重新检查。')}
+          if (!valid()) return
+          const model=await tickets.freezeModel(plan.name,plan.content)
+          if (!valid()) return
+          verifyExternalModel(plan,mesh,spec,model)
+          const binding={...spec,model}
+          const snapshot=structuredClone(binding)
+          target.externalBinding=binding
+          try {
+            if (!await session.flush()) throw Error('无法保存绑定，未派发求解。')
+          } catch (e) {
+            if (target.externalBinding===binding) {
+              if (prior===undefined) delete target.externalBinding
+              else target.externalBinding=prior
+              view.save()
+            }
+            throw e
+          }
+          const guard=()=>{
+            if (!unchanged() || target.externalBinding!==binding || !same(binding,snapshot))
+              throw Error('网格、单位或绑定已变化，请重新核对。')
+          }
+          if (!body.isConnected) return
+          guard()
+          body.innerHTML=`<div class="ce-modal ce-aux">
+            <h4>已冻结 · ${view.esc(source.name)}</h4>${conditions(view,spec,plan)}
+            <p>模型　${model.model_id}<br>求解文件 SHA-256　${model.normalized_sha256}</p>
+            <div class="ve-note">尚未运行。独立保存本次输出，不自动映射或采信。</div>
+            <div class="ve-act">${view.button('close','关闭','','btn')}${button('run','运行','play',true)}</div></div>`
+          body.scrollTop=0
+          q('[data-ce=run]').onclick=()=>{
+            tickets.confirmModel({...model,
+              materialSummary:bindingMaterials(spec).map(materialText).join('，'),
+              supportSummary:spec.fixed+' · 固定 XYZ · '+plan.dofs+' 自由度'+
+                (plan.applied?' · '+spec.load+' · 合力 '+spec.force_n.join(' / ')+' N':'')},guard)
+          }
+        } catch (e) {
+          if (body.isConnected) {
+            invalidate()
+            alert.textContent=e.message
+          }
+        } finally {
+          saving=check.disabled=agree.disabled=false
+          for (const item of form.elements) item.disabled=false
+          add.disabled=rows.childElementCount>=Math.min(materialCount,64)
+          freeze.disabled=!checked||!agree.checked
+        }
+      }
+    },640)
+  }
+}

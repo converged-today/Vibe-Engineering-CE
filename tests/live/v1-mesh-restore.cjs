@@ -1,0 +1,53 @@
+'use strict'
+// 在空工作区导入便携工程。显式划分时才补齐本机文件，原有网格只登记一次。
+const assert=require('node:assert/strict')
+const {join}=require('node:path')
+const {scenario,api,work,read,save,sample}=require('./v1-geometry.cjs')
+
+scenario('mesh-restore',async({page,mesh,act,waitMesh,backup,restart,flush,shot})=>{
+  const calls=[]
+  page.on('request',req=>{
+    if (req.method()==='POST' && req.url().startsWith(api+'step-mesh?')) calls.push(req.url())
+  })
+  if (!restart) {
+    const {info}=await mesh(sample('statics-bar'),10,1)
+    save('mesh-restore.json',info)
+    await backup()
+    return
+  }
+  const info=read('../source/mesh-restore.json')
+  await act('storage')
+  await page.click('#impbk')
+  const choose=page.waitForEvent('filechooser')
+  await page.click('#recovery-file')
+  await (await choose).setFiles(join(work,'../source/mesh-restore.zip'))
+  await page.click('#confirmimport')
+  await page.waitForFunction(()=>VE.sys()!=='ice')
+  await flush()
+  await page.reload()
+  await act('plus')
+  await act('import')
+  await page.locator('.vm-recent button').filter({hasText:'statics-bar'}).click()
+  await waitMesh(info.mesh_sha256)
+  const records=()=>page.evaluate(()=>VE.s.nodes.filter(n=>n.stepMesh))
+  const original=await records()
+  assert.equal(original.length,1)
+  await page.click('[data-reuse-mesh]')
+  await page.click('[data-create-mesh-case]')
+  await page.locator('form:has(#mesh-case-name) [role=alert]').filter({hasText:'本机缺少可复用网格'}).waitFor()
+  await shot('unavailable')
+  assert.deepEqual(await records(),original)
+  assert.equal(calls.length,0)
+  await page.click('form:has(#mesh-case-name) [data-ve=close]')
+  const {info:rebuilt}=await mesh(null,10,1)
+  for (const k of ['mesh_id','input_sha256','mesh_sha256','topology_sha256']) assert.equal(rebuilt[k],info[k])
+  await page.locator('#step-generate').waitFor({state:'hidden'})
+  assert.deepEqual(await records(),original)
+  await page.click('[data-reuse-mesh]')
+  await page.click('[data-create-mesh-case]')
+  await page.waitForFunction(()=>VE.s.nodes.filter(n=>n.stepMesh).length===2)
+  await waitMesh(info.mesh_sha256)
+  assert.equal((await records())[1].stepMesh.versions[0].mesh_id,info.mesh_id)
+  assert.equal(calls.length,1)
+  console.log('PASS · 换目录恢复无自动划分，缺少本机文件时阻断新工况，手动生成一次后复用，不增加版本')
+},0).catch(e=>{console.error(e);process.exitCode=1})

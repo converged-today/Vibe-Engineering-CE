@@ -146,6 +146,8 @@ async function main() {
       previous=refined
     }
     await page.locator('[data-settings]').click()
+    // 复用相同设置不会发出生成请求。此处选一档尚未生成的精细度以验证中断。
+    await page.locator('[name=fineness]').fill('8')
     const intercept=route=>route.abort()
     await page.route('**/api/personal/step-mesh?*',intercept)
     await page.locator('#step-generate').click()

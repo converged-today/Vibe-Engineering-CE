@@ -1,0 +1,12 @@
+.vm-prepare fieldset { border:0; min-width:0; padding:0; margin:10px 0; }
+.vm-prepare .vm-operation { border-top:1px solid var(--line); padding:5px 0 8px; }
+.vm-prepare .vm-operation .ve-row { align-items:flex-end; }
+.vm-prepare .vm-operation .ve-field { margin:4px 0; }
+.vm-prepare .vm-operation .btn { margin-bottom:4px; }
+.vm-prepare [data-step-summary] { white-space:pre-line; line-height:1.75; margin-top:8px; }
+.vm-prepare [data-progress]:not(:empty) { padding:3px 0; }
+.vm-prepare > .ve-act { margin-top:12px; }
+@media(max-width:650px) {
+  .vm-prepare .vm-operation .ve-row { flex-wrap:wrap; }
+  .vm-prepare .vm-operation .ve-row > .ve-field { flex-basis:36%; }
+}

@@ -664,6 +664,9 @@ def _b5_support(ident: str, solids: int, fault: str) -> Row:
         "ids": [10, 43] if solids == 1 else [],
         "sets": [group],
     }
+    if fault == "support_multi":
+        # 多体允许命名选集，但不能同时应用接触与模态支承。
+        support["ids"] = [20]
     if fault == "wrong_version":
         support["mesh_id"] = HASH
     bad_ids = {

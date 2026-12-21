@@ -82,6 +82,10 @@ export async function openSession(view) {
   window.addEventListener('beforeunload', beforeLeave)
   return {
     state, workspace, queue, status,
+    hasStepEdit: response.headers.get('X-VE-Step-Edit') === '1',
+    hasStepReplay: response.headers.get('X-VE-Step-Replay') === '1',
+    replaySources: (response.headers.get('X-VE-Replay-Sources')||'').split(',').filter(Boolean),
+    hasTopologyMapping: response.headers.get('X-VE-Topology-Mapping') === '1',
     hasMesh: response.headers.get('X-VE-Mesh') === '1',
     hasMechanicsV3: response.headers.get('X-VE-Mechanics-V3') === '1',
     hasMeshQuality: response.headers.get('X-VE-Mesh-Quality') === '1',

@@ -1,0 +1,232 @@
+{
+  "format": "solidcraft/91",
+  "name": "R04",
+  "units": "mm",
+  "params": [
+    {
+      "name": "ribThickness",
+      "expr": "4 mm",
+      "unit": "mm",
+      "model": false
+    }
+  ],
+  "features": [
+    {
+      "id": 1,
+      "name": "Cylinder1",
+      "suppressed": false,
+      "body_names": [
+        "Cover"
+      ],
+      "requested_body_names": [
+        "Cover"
+      ],
+      "param_names": [
+        "d1",
+        "d2"
+      ],
+      "type": "cylinder",
+      "base": [0.0, 0.0, 0.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "60",
+      "height": "6",
+      "operation": "new_body"
+    },
+    {
+      "id": 2,
+      "name": "Rib",
+      "suppressed": false,
+      "param_names": [
+        "d3",
+        "d4",
+        "d5"
+      ],
+      "type": "box",
+      "corner": [29.0, 0.0, 9.0],
+      "length": "22",
+      "width": "ribThickness",
+      "height": "6",
+      "operation": "join",
+      "centred": true
+    },
+    {
+      "id": 3,
+      "name": "CircularPattern1",
+      "suppressed": false,
+      "param_names": [
+        "d6",
+        "d7"
+      ],
+      "type": "pattern",
+      "features": [2],
+      "pattern": {
+        "type": "circular",
+        "origin": [0.0, 0.0, 0.0],
+        "axis": [0.0, 0.0, 1.0],
+        "count": "8",
+        "angle": "360 deg"
+      },
+      "join": true,
+      "blend_copies_together": true
+    },
+    {
+      "id": 4,
+      "name": "Move1",
+      "suppressed": false,
+      "param_names": [
+        "d8",
+        "d9",
+        "d10",
+        "d11"
+      ],
+      "type": "move",
+      "bodies": [
+        "Cover"
+      ],
+      "translate": [
+        "0",
+        "0",
+        "0"
+      ],
+      "origin": [0.0, 0.0, 0.0],
+      "angle": "22.5 deg"
+    },
+    {
+      "id": 5,
+      "name": "Cylinder2",
+      "suppressed": false,
+      "param_names": [
+        "d12",
+        "d13"
+      ],
+      "type": "cylinder",
+      "base": [0.0, 0.0, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "12",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 6,
+      "name": "H01",
+      "suppressed": false,
+      "param_names": [
+        "d14",
+        "d15"
+      ],
+      "type": "cylinder",
+      "base": [0.0, 50.0, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 7,
+      "name": "H02",
+      "suppressed": false,
+      "param_names": [
+        "d16",
+        "d17"
+      ],
+      "type": "cylinder",
+      "base": [35.35533905932737, 35.35533905932738, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 8,
+      "name": "H03",
+      "suppressed": false,
+      "param_names": [
+        "d18",
+        "d19"
+      ],
+      "type": "cylinder",
+      "base": [50.0, 3.061616997868383e-15, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 9,
+      "name": "H04",
+      "suppressed": false,
+      "param_names": [
+        "d20",
+        "d21"
+      ],
+      "type": "cylinder",
+      "base": [35.35533905932738, -35.35533905932737, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 10,
+      "name": "H05",
+      "suppressed": false,
+      "param_names": [
+        "d22",
+        "d23"
+      ],
+      "type": "cylinder",
+      "base": [6.123233995736766e-15, -50.0, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 11,
+      "name": "H06",
+      "suppressed": false,
+      "param_names": [
+        "d24",
+        "d25"
+      ],
+      "type": "cylinder",
+      "base": [-35.35533905932737, -35.355339059327385, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 12,
+      "name": "H07",
+      "suppressed": false,
+      "param_names": [
+        "d26",
+        "d27"
+      ],
+      "type": "cylinder",
+      "base": [-50.0, -9.184850993605149e-15, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    },
+    {
+      "id": 13,
+      "name": "H08",
+      "suppressed": false,
+      "param_names": [
+        "d28",
+        "d29"
+      ],
+      "type": "cylinder",
+      "base": [-35.355339059327385, 35.35533905932737, -1.0],
+      "axis": [0.0, 0.0, 1.0],
+      "radius": "4",
+      "height": "8",
+      "operation": "cut"
+    }
+  ],
+  "next_id": 14,
+  "next_component_color_index": 0
+}

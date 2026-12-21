@@ -220,7 +220,39 @@ async function backup(){
 }
 function plus(){V.actionsList('新建与打开',[['standcad','独立 CAD 设计','box','先编辑工作副本，之后加入 Flow'],['standcae','独立 CAE 分析','activity','选择分析类型，之后加入 Flow'],['new','创建关联分析','plus','预设、批量创建、自定义或复制'],['import','打开本地 STEP','file-input','记录文件来源和单位'],['find','打开已有工作','search','搜索零件、分析或文档'],['docs:doc1','工程文档','files','新建、阅读与生成报告'],...(V.session.hasArchive?[['evidence','前端盖 · 实机记录','file-search','只读查证本机归档的振型、安装孔与冻结输入']]:[])])}
 function independent(file){let id=U('cad');S().nodes.push({id,type:'part',name:file||'独立设计',imported:!!file,standalone:true,rev:'V1',parent:'engine'});O('cad',id)}
-function join(id){M('加入 VibeFlow',field('挂接位置',objSelect(defaultPart()))+note('保留工作页与已有运行，新建实际关联。未绑定要求时标记为未关联。')+footer('<button class="btn primary" id="vattach">加入工程</button>'),()=>{$('vattach').onclick=()=>{const n=N(id);n.standalone=false;n.parent=$('vobj').value;if(n.kind){if(n.input!==n.parent){n.rev=N(n.parent).rev;n.value='';n.status='待复核'}n.input=n.parent;S().edges.push({a:n.parent,b:n.id,kind:'data',label:'几何输入'})}C();R();T('已加入当前工程')}})}
+function join(id){
+  const owner=S(),n=N(id)
+  if(!n?.standalone)return
+  M('加入 VibeFlow',field('挂接位置',objSelect(defaultPart()))+
+    note('保留工作页与已有运行，新建实际关联。未绑定要求时标记为未关联。')+
+    footer('<button class="btn primary" id="vattach">加入工程</button>'),()=>{
+    const attach=$('vattach'),parent=$('vobj')
+    attach.onclick=async()=>{
+      if(attach.disabled||!attach.isConnected||owner!==S()||N(id)!==n||!n.standalone)return
+      if(!objs().some(p=>p.id===parent.value))return T('请选择当前工程中的挂接位置。')
+      const previous=n.parent
+      attach.disabled=parent.disabled=true
+      n.standalone=false
+      n.parent=parent.value
+      if(n.kind){
+        if(n.input!==n.parent){n.rev=N(n.parent).rev;n.value='';n.status='待复核'}
+        n.input=n.parent
+        owner.edges.push({a:n.parent,b:n.id,kind:'data',label:'几何输入'})
+      }
+      if(n.stepMesh && !await V.session.flush()){
+        n.parent=previous
+        n.standalone=true
+        attach.disabled=parent.disabled=false
+        V.save()
+        return T('工程未保存，已保留独立工作页。请重试。')
+      }
+      if(owner!==S()||N(id)!==n)return
+      if(attach.isConnected)C()
+      R()
+      T('已加入当前工程')
+    }
+  })
+}
 Object.assign(V,{addNode,newAnalysis,detail,cad,impact,versions,compare:id=>O('compare',id||''),comparePage:compare,storage,guess,download})
 Object.assign(V.actions,{plus,new:()=>newAnalysis(),anof:id=>newAnalysis(id),impact,adopt,cadver:commit,snapshot:saveSnapshot,snapview,record,standcad:()=>independent(),standcae:()=>newAnalysis('block',[0],'',true),join,
 import:()=>V.session.hasMesh||S().nodes.some(n=>n.stepMesh)?V.openStep(independent):M('导入 STEP · 来源演示',`<input id="stepfile" type="file" accept=".step,.stp">${note('只读取文件名并建立演示工作副本。正式版测量与直接编辑需要实体内核验证。')}`,()=>{$('stepfile').onchange=()=>{if($('stepfile').files[0])independent($('stepfile').files[0].name)}}),

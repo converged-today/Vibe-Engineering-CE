@@ -300,6 +300,20 @@ async def _run(
     return metrics
 
 
+def _cleanup_worker(temporary: TemporaryDirectory[str]) -> None:
+    # 虚拟环境启动器退出后，真正的 Python 进程可能仍短暂占用 cwd。
+    # 仅重试 Windows 共享冲突，避免清理失败掩盖超时或取消。
+    retries = 20
+    for attempt in range(retries + 1):
+        try:
+            temporary.cleanup()
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) != 32 or attempt == retries:
+                raise
+            time.sleep(0.05)
+
+
 async def create_mesh(
     root: Path,
     gmsh: Path,
@@ -326,8 +340,9 @@ async def create_mesh(
     r05.check_path(root, directory=True)
     # CreateProcess 的 cwd 即使有扩展前缀也有长度限制。独立生成目录与
     # 长路径归档分离，仍只在目标卷内用 rename 完成发布。
-    with TemporaryDirectory(prefix="ve-step-") as temporary:
-        folder = Path(temporary)
+    temporary = TemporaryDirectory(prefix="ve-step-")
+    try:
+        folder = Path(temporary.name)
         (folder / "source.step").write_bytes(
             source.removeprefix(b"\xef\xbb\xbf").strip()
         )
@@ -339,6 +354,9 @@ async def create_mesh(
             raise DamagedMesh
         mesh = _read(folder / "mesh.inp", MAX_INPUT)
         topology = _read(folder / "topology.json", MAX_TOPOLOGY)
+    finally:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(_cleanup_worker, temporary)
     with TemporaryDirectory(dir=root, prefix=".pending-") as pending:
         folder = Path(pending)
         summary = MeshSummary(

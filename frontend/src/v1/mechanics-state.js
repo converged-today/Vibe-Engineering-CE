@@ -21,6 +21,7 @@ export const hasPreload=v=>activeConnectors(v).some(c=>c.type==='bolt' && c.prel
 
 export function checkConnectors(v,kind) {
   if (kind==='statics'&&savedContact(v)) throw Error('请先回到网格页删除已应用的接触条件。')
+  if (contactKinds.includes(kind)&&v.support?.ids?.length) throw Error('请先返回网格页清除模态固定支承。')
   if (contactKinds.includes(kind)&&v.statics) throw Error('请先到静力分析工作页删除已应用的静力条件。')
   if (kind==='clamp') {
     if (!hasPreload(v)) throw Error('请先在连接器中启用螺栓预紧，填写预紧力并应用。')

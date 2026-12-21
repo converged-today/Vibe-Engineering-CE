@@ -7,7 +7,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import step_mesh
+from . import connector_geometry, step_mesh
 from .model_input import MAX_ELEMENTS, MAX_MODES, InvalidModel
 
 type Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -98,6 +98,23 @@ def _selected(
     return sorted(selected), sorted(nodes)
 
 
+def _assembly_selected(
+    ids: list[int], topology: bytes, mesh: bytes, solids: int
+) -> tuple[list[Side], list[int]]:
+    """独立实体模态，逐连通体检查完整固定面，拒绝缺失或局部单元侧。"""
+    faces = connector_geometry.inspect(mesh, topology, solids)
+    if len(ids) != len(set(ids)) or set(ids).difference(faces):
+        raise InvalidModel("独立实体模态只接受当前网格上不重复的完整 CAD 面。")
+    missing = set(range(1, solids + 1)).difference(faces[i].body for i in ids)
+    if missing:
+        names = "、".join(map(str, sorted(missing)))
+        raise InvalidModel(f"实体 {names} 未指定完整固定面，请逐体复核。")
+    return (
+        sorted(pair for i in ids for pair in faces[i].triangles),
+        sorted({n for i in ids for n in faces[i].nodes}),
+    )
+
+
 def support_deck(workspace: Path, spec: SurfaceInput) -> str:
     if not spec.name.isprintable():
         raise InvalidModel("请检查输入文件名。")
@@ -112,14 +129,17 @@ def support_deck(workspace: Path, spec: SurfaceInput) -> str:
     except step_mesh.DamagedMesh as exc:
         raise InvalidModel("本机网格归档已损坏，请重新生成。") from exc
     if (
-        summary.solids != 1
+        not 1 <= summary.solids <= 64
         or summary.input_sha256 != spec.input_sha256
         or summary.mesh_sha256 != spec.mesh_sha256
         or sha256(topology).hexdigest() != spec.topology_sha256
     ):
         raise InvalidModel("实体数、几何、网格或拓扑已改变，请重新选择支承。")
     try:
-        sides, labels = _selected(spec.ids, topology, mesh)
+        if summary.solids == 1:
+            sides, labels = _selected(spec.ids, topology, mesh)
+        else:
+            sides, labels = _assembly_selected(spec.ids, topology, mesh, summary.solids)
     except InvalidModel:
         raise
     except (KeyError, TypeError, IndexError, ValueError) as exc:
@@ -136,6 +156,10 @@ def support_deck(workspace: Path, spec: SurfaceInput) -> str:
         "** SUPPORT SHA256 " + spec.selection_sha256,
         "** N mm s tonne",
     ]
+    if summary.solids > 1:
+        rows.append(
+            f"** {summary.solids} INDEPENDENT BODIES, NO CONTACT, UNIFORM MATERIAL"
+        )
     for i in range(0, len(ids), 16):
         rows.append("** FACE IDS " + ",".join(map(str, ids[i : i + 16])))
     rows.extend([mesh.decode("ascii").rstrip(), "*NSET,NSET=FIXED"])

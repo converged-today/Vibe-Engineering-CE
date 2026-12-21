@@ -1,0 +1,32 @@
+.tm-compare { margin:12px 0; }
+.tm-compare section { min-width:0; }
+.tm-compare .ve-row strong { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1; }
+.tm-stage { position:relative; height:clamp(156px,25vh,275px); margin:6px 0; background:var(--soft); border-radius:6px; overflow:hidden; container-type:size; }
+.tm-tools .btn { font-size:12px; padding:3px 7px; }
+.tm-mark { pointer-events:none; position:absolute; width:26px; height:26px; transform:translate(-50%,-50%); border:2px solid var(--blue); color:var(--blue); box-shadow:0 0 0 1px #fff; border-radius:50%; }
+.tm-mark span { position:absolute; top:50%; transform:translateY(-50%); margin:0 3px; padding:2px 6px; border-radius:4px; white-space:nowrap; background:white; font-size:12px; font-weight:600; }
+.tm-mark.tm-missing { color:#bd302b; border-color:currentColor; border-style:dashed; }
+.tm-review { display:grid; grid-template-columns:minmax(380px,1.15fr) 1fr; gap:14px; }
+.tm-table.ve-scroll { height:auto; padding:0; max-height:clamp(190px,35vh,340px); overflow:auto; }
+.tm-table th { position:sticky; top:0; }
+.tm-table .ve-table :is(td,th) { padding:4px 6px; }
+.tm-table .ve-table .btn { padding:3px 7px; font-size:12px; }
+.tm-table [data-instance-pair] { width:100%; min-width:0; max-width:270px; font-size:12px; }
+.tm-table .ve-table td { overflow-wrap:anywhere; }
+.tm-table tr.ve-on td { background:var(--pale); }
+.tm-table [aria-pressed=true] { color:var(--blue); border-color:#b8ccff; }
+.tm-info { font-size:12.5px; padding:10px 12px; background:var(--soft); border-radius:6px; line-height:1.5; }
+.tm-info p { margin:4px 0; }
+.tm-info [data-freeform-evidence] { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.tm-info [data-freeform-evidence] p { margin:2px 0; }
+.tm-info [data-freeform-evidence] p:first-child { color:var(--blue); font-weight:500; }
+.tm-info summary { cursor:pointer; color:var(--blue); }
+.tm-info pre { white-space:pre-wrap; word-break:break-all; font:12px/1.6 monospace; }
+.tm-info { min-width:0; max-height:clamp(240px,35vh,340px); overflow:auto; }
+[data-topology-mapping] .ve-act label { margin-right:auto; }
+[data-topology-mapping] .ve-act { margin-top:10px; }
+[data-topology-mapping] [role=alert]:not(:empty) { margin-top:8px; }
+@media(max-width:800px) {
+  .tm-review { grid-template-columns:1fr; }
+  .tm-table .ve-table :is(td,th) { padding:4px 2px; }
+}

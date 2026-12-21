@@ -226,7 +226,8 @@ export function connectTickets(view) {
   }
 
   function checkMesh(model,source) {
-    if (source) source()
+    // 已有具体工况时只复核该工况。共用同一网格的其他工况有独立条件。
+    if (source) {source();return}
     if (model?.analysis==='joint'||model?.analysis==='clamp') return
     if (!model?.mesh_id) return
     for (const node of view.s.nodes) {
@@ -319,6 +320,7 @@ export function connectTickets(view) {
         throw Error('原始场与本次运行的输入、网格或输出摘要不符。')
       return {job,field}
     },
+    modelJobs:modelId=>jobs.filter(j=>j.model_id===modelId),
     staticJobs:meshId=>jobs.filter(j=>j.analysis==='statics' && j.mesh_id===meshId),
     mechanics(kind,path,data) {
       if (!available.includes(kind)) throw Error('本机未配置该类型的求解。')
@@ -326,8 +328,8 @@ export function connectTickets(view) {
       return request('/'+kind+path,data,['gap','clamp','statics'].includes(kind)?90000:15000)
     },
     confirmMechanics:(kind,frozen,source)=>submit(mechanicsItem(kind,frozen),null,source),
-    confirmContact:frozen=>submit(contactItem(frozen)),
-    confirmModel:model=>submit(model),
+    confirmContact:(frozen,source)=>submit(contactItem(frozen),null,source),
+    confirmModel:(model,source)=>submit(model,null,source),
     launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',busy()&&!retry?'disabled':''):'')+
       (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',busy()&&!pending?'disabled':''):''),
     count:status=>jobs.filter(j=>j.status===status).length,

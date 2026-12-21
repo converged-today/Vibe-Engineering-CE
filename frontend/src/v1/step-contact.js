@@ -203,7 +203,13 @@ export function setupContact(view,el,version,mesh,renderer) {
             Object.entries(current).some(([k,v])=>frozen[k]!==v)) throw Error('接触输入与已复核的条件不符。')
         checkConnectors(version,'contact')
         if (!version.contact || Object.entries(current).some(([k,v])=>version.contact[k]!==v)) throw Error('设置已变化，请重新复核。')
-        tickets.confirmContact(frozen)
+        const applied=current
+        tickets.confirmContact(frozen,()=>{
+          checkConnectors(version,'contact')
+          if (!check.isConnected || applied!==current || !version.contact ||
+              Object.entries(applied).some(([k,v])=>version.contact[k]!==v))
+            throw Error('工况已变化，请重新复核。')
+        })
       } catch(error) {alert.textContent=error.message}
       finally {submitted.disabled=check.disabled=false}
     }

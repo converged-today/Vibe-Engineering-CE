@@ -241,13 +241,21 @@ def _support(version: Record, faces: dict[int, int], sides: dict[int, int]) -> N
 
     support = version["support"]
     _check(
-        version["solids"] == 1
-        and support.keys() == {"mesh_id", "ids", "sets"}
+        support.keys() == {"mesh_id", "ids", "sets"}
         and support["mesh_id"] == version["mesh_id"]
         and isinstance(support["sets"], list),
         "固定支承与当前网格版本不符。",
     )
     selection(support["ids"])
+    if version["solids"] > 1 and support["ids"]:
+        # 装配允许先保存部分实例的支承。求解前另核对每个实体的完整固定面。
+        _check(
+            not version.keys() & MODES
+            and not any(
+                c.get("enabled") is True for c in version.get("connectors", [])
+            ),
+            "多实体固定支承不能叠加已应用的工况或已启用的连接器。",
+        )
     names: set[str] = set()
     for group in support["sets"]:
         _check(group.keys() == {"name", "ids"} and group["ids"])

@@ -1,0 +1,25 @@
+.vm-edit .ve-ca-main {
+  display:grid; grid-template-columns:360px minmax(0,1fr); border:1px solid var(--line);
+  border-radius:8px; overflow:hidden; margin-top:12px;
+}
+.vm-edit .ve-ca-aside { width:auto; max-height:clamp(365px,52vh,520px); }
+.vm-edit .ve-ca-aside > .ve-field { margin:6px 0; }
+.vm-edit .ve-ca-aside fieldset { margin:6px 0 0; }
+.vm-edit .vm-operation { padding:3px 6px 5px; margin:0 -6px; }
+.vm-edit .vm-operation.ve-on { background:var(--pale); }
+.vm-edit .vm-operation .ve-row > label:first-child { flex:1.4; }
+.vm-edit [data-edit-progress],.vm-edit [data-edit-measure] { white-space:pre-line; line-height:1.65; }
+.vm-edit section { display:flex; flex-direction:column; min-width:0; }
+.vm-edit .ve-ca-view { min-height:250px; }
+.vm-edit .ve-ca-view > .ve-row { position:absolute; top:10px; left:12px; right:12px; gap:5px; }
+.vm-edit .ve-ca-view > .ve-tag { position:absolute; bottom:12px; right:12px; pointer-events:none; }
+.vm-edit .ve-ca-view button[aria-pressed=true] { background:var(--pale); color:var(--blue); }
+.vm-edit [data-edit-measure] { border-radius:0; margin:0; border-top:1px solid var(--line); }
+.vm-edit [data-edit-summary]:not(:empty),.vm-edit [data-edit-error]:not(:empty) { margin-top:10px; }
+.vm-edit .ve-table td,.vm-edit .ve-table th { padding:6px 9px; }
+@media (max-width:820px) {
+  .vm-edit .ve-ca-main { grid-template-columns:minmax(0,1fr); }
+  .vm-edit .ve-ca-aside { max-height:40vh; border-right:0; }
+  .vm-edit .ve-ca-view { min-height:185px; }
+  .vm-edit .ve-ca-view > .ve-row { flex-wrap:wrap; }
+}

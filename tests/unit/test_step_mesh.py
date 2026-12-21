@@ -250,9 +250,37 @@ def test_stopped_process_never_publishes(tmp_path: Path) -> None:
         assert not list((tmp_path / "step-mesh").iterdir())
 
 
+def test_worker_cleanup_retries_only_windows_sharing_conflicts() -> None:
+    class Busy(PermissionError):
+        winerror = 32
+
+    folder = Mock()
+    folder.cleanup.side_effect = [Busy(), None]
+    with patch("vibe_engineering.solver.step_mesh.time.sleep") as wait:
+        step_mesh._cleanup_worker(folder)
+        assert folder.cleanup.call_count == 2
+        wait.assert_called_once_with(0.05)
+
+        # 永久占用必须报告清理失败，其他权限错误不应等待或吞掉。
+        folder.reset_mock()
+        wait.reset_mock()
+        folder.cleanup.side_effect = Busy()
+        with pytest.raises(Busy):
+            step_mesh._cleanup_worker(folder)
+        assert folder.cleanup.call_count == 21
+        assert wait.call_count == 20
+        folder.reset_mock()
+        wait.reset_mock()
+        folder.cleanup.side_effect = PermissionError("拒绝访问")
+        with pytest.raises(PermissionError, match="拒绝访问"):
+            step_mesh._cleanup_worker(folder)
+        folder.cleanup.assert_called_once_with()
+        wait.assert_not_called()
+
+
 def test_profile_identity_is_stable_and_versioned() -> None:
     digest = sha256(HEADER).hexdigest()
-    options = {
+    options: dict[str | None, str] = {
         None: "step-v3",
         **{key: "step-v4-" + key for key in ("gap-refined", "clamp-refined")},
         "clamp-balanced": "step-v6-clamp-balanced",

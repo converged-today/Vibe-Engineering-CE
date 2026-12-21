@@ -10,7 +10,11 @@ from hashlib import sha256
 from typing import Any
 from zipfile import ZipFile
 
+from device_restore_cover import inspect_cover, replay_source
+from device_restore_external import inspect_external
 from device_restore_mesh import inspect_versions
+from device_restore_parametric import Parametric
+from device_restore_replay import step_replay_source
 from vibe_engineering.workspace.portable import Invalid, checked_digest
 from vibe_engineering.workspace.project_files import MAX_BODY_BYTES
 from vibe_engineering.workspace.project_state import decode, encode_state
@@ -62,6 +66,10 @@ _SYSTEM_KEYS = frozenset(
         "tabs",
         "active",
         "cadVersions",
+        "nativeCover",
+        "parametric",
+        "externalMesh",
+        "externalBinding",
         "snaps",
         "history",
         "mode",
@@ -91,6 +99,27 @@ _SYSTEM_KEYS = frozenset(
     ]
 )
 _BAD = "工程引用无效，请检查对象、设计、工况、运行与快照。"
+
+# mesh-actions.js 仅复制这些不可变字段，工况条件及版本选择可以独立改变。
+_REUSED = {
+    "mesh_id",
+    "mesh",
+    "topology",
+    "strategy",
+    "nodes",
+    "elements",
+    "solids",
+    "element_type",
+    "size_mm",
+    "min_quality",
+    "quality_metric",
+    "source_unit",
+    "gmsh_version",
+    "settings",
+    "worst_element",
+    "volume_mm3",
+    "mesh_volume_mm3",
+}
 
 
 def require(ok: object, message: str = _BAD) -> None:
@@ -147,7 +176,7 @@ def _content(data: bytes, role: str) -> None:
             "预览不是有效的工作台图片。",
         )
         return
-    doc = decode(data)
+    doc = decode(data.removeprefix(b"\xef\xbb\xbf"))
     if not (
         isinstance(doc, dict)
         and re.fullmatch(r"solidcraft/\d+", doc.get("format", ""))
@@ -299,10 +328,18 @@ def _designs(s: Row, nodes: dict[str, Row]) -> dict[str, tuple[str, str]]:
     return designs
 
 
-def _system(s: Row, totals: Counter[str], step_records: list[Row]) -> None:
+def _system(
+    s: Row,
+    totals: Counter[str],
+    step_records: list[Row],
+    roles: dict[int, str],
+    parametric: Parametric,
+    archive: ZipFile,
+) -> None:
     require(s.keys() <= _SYSTEM_KEYS, "存在未知工作台字段，请用同版 CE 导出。")
     nodes = _index(s["nodes"])
     parents = {}
+    case_sources: dict[str, str] = {}
     cases = {}
     for key, n in nodes.items():
         require(
@@ -323,7 +360,55 @@ def _system(s: Row, totals: Counter[str], step_records: list[Row]) -> None:
         if "stepMesh" in n:
             require(n["type"] == "part")
             step_records.append(n["stepMesh"])
+        if "meshCaseOf" in n:
+            origin = n["meshCaseOf"]
+            require(
+                isinstance(origin, str)
+                and origin in nodes
+                and "stepMesh" in n
+                and "stepMesh" in nodes[origin],
+                "复用网格的来源零件不存在。",
+            )
+            case_sources[key] = origin
     _acyclic(parents)
+    inspect_cover(s, roles)
+    parametric.inspect(s)
+    lineage = {key: case_sources.get(key, "") for key in nodes}
+    provenance = {
+        "nativeRevision",
+        "parametricRevision",
+        "coverReplay",
+        "stepReplay",
+        "stepEdit",
+    }
+    for key, n in nodes.items():
+        require(len(n.keys() & provenance) <= 1, "同一零件不能同时登记多种来源。")
+        if key in case_sources:
+            origin_node = nodes[case_sources[key]]
+            require(
+                n.keys() & provenance == origin_node.keys() & provenance
+                and all(n[k] == origin_node[k] for k in n.keys() & provenance),
+                "复用工况的 CAD 来源与原件不一致。",
+            )
+        elif "coverReplay" in n:
+            lineage[key] = replay_source(n, nodes)
+        elif "stepReplay" in n or "stepEdit" in n:
+            lineage[key] = step_replay_source(n, nodes, archive)
+    _acyclic(lineage)
+    for case, origin in case_sources.items():
+        current = nodes[case]["stepMesh"]
+        source = nodes[origin]["stepMesh"]
+        # 可独立增补版本和改变选中项。网格号对应的 INP 与拓扑由 inspect_versions 统一核对。
+        shared = {v["mesh_id"]: v for v in source["versions"] if "topology" in v}
+        common = [v for v in current["versions"] if v["mesh_id"] in shared]
+        require(
+            current["source"] == source["source"]
+            and common
+            and all(
+                v.get(k) == shared[v["mesh_id"]].get(k) for v in common for k in _REUSED
+            ),
+            "复用工况必须与来源零件保留同一 STEP 和至少一个共同网格版本。",
+        )
     require(nodes["engine"]["type"] == "assembly" and s["selected"] in nodes)
     for edge in s["edges"]:
         require(edge["a"] in nodes and edge["b"] in nodes and edge["a"] != edge["b"])
@@ -423,15 +508,17 @@ def _system(s: Row, totals: Counter[str], step_records: list[Row]) -> None:
         snapshots=len(snapshots),
     )
     for snapshot in snapshots.values():
-        _system(snapshot["data"], totals, step_records)
+        _system(snapshot["data"], totals, step_records, roles, parametric, archive)
 
 
 def inspect_state(state: Row, archive: ZipFile) -> Row:
     """ZIP 目录、清单、CRC 和全部逐字节摘要必须已由 portable_zip 验证。"""
     totals: Counter[str] = Counter()
     step_records: list[Row] = []
-    _system(state, totals, step_records)
-    roles = inspect_versions(step_records, archive)
+    roles: dict[int, str] = {}
+    _system(state, totals, step_records, roles, Parametric(archive, roles), archive)
+    roles.update(inspect_versions(step_records, archive))
+    inspect_external(state, archive, roles)
     counts = Counter(_references(state, roles=roles))
     files = {}
     for (digest, role), count in sorted(counts.items()):

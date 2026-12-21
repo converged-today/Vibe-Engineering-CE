@@ -1,6 +1,6 @@
 # Vibe Engineering · 开源个人版 V1
 
-本地 CAD 与 CAE 工作台，当前为开发预览。产品与交互按 [个人版 V1](https://github.com/converged-today/vibe-engineering-docs/tree/personal-v1/docs/personal-v1) 实施。进入 [开发约定](AGENTS.md)、[75 项切换审查](docs/v1-audit.md) 以及 [首批联调](docs/v1-integration.md)、[第二批联调](docs/v1-batch2.md)、[第三批联调](docs/v1-batch3.md)、[第四批联调](docs/v1-batch4.md)、[第五批联调](docs/v1-batch5.md)、[第六批联调](docs/v1-batch6.md)、[第七批联调](docs/v1-batch7.md)、[第八批联调](docs/v1-batch8.md)、[第九批联调](docs/v1-batch9.md)、[第九批补强](docs/v1-batch9-supplement.md) 和 [第十批联调](docs/v1-batch10.md) 查看进度。
+本地 CAD 与 CAE 工作台，当前为开发预览。产品与交互按 [个人版 V1](https://github.com/converged-today/vibe-engineering-docs/tree/personal-v1/docs/personal-v1) 实施。进入 [开发约定](AGENTS.md)、[75 项切换审查](docs/v1-audit.md) 以及 [首批联调](docs/v1-integration.md)、[第二批联调](docs/v1-batch2.md)、[第三批联调](docs/v1-batch3.md)、[第四批联调](docs/v1-batch4.md)、[第五批联调](docs/v1-batch5.md)、[第六批联调](docs/v1-batch6.md)、[第七批联调](docs/v1-batch7.md)、[第八批联调](docs/v1-batch8.md)、[第九批联调](docs/v1-batch9.md)、[第九批补强](docs/v1-batch9-supplement.md)、[第十批联调](docs/v1-batch10.md)、[第十一批联调](docs/v1-batch11.md)、[第十二批联调](docs/v1-batch12.md) 和 [第十三批联调](docs/v1-batch13.md) 查看进度。
 
 ## 本机启动
 
@@ -46,6 +46,9 @@ $kit = (Resolve-Path ..\vibe-engineering-docs\docs\personal-v1).Path
 - 复验局部精度时，对上述圆柱压块选「曲面接触加密」1.21、1.01、0.87 mm，对双法兰选「螺栓圆边加密」1.8、1.7、1.6 mm。各档独立确认并运行，从「本机作业 → 查看输出 → 网格收敛对比」选择另外两档。其他步距有超限记录。
 - [双杆](examples/personal-v1/statics-twins.step)建议二次网格、5 mm。在静力工作页逐体指定材料与固定面，分别检查常量重力、统一温度下的材料曲线和端面合力。参数、对照值和限制见[第九批联调](docs/v1-batch9.md)。
 - [第九批补强](docs/v1-batch9-supplement.md) 复验首轮两组超限尺寸。圆柱压块选「圆柱接触分段加密」1.2、1.0、0.8 mm，双法兰选「螺栓孔壁分层加密」1.6、1.5、1.4 mm。两种新算法对几何形状有要求，其他模型需独立验证。
+- [第十二批](docs/v1-batch12.md) 从「＋ → 打开本地 STEP → 打开原生模型」导入[原生拉杆](examples/personal-v1/parametric-bar.native.json)，试改 `span` 并保存设计。将设计送至网格页后可做「几何准备」。多体网格用「装配固定支承」逐实例复核。外部网格可导入[拉杆 INP](examples/personal-v1/external-bar.inp)，选 mm 保存，再打开「手动绑定」，选择 BODY 单元集、FIXED 支承和 TIP 加载面。详见第十二批的单位与算例。
+- [第十三批](docs/v1-batch13.md) 在网格页点「直接编辑」，可将[带孔板](examples/personal-v1/plate-hole.step)上表面依次偏移 +3 和 −1 mm，回读后另存并加入 Flow。自由曲面装配从「复核支承映射」逐件核对。导入[混合网格](examples/personal-v1/external-dual-mixed.inp)时选 mm，在「手动绑定」中为 LEFT、RIGHT 分别指定材料，再预检和冻结。
+- [第十一批](docs/v1-batch11.md) 可从「＋ → 打开本地 STEP → 打开原生端盖」修改公开 A 件筋厚并保存 R04、R05。用「使用此 STEP」进入网格。换版后可复核支承或将唯一匹配的单体静力条件带入草稿。选「复用网格」建立独立工况。第十一批的外部 C3D4 只读检查仍可独立使用。
 - [第十批](docs/v1-batch10.md) 为[双法兰](examples/personal-v1/clamp-flanges.step)增加「螺栓夹紧过渡加密」。按 2.0、1.8、1.6 mm 或 1.4、1.3、1.2 mm 三档实测。手动尺寸以 m 输入，1.2 mm 填 0.0012。旧算法和旧网格保留。
 - [薄肋件](examples/personal-v1/quality-sliver.step)选标准四面体、手动 0.002 m，拒绝后点「定位不合格单元」，可查内部单元 595。[小孔板](examples/personal-v1/quality-bore.step)手动 0.020 m 可查单元 648，改用 0.005、0.003、0.002 m 可生成三档网格。在工作页点「网格质量与收敛」筛选、拾取、孤立或导出问题集合。
 - [方杆](examples/personal-v1/statics-bar.step)在静力工作页使用「材料库」保存个人副本、更新修订和显式选用。库更新不会替换工程条件。单体 STEP 模态可带入有密度的常量材料。

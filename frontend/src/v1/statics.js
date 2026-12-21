@@ -13,6 +13,16 @@ export {mountStaticResult} from './statics-result.js'
 
 // 版本对象独占本次会话的工作页草稿。重开不恢复勾选、预检、运行授权或待处理请求。
 const drafts=new WeakMap()
+const transfers=new WeakMap()
+export function stageTransfer(version,settings) {
+  exclusive(version)
+  if (version.statics || settings.mesh_id!==version.mesh_id || Object.hasOwn(settings,'confirmed'))
+    throw Error('目标工况已有设置或版本不符。')
+  const previous=drafts.get(version)
+  if (previous && (previous.d || previous.s?.support_faces?.length || previous.s?.loads?.length ||
+      previous.s?.materials?.length)) throw Error('目标有未应用的静力草稿，请先处理草稿或新建独立工况。')
+  transfers.set(version,structuredClone(settings))
+}
 const copy=structuredClone
 const modeOf=k=>({geometry:'geometry',mesh:'mesh',versions:'mesh',quality:'mesh',run:'solve',results:'result'})[k]||'setup'
 const startPanel={geometry:'geometry',setup:'root',mesh:'mesh',solve:'run',result:'results'}
@@ -253,7 +263,8 @@ export function mountStatics(view,el,v,mesh,record) {
   }
 
   const clearButton=()=>baseline!=null?'<button class="s-btn danger" data-clear-statics>删除已应用静力条件</button>':''
-  const jobs=()=>view.tickets.staticJobs(v.mesh_id).filter(j=>j.mesh_id===v.mesh_id && j.status==='completed' && j.run_id && j.results)
+  const jobs=()=>view.tickets.staticJobs(v.mesh_id).filter(j=>j.mesh_id===v.mesh_id &&
+    j.status==='completed' && j.run_id && j.results && baseline && same(j.model?.settings,{...baseline,confirmed:true}))
   function runContent(problems) {
     const ok=!problems.length
     const ids=s.loads.flatMap(l=>l.faces)
@@ -659,7 +670,15 @@ export function mountStatics(view,el,v,mesh,record) {
       for (const [id,f] of candidateFaces(c,v,mesh)) faces.set(id,f)
       candidate=c
       if (baseline!=null) checkSaved(baseline,c,faces)
-      resetWork(cached && same(cached.baseline,baseline) && cached.s.candidate_sha256===c.candidate_sha256?cached:null)
+      const transfer=transfers.get(v)
+      if (transfer) {
+        transfers.delete(v)
+        exclusive(v)
+        if (baseline) throw Error('目标已有条件，请重新核对。')
+        checkSaved(transfer,c,faces)
+        resetWork({s:transfer,panel:'run'})
+        notify('已带入映射草稿。请核对后再应用。')
+      } else resetWork(cached && same(cached.baseline,baseline) && cached.s.candidate_sha256===c.candidate_sha256?cached:null)
       viewport.rebuild()
     } catch(e) {
       if (!alive()) return

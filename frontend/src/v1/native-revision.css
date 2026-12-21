@@ -1,0 +1,19 @@
+.ve-dbody:has(> [data-native-revision]) {padding:0}
+[data-native-revision] {height:min(810px,calc(93dvh - 62px));min-height:405px;container-type:inline-size}
+[data-native-revision] [hidden] {display:none!important}
+[data-native-revision] button:disabled {opacity:.55;cursor:default}
+[data-native-revision] button.ve-on:disabled {opacity:1}
+[data-native-revision] .vr-history {margin-left:12px;font-size:12px;gap:5px}
+[data-native-revision] .vr-history .btn {padding:4px 9px}
+[data-native-revision] .vr-stage {position:relative;min-height:175px}
+[data-native-revision] .vr-orbit {visibility:hidden}
+[data-native-revision] .vr-orbit iframe {opacity:1}
+[data-native-revision] .ve-act {padding:10px 14px;margin:0}
+[data-native-revision] .vr-tools {flex-shrink:0;flex-wrap:wrap}
+[data-native-facts] {color:var(--sub);font-size:12px;line-height:1.7;padding:7px 14px;background:#f6f9fe}
+[data-native-facts]:empty {display:none}
+[data-native-status] {font-size:13px}
+@container (max-width:795px) {
+  [data-native-revision] .vr-tools .vr-presets {order:0}
+  [data-native-status] {flex:1 1 100%}
+}
