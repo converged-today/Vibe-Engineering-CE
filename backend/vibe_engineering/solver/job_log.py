@@ -14,6 +14,7 @@ from .archive_files import read
 from .job_summary import JobStatus
 
 PAGE_SIZE = 50
+NOTICE_LIMIT = 32
 _DISPLAY_LIMIT = 2048
 _ERROR = re.compile(rb"^(?:error|fatal)\b", re.IGNORECASE)
 _WARNING = re.compile(rb"^(?:warning|warn|cutback|divergence)\b", re.IGNORECASE)
@@ -55,6 +56,11 @@ class FirstError(BaseModel):
     count: int
 
 
+class ErrorNotice(FirstError):
+    last_line: int
+    last_offset: int
+
+
 class Page(BaseModel):
     job_id: str
     ticket_id: str
@@ -69,6 +75,8 @@ class Page(BaseModel):
     total_lines: int
     lines: list[Line]
     first_error: FirstError | None
+    error_notices: list[ErrorNotice]
+    unlisted_errors: int
     error_count: int
     warning_count: int
 
@@ -122,26 +130,33 @@ class Archive:
             raise LookupError
         start = (index - 1) * PAGE_SIZE
         errors = warnings = offset = 0
-        first = None
-        signature = b""
+        notices: dict[bytes, ErrorNotice] = {}
+        unlisted = 0
         lines = []
-        # 只保留目标页和首错。错误文字及回退重试均不参与票据终态判定。
+        # 分组仅限这次运行的同一份日志。用原文匹配，避免遮蔽或截断后误合并。
         for n, row in enumerate(BytesIO(self.raw), 1):
             raw = row.rstrip(b"\r\n")
             level = _level(raw) if raw else "info"
             if level == "error":
                 errors += 1
-                if first is None:
-                    signature = raw.strip()
-                    first = FirstError(
+                signature = raw.strip()
+                notice = notices.get(signature)
+                if notice is not None:
+                    notice.count += 1
+                    notice.last_line = n
+                    notice.last_offset = offset
+                elif len(notices) < NOTICE_LIMIT:
+                    notices[signature] = ErrorNotice(
                         line=n,
                         offset=offset,
                         text=_display(raw),
                         page=(n - 1) // PAGE_SIZE + 1,
                         count=1,
+                        last_line=n,
+                        last_offset=offset,
                     )
-                elif raw.strip() == signature:
-                    first.count += 1
+                else:
+                    unlisted += 1
             elif level == "warning":
                 warnings += 1
             if start < n <= start + PAGE_SIZE:
@@ -149,6 +164,7 @@ class Archive:
                     Line(line=n, offset=offset, level=level, text=_display(raw))
                 )
             offset += len(row)
+        first = next(iter(notices.values()), None)
         return Page(
             job_id=self.ticket.job_id,
             ticket_id=self.ticket.ticket_id,
@@ -163,6 +179,8 @@ class Archive:
             error_count=errors,
             warning_count=warnings,
             first_error=first,
+            error_notices=list(notices.values()),
+            unlisted_errors=unlisted,
         )
 
 

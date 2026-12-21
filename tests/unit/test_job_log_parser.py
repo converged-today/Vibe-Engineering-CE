@@ -38,6 +38,7 @@ def test_cutback_before_success_is_not_a_failed_job() -> None:
     page = archive.page(None)
     assert archive.ticket.status == "completed"
     assert page.warning_count == 2 and page.error_count == 0
+    assert not page.error_notices and page.unlisted_errors == 0
     assert not page.first_error and page.lines[-1].text == "Job finished"
     assert page.total_lines == 6 and page.pages == 1
 
@@ -53,7 +54,32 @@ def test_repeated_error_uses_original_byte_positions_and_keeps_other_errors() ->
     assert first.first_error.offset == first.lines[-1].offset == len(header)
     assert last.lines[0].offset == len(header) + len(error) + 2
     assert last.lines[-1].text == "FATAL: stopped"
+    assert first.error_notices == last.error_notices
+    repeated, final = first.error_notices
+    assert (repeated.line, repeated.last_line, repeated.count) == (50, 69, 20)
+    assert repeated.last_offset == last.lines[-2].offset
+    assert final.line == final.last_line == 70 and final.count == 1
     assert archive.ticket.status == "failed"
+
+
+def test_redacted_errors_remain_distinct_and_reopening_does_not_add_counts() -> None:
+    archive = _archive(b"*ERROR token=a\n*ERROR token=b\n*ERROR token=a\n")
+    first, second = archive.page(1).error_notices
+    assert first.text == second.text and "token" not in first.text
+    assert first.count == 2 and second.count == 1 and first.last_line == 3
+    assert archive.page(None).error_notices == [first, second]
+    assert _archive(b"*ERROR token=a").page(1).error_notices[0].count == 1
+
+
+def test_notice_limit_keeps_counting_existing_errors_and_preserves_all_rows() -> None:
+    limit = job_log.NOTICE_LIMIT
+    raw = b"".join(f"*ERROR {i}\n".encode() for i in range(limit + 2))
+    page = _archive(raw + b"*ERROR 0\n*ERROR extra").page(1)
+    assert len(page.error_notices) == limit and page.unlisted_errors == 3
+    assert page.error_notices[0].count == 2
+    assert page.error_notices[0].last_line == limit + 3
+    assert page.error_count == page.total_lines == limit + 4
+    assert page.lines[-1].text == "*ERROR extra"
 
 
 @pytest.mark.parametrize(

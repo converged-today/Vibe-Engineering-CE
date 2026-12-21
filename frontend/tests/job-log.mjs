@@ -69,6 +69,23 @@ test('行序、字节偏移、错误统计和原文定位不一致时拒绝显�
   assert.equal(completed.status,'completed')
 })
 
+test('错误提醒保持原运行的分组和位置，拒绝错行、重复、计数不符和跨页变更',()=>{
+  const p=page(1)
+  p.error_notices=[{...p.first_error,last_line:21,last_offset:800}]
+  p.unlisted_errors=0
+  checkedLogPage(identity,p,1)
+  for(const change of [
+    v=>v.error_notices.push(v.error_notices[0]),v=>v.error_notices[0].last_offset++,
+    v=>v.error_notices[0].last_line=22,v=>v.error_notices[0].count=1,
+    v=>v.error_notices[0].text='替换',v=>v.unlisted_errors=2,v=>v.error_notices=null,
+  ]){
+    const copy=structuredClone(p)
+    change(copy)
+    assert.throws(()=>checkedLogPage(identity,copy,1))
+  }
+  assert.throws(()=>checkedLogPage(identity,page(),2,p))
+})
+
 function panel(t,respond) {
   const calls=[],fields={},job=structuredClone(ticket)
   const view={session:{workspace:'test',hasJobLogs:true},s:{chatDraft:'未发送'}}

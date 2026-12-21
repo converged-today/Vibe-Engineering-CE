@@ -1,12 +1,12 @@
 # 当前进度与原型核对
 
-2026-12-21 · CE 基于 `8d081ff` 的工作区 · 产品基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
+2026-12-21 · CE 个人版开发预览 · 产品基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
 
 **开发预览，部分符合 V1。** 项目与系统两层、常驻 VibeFlow 和方案回看已能操作。自建项目的保存和重开已验证，尚需验证真实模型到结果的完整流程。第 10 章矩阵共 75 项（57 项 P0、17 项 P1、1 项 P2），尚无整项工程放行记录。
 
 ## 本轮核对 · 第 02–10 章
 
-macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,907 项（含日志专项 33 项、重提取专项 114 项），依赖工具、样件或特定环境的 258 项跳过。Node 通过 124 项。上轮 Chrome 通过 12 项工作台测试及构建产物回归，新增日志用例待复测。构建通过，主包约 5.5 MB，仍有体积警告。[复现命令](development.md#macos-日常开发)
+macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,912 项（含日志专项 35 项、重提取专项 114 项），依赖工具、样件或特定环境的 258 项跳过。Node 通过 125 项。Chrome 通过 16 项工作台测试及构建产物回归，新增首末定位用例待复测。构建通过，主包约 5.5 MB，仍有体积警告。[复现命令](development.md#macos-日常开发)
 
 | 验证范围 | 结果与边界 |
 | --- | --- |
@@ -16,9 +16,10 @@ macOS 隔离工作区，使用临时项目和合成票据。Python 通过 2,907 
 | 保存与恢复 · AC-016、071、073 | Chrome 通过跨系统与同系统不同节点并发保存。过期节点、整系统覆盖均受阻。回执丢失后查证已提交，未重复写入。恢复副本经服务重启仍独立，无执行授权。合成回归另验旧库迁入、事务回滚、多工况与 V/T 缓存校验。 |
 | 对象与事件 · 第 08、09 章，AC-016 | [存储回归](../tests/unit/test_project_objects.py)覆盖同名隔离、删除恢复、索引损坏回滚和旧库建基线。新格式工况按方案记录网格与绑定。仅切换查看不升版，CLI 与 API 查询结果一致。 |
 | 自建分析 · AC-027、033、037、041 部分场景 | [Chrome 合成回归](../tests/live/v1-analysis-external.cjs) 中，顶板静力 T1 提交后保存快照、复制工况并切到 T2 改型。延迟回执只更新原请求。新工况独立冻结，重启回看、撤销绑定未重派或自动采信。真实求解和模态仍待 Windows 验证。 |
+| 材料库 · AC-030 部分场景 | [并发写入](../tests/unit/test_material_library.py)复测 150 轮。四个并发请求可分别新增材料，同一基版的并发修订只接受一份。异常链接仍拒绝写入。 |
 | 本机作业 · AC-037、038 部分场景 | [四类队列](../tests/unit/test_job_resources.py)按申请量派发。[合成调度](../tests/unit/test_resource_scheduler.py)验证排序、暂停、降限、磁盘复查及等待保护。8 线程预算下，6 线程运行时允许 2 线程任务先运行，4 线程任务等待。[撤销](../tests/unit/test_job_cancel.py)仅限未领取票据。 |
 | 共享依赖 · AC-039 部分场景 | [演示路径](../tests/live/v1-job-paths.cjs)验证上游复用与失败阻断。[INP 合成回归](../tests/unit/test_model_paths.py)验证位移与反力共用一次求解，部分撤销和过期窗口不误停其他读取项。Chrome 验证预览、重送和撤销。 |
-| 日志 · AC-042 部分场景 | [接口](../tests/unit/test_job_logs.py)覆盖四类作业成功、失败、缺结果、重启和文件替换。[解析](../tests/unit/test_job_log_parser.py)验证增量回退后成功、同一错误重复 20 次及字节定位。[前端](../frontend/tests/job-log.mjs)验证筛选和迟到响应隔离。运行中日志与通知待补。 |
+| 日志 · AC-042 部分场景 | [接口](../tests/unit/test_job_logs.py)覆盖四类作业成功、失败、缺结果、重启和文件替换。[解析](../tests/unit/test_job_log_parser.py)验证增量回退后成功、同一错误重复 20 次及首末位置。[Chrome](../frontend/tests/job-log.spec.mjs)验证分页、筛选、迟到响应隔离和对话草稿保留。运行中日志与实时通知待补。 |
 | 重新提取 · AC-043 部分场景 | [自带 INP](../tests/unit/test_model_extraction.py)、[R05 合成振型](../tests/unit/test_r05_extraction.py)、[双体接触合成文件](../tests/unit/test_contact_extraction.py)和[八类力学模拟适配器](../tests/unit/test_mechanics_extraction.py)验证重读不重算。INP 读取子进程退出后可核实中断。并发核验只补一条记录，原件损坏时拒绝。[Chrome](../frontend/tests/model-extraction.spec.mjs)验证分步确认和忙时拒绝。Windows 文件锁、多分析局部失败及真实求解待验证。 |
 
 本轮未调用真实 CAD、网格工具或求解器。下表中的 Windows 实测结论只适用于上游原样件和配置。

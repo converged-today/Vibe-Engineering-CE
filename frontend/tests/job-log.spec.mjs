@@ -157,6 +157,35 @@ test('AC-042 运行摘要错配不显示原文，不能降级读取旧接口',as
   await unchanged()
 })
 
+test('AC-042 同文提醒只出现一次，跨页定位首次和末次，重新打开不累计',async({page})=>{
+  const {logs,open,log,unchanged}=await fixture(page,{change:(_,record)=>{
+    const first={...record.first_error,count:21}
+    const last=record.lines.find(row=>row.line===102)
+    if(last)Object.assign(last,{level:'error',text:error})
+    record.error_count=21
+    record.first_error=first
+    record.unlisted_errors=0
+    record.error_notices=[{...first,last_line:102,last_offset:12345}]
+    if(last)last.offset=12345
+  }})
+  await open(failed)
+  await log.locator('summary').click()
+  const row=log.locator('[data-log-notice]')
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText('21 次')
+  await expect(row.locator('img')).toHaveCount(0)
+  await row.getByText('首次 · 第 4 行').click()
+  await expect(log.locator('[data-log-hit]')).toHaveAttribute('data-log-line','4')
+  await row.getByText('末次 · 第 102 行').click()
+  await expect(log.locator('[data-log-hit]')).toHaveAttribute('data-log-line','102')
+  await log.locator('summary').click()
+  await expect(row).not.toBeVisible()
+  await log.locator('summary').click()
+  await expect(row).toContainText('21 次')
+  expect(logs).toEqual(['latest',1,3,'latest'].map(n=>detail(failed)+'/log/pages/'+n))
+  await unchanged()
+})
+
 test('AC-042 旧服务保留完成作业的日志尾部读取',async({page})=>{
   const {logs,open,log,unchanged}=await fixture(page,{legacy:true})
   await open(failed)

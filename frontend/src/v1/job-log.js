@@ -22,6 +22,36 @@ function position(item,total) {
     (item.line===1?item.offset===0:item.offset>=item.line-1)&&typeof item.text==='string'
 }
 
+function checkNotices(record,start) {
+  const {error_notices:notices,unlisted_errors:other,error_count:errors,total_lines:total,lines,first_error:first}=record
+  // 早期分页服务只返回首错，保留原来的定位入口。
+  if (notices===undefined&&other===undefined)return
+  if (!Array.isArray(notices)||notices.length>32||!count(other)||other>0&&notices.length!==32||
+      Boolean(notices.length)!==Boolean(errors))throw Error('错误提醒列表不完整。')
+  let sum=other,last=0
+  const positions=new Set()
+  for (const item of notices) {
+    if (!position(item,total)||!count(item.count)||!item.count||item.line<=last||
+        item.page!==Math.ceil(item.line/size)||!count(item.last_line)||item.last_line>total||
+        !count(item.last_offset)||item.last_line-item.line<item.count-1||
+        item.last_offset-item.offset<item.last_line-item.line||
+        item.count===1&&(item.line!==item.last_line||item.offset!==item.last_offset)||
+        !last&&['line','offset','text','count','page'].some(k=>first[k]!==item[k]))
+      throw Error('错误提醒与原始日志不匹配。')
+    const points=[[item.line,item.offset]]
+    if (item.count>1)points.push([item.last_line,item.last_offset])
+    for (const [line,offset] of points) {
+      const row=lines[line-start-1]
+      if (positions.has(line)||row&&(row.level!=='error'||row.offset!==offset||
+          line===item.line&&row.text!==item.text))throw Error('错误提醒的行号或字节偏移不一致。')
+      positions.add(line)
+    }
+    sum+=item.count
+    last=item.line
+  }
+  if (sum!==errors)throw Error('错误提醒计数不一致。')
+}
+
 export function checkedLogPage(identity,record,wanted,previous) {
   if (!identity||!record||Object.keys(identity).some(k=>record[k]!==identity[k])||
       record.source!=='ccx.log'||record.parser_version!==1)throw Error('日志与所选运行不匹配。')
@@ -30,7 +60,7 @@ export function checkedLogPage(identity,record,wanted,previous) {
   if (!count(total)||!total||pages!==Math.ceil(total/size)||!count(page)||!page||page>pages||
       page!==(wanted==='latest'?pages:wanted)||!Array.isArray(lines)||lines.length!==Math.min(size,total-start)||
       !count(errors)||!count(warnings)||errors+warnings>total||
-      previous&&['total_lines','first_error','error_count','warning_count'].some(k=>!same(previous[k],record[k])))
+      previous&&['total_lines','first_error','error_count','warning_count','error_notices','unlisted_errors'].some(k=>!same(previous[k],record[k])))
     throw Error('日志页码或统计信息不一致。')
   if (errors?!position(first,total)||first.page!==Math.ceil(first.line/size)||
       !count(first.count)||!first.count||first.count>errors||first.line>total-errors+1:first!==null)
@@ -44,11 +74,13 @@ export function checkedLogPage(identity,record,wanted,previous) {
           row.line>first.line&&row.offset<=first.offset))
       throw Error('日志行号、级别或原文位置不一致。')
   }
+  checkNotices(record,start)
   return record
 }
 
 const controls=`<div data-log-tools hidden>
   <p class="ve-sub" data-log-summary></p>
+  <div data-log-notices hidden style="max-height:160px;overflow:auto"></div>
   <div class="ve-row">
     <select aria-label="日志级别" data-log-level><option value="">全部级别</option>
       <option value="error">错误</option><option value="warning">警告</option><option value="info">信息</option>
@@ -75,7 +107,41 @@ export function mountJobLog({view,target,job,log,path,request}) {
   const field=name=>log.querySelector('[data-log-'+name+']')
   const level=field('level'),search=field('search'),tools=field('tools')
   let record,serial=0
-  function render(jump=false) {
+  function renderNotices() {
+    const list=field('notices')
+    list.hidden=!record.error_notices?.length
+    if (list.hidden)return
+    list.replaceChildren()
+    for (const item of record.error_notices) {
+      const row=document.createElement('div')
+      row.className='ve-row'
+      row.dataset.logNotice=item.line
+      const message=document.createElement('span')
+      message.className='ve-fill ve-ellipsis'
+      message.textContent='错误提醒 · '+item.count+' 次　'+item.text
+      message.title=item.text
+      row.append(message)
+      const point=(label,line,offset)=>{
+        const button=document.createElement('button')
+        button.type='button'
+        button.className='btn'
+        button.textContent=label+'第 '+line+' 行'
+        button.title='ccx.log · 字节偏移 '+offset
+        button.onclick=()=>jumpTo(line)
+        row.append(button)
+      }
+      point(item.count===1?'':'首次 · ',item.line,item.offset)
+      if (item.count>1)point('末次 · ',item.last_line,item.last_offset)
+      list.append(row)
+    }
+    if (record.unlisted_errors) {
+      const note=document.createElement('p')
+      note.className='ve-sub'
+      note.textContent='另有 '+record.unlisted_errors+' 行错误未列入提醒，可翻页查看。'
+      list.append(note)
+    }
+  }
+  function render(jump=0) {
     const {page,pages,lines,first_error:first}=record
     const query=search.value.toLowerCase()
     const visible=lines.filter(row=>(!level.value||row.level===level.value)&&row.text.toLowerCase().includes(query))
@@ -92,8 +158,9 @@ export function mountJobLog({view,target,job,log,path,request}) {
       span.textContent=row.line+'  '+levels[row.level]+'  '+row.text+'\n'
       if (row.level==='error')span.style.color='#ffb7b7'
       if (row.level==='warning')span.style.color='#ffdc93'
-      if (first?.line===row.line) {
+      if ((jump||first?.line)===row.line) {
         hit=span
+        span.dataset.logHit=''
         span.style.background='#613547'
       }
       text.append(span)
@@ -101,7 +168,7 @@ export function mountJobLog({view,target,job,log,path,request}) {
     text.scrollTop=0
     if (jump)hit?.scrollIntoView({block:'nearest'})
   }
-  async function load(wanted,jump=false) {
+  async function load(wanted,jump=0) {
     const token=++serial
     const active=()=>token===serial&&log.open&&log.isConnected&&target.dataset.id===identity.job_id&&
       view.session===session&&session.workspace===workspace&&session.hasJobLogs&&same(identity,logIdentity(job))
@@ -116,6 +183,7 @@ export function mountJobLog({view,target,job,log,path,request}) {
       field('summary').textContent='ccx.log · 解析器 v1 · 共 '+total_lines+' 行 · 错误 '+error_count+' · 警告 '+warning_count+
         (first?'。首错在第 '+first.line+' 行，字节偏移 '+first.offset+'，同文共 '+first.count+' 次。':'')
       tools.hidden=false
+      renderNotices()
       render(jump)
       if (wanted==='latest')text.scrollTop=text.scrollHeight
     } catch (error) {
@@ -126,11 +194,13 @@ export function mountJobLog({view,target,job,log,path,request}) {
   field('prev').onclick=()=>load(record.page-1)
   field('next').onclick=()=>load(record.page+1)
   field('latest').onclick=()=>load('latest')
-  field('first').onclick=()=>{
+  function jumpTo(line) {
     level.value=search.value=''
-    if (record.page===record.first_error.page)render(true)
-    else return load(record.first_error.page,true)
+    const page=Math.ceil(line/size)
+    if (record.page===page)render(line)
+    else return load(page,line)
   }
+  field('first').onclick=()=>jumpTo(record.first_error.line)
   log.ontoggle=()=>{
     if (log.open)return load('latest')
     ++serial
