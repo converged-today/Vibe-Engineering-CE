@@ -17,8 +17,8 @@ const pos=V.selectedPosition?.(s)
 if(pos){pane.innerHTML='<div class="ve-note">'+E(pos.name)+' · '+E(pos.rev)+'<br>装配引用只读 · 选择设计节点后可继续使用工程助手</div>';return}
 let auth=granted===V.sys(),cli=panel.online()
 const mode=cli?'<span class="ve-tag">'+I(panel.authorized()?'shield-check':'lock-keyhole')+(panel.authorized()?'本次授权':'只读')+'</span>':B('allow',auth?'已授权 · 当前会话':'只读',auth?'shield-check':'lock-keyhole','ve-tag')
-const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal','ve-sub ve-ellipsis')
-const hint=cli?'只读咨询 · 发送前确认外发范围':panel.available()?'离线规则演示 · 点击 CLI 选择服务':'离线规则演示 · 未接入模型或命令行'
+const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal','ve-sub ve-ellipsis',panel.available()&&!cli?'title="点击 CLI 选择服务"':'')
+const hint=cli?'只读咨询 · 发送前确认外发范围':'离线规则演示 · 未接入模型或命令行'
 pane.innerHTML=`<div class="ve-row"><h3 class="ve-row">${I('sparkles',18)} 工程助手</h3><div class="ve-fill"></div>${B('memory','','notebook-pen','','title="工程记忆"')}${B('chats','','history','','title="会话记录"')}${B('newchat','','plus','','title="新会话"')}</div>
 <div class="ve-row"><span class="ve-tag ve-ellipsis">${I(V.typeIcon[n?.type])}${E(n?.name||'未选择对象')}</span><span class="ve-sub">${E(n?.rev)}</span></div>
 <div class="ve-thread">${s.messages.length?'':`<div style="padding:22px 4px 12px"><strong>从当前工程开始</strong><p class="ve-sub">${cli?'先选择工程对象。发送前可核对服务、问题和外发范围。':V.isExample()?'我可以帮你检查输入、准备方案或核对指标。以下示例在本机演示。':'可以查看当前系统的资料、插件和作业。'}</p></div>${prompts().map((x,i)=>B('ask:'+i,x,'arrow-up-right','ve-q')).join('')}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.origin&&!m.user?B('cliReference:'+i,'回看引用与证据','history','ve-q'):''}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}${panel.controls()}</div>

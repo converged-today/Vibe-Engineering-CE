@@ -232,16 +232,16 @@ function systemCard([id,project,name,code,im,star,origin]){
  const parts=nodes?.filter(n=>n.type==='part').length??(example?window.VE_PARTS[id]?.reduce((n,g)=>n+g[3].length,0):0)
  const analyses=nodes?.filter(n=>n.type==='analysis'&&!n.counterpart).length??(example?{ice:8,edu:1,bat:1,pm:1}[id]:0)
  const preview=example?`<img src="${img(im)}" alt="">`:`<span class="ve-project-cover">${ico('boxes',52)}</span>`
- return `<article class="ve-pcard" data-project="${esc(project)}"><button data-ve="sys:${esc(id)}"><span class="ve-code">${esc(code)}</span>${preview}
+ return `<article class="ve-pcard" data-project="${esc(project)}" data-origin="${esc(origin)}"><button data-ve="sys:${esc(id)}"${example?' title="内置示例" aria-description="内置示例"':''}><span class="ve-code">${esc(code)}</span>${preview}
  <div style="padding:13px"><strong>${esc(name)}</strong> ${db.index===id?'<span class="ve-tag">当前系统</span>':''}
- <p class="ve-sub">${ico('folder',14)} ${esc(projectName(project,db.catalog.find(k=>k[0]===project)?.[1]))} · ${example?'内置示例':origin==='restored'?'恢复副本':'自建系统'}</p>
+ <p class="ve-sub">${ico('folder',14)} ${esc(projectName(project,db.catalog.find(k=>k[0]===project)?.[1]))}${example?'':origin==='restored'?' · 恢复副本':' · 自建系统'}</p>
  <div class="ve-sep"></div><div class="ve-row ve-sub">${parts||0} 个${example?'示例':''}零件 · ${analyses||0} 项分析 <div class="ve-fill"></div>打开 →</div></div>
  </button>${button('star:'+id,'','star','ve-pstar',`style="color:${star===1?'#ce7b08':'#8b9db5'}" title="收藏或取消"`)}</article>`
 }
 function center(nav){
 const list=db.systems.filter(x=>projectScope==='*'?x[5]===1:projectScope?projectScope===x[1]:true)
 root.innerHTML=nav+`<div class="ve-fill"></div>${button('back','返回工作台','arrow-left')}</header><main class="ve-middle"><aside class="ve-side" style="position:relative;display:${small?'none':'flex'}">${[['','所有项目'],['*','收藏'],...db.catalog].map(([id,name])=>button('scope:'+id,`<span class="ve-ellipsis">${esc(id&&id!=='*'?projectName(id,name):name)}</span><span class="ve-fill"></span>${db.systems.filter(x=>!id||x[1]===id||(id==='*'&&x[5]===1)).length}`,id==='*'?'star':id?'folder':'layout-grid',id===projectScope?'ve-on':'')).join('')}<div class="ve-fill"></div>${button('newproj','新建项目','plus','btn')}</aside><section class="ve-scroll ve-fill"><div class="ve-page"><div class="ve-row"><h1>${esc(db.catalog.find(c=>c[0]===projectScope)?.[1]||(projectScope?'收藏':'所有项目'))}</h1><span id="save-state" class="ve-sub" hidden aria-live="polite"></span><span id="pcount" class="ve-sub">${list.length} 个系统</span><div class="ve-fill"></div><input id="pquery" placeholder="搜索项目、系统或编号">${button('newsys','添加系统','plus','primary')}${small?button('newproj','新建项目','folder-plus'):''}</div><div class="ve-pcards">${list.map(systemCard).join('')}</div>${list.length?'':'<p>此处暂无系统，可添加系统或返回所有项目。</p>'}</div></section></main>`
-$('pquery').oninput=e=>{let c=0;root.querySelectorAll('.ve-pcard').forEach(n=>{n.hidden=!(n.dataset.project+' '+n.textContent).toLowerCase().includes(e.target.value.trim().toLowerCase());if(!n.hidden)c++});$('pcount').textContent=c+' 个系统'}
+$('pquery').oninput=e=>{let c=0;root.querySelectorAll('.ve-pcard').forEach(n=>{n.hidden=!(n.dataset.project+' '+(n.dataset.origin==='builtin'?'内置示例 ':'')+n.textContent).toLowerCase().includes(e.target.value.trim().toLowerCase());if(!n.hidden)c++});$('pcount').textContent=c+' 个系统'}
 save()
 }
 function newProject(sub){
@@ -272,13 +272,7 @@ modal(split?'选择左侧工作页':'工程对象搜索',`<input id="vsearch" st
   const query=field.value.trim().toLowerCase()
   buttons.forEach((b,i)=>{b.hidden=!labels[i].includes(query)})
  }
- field.onkeydown=e=>{
-  if(e.isComposing||e.repeat||e.altKey||e.metaKey||e.ctrlKey)return
-  const first=buttons.find(b=>!b.hidden)
-  if(!first)return
-  if(e.key==='Enter'){e.preventDefault();first.click()}
-  else if(e.key==='ArrowDown'){e.preventDefault();first.focus()}
- }
+ // 与 V1 的输入框保持一致，方向键留给文本，Tab 进入首个可见结果。
  field.focus()
 })
 }

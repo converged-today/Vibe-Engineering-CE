@@ -32,6 +32,7 @@ async function screenshot(page, name) {
   return page.screenshot({animations:'disabled',path:shots?join(shots,name+'.png'):undefined})
 }
 async function compare(browser,page) {
+  const differences=[]
   const reference = await browser.newPage({...options, offline:true})
   await reference.goto(pathToFileURL(join(kit,'01-交互原型.html')).href)
   const reader = await browser.newPage()
@@ -61,18 +62,19 @@ async function compare(browser,page) {
     },images.map(img=>img.toString('base64')))
     console.log(name, pixels)
     // 本机 Chromium 的原生下拉框圆角存在极小的抗锯齿差异。
-    assert.ok(pixels.maxDelta <= 2 && pixels.changes <= (name==='table'? 40:0), name+' 与 V1 核对图不符')
+    if(pixels.maxDelta > 2 || pixels.changes > (name==='table'? 40:0))differences.push({name,...pixels})
   }
   await page.locator('[data-ve=back]').click()
   await reference.close()
   await reader.close()
+  return differences
 }
 async function main() {
-  const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']})
+  const browser = await chromium.launch({...(process.env.V1_CHROME==='1'?{channel:'chrome'}:{}),args:['--enable-unsafe-swiftshader']})
   try {
     const page = await load(browser)
     if(shots) mkdirSync(shots,{recursive:true})
-    if(kit && existsSync(join(kit,'01-交互原型.html'))) await compare(browser,page)
+    const differences=kit&&existsSync(join(kit,'01-交互原型.html'))?await compare(browser,page):[]
     assert.doesNotMatch(await page.locator('body').innerText(),/提案|审批|合入|优化试验|独立看板/)
     await page.evaluate(()=>VE.vt.select('block','V8-T2'))
     await flush(page)
@@ -170,6 +172,8 @@ async function main() {
     assert.equal(await one.evaluate(id=>{VE.node(id).name='old';return VE.session.flush()},ids[1]),false)
     console.log('PASS · 同系统不同对象独立保存，拒绝过期对象和整系统覆盖')
     assert.deepEqual(errors,[])
+    // 汇总四屏差异，保留原阈值，避免首屏失败让后续 CAD 和会话验证失去证据。
+    assert.deepEqual(differences,[],'存在与 V1 核对图不符的界面')
   } finally {
     if(errors.length)console.log(errors.slice(0,6))
     await browser.close()
