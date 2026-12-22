@@ -152,7 +152,7 @@ _RANGES = {
     "prestress_version": (1, 2**31 - 1),
 }
 
-_MODELS = {
+MODELS = {
     "harmonic": "接地单自由度 X · exp(iωt) · 余弦峰值 · 激励线性插值",
     "transient": "接地单自由度 X · 无阻尼自由振动 · 两周期同步采样",
     "plastic": "左端固定一维杆 · 右端 X 位移控制 · 小应变理想弹塑性 · 轴向积分点",
@@ -192,7 +192,9 @@ def _standard(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     return p
 
 
-def _harmonic(p: dict[str, Any]) -> dict[str, Any]:
+def harmonic_input(params: dict[str, Any]) -> dict[str, Any]:
+    """只验证 SI 输入和激励覆盖，不计算参考曲线。"""
+    p = _standard("harmonic", params)
     frequencies, table, forces = (
         p["frequencies_hz"],
         p["excitation_hz"],
@@ -205,6 +207,15 @@ def _harmonic(p: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("扫频点和激励频率须严格递增，不能重复")
     if frequencies[0] < table[0] or frequencies[-1] > table[-1]:
         raise ValueError("激励表覆盖不足，不能外推至所选扫频范围")
+    return p
+
+
+def _harmonic(p: dict[str, Any]) -> dict[str, Any]:
+    frequencies, table, forces = (
+        p["frequencies_hz"],
+        p["excitation_hz"],
+        p["excitation_n"],
+    )
     curve = []
     j = 0
     for f in frequencies:
@@ -366,7 +377,7 @@ def _buckling(p: dict[str, Any]) -> dict[str, Any]:
 
 def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     """生成规范输入副本与解析参考。converged 表示完整曲线应有的终态。"""
-    p = _standard(kind, params)
+    p = harmonic_input(params) if kind == "harmonic" else _standard(kind, params)
     compute = {
         "harmonic": _harmonic,
         "transient": _transient,
@@ -375,7 +386,7 @@ def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     }
     return {
         "kind": kind,
-        "model": _MODELS[kind],
+        "model": MODELS[kind],
         "revision": 1,
         "input": p,
         "converged": True,

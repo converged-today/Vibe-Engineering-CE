@@ -13,10 +13,11 @@ export function setupJoint(view,el,v,mesh,renderer) {
   const section=document.createElement('section')
   connectors.after(section)
   const {esc:E,tickets}=view
-  const mounted=()=>section.isConnected && view.s.nodes.some(n=>n.stepMesh?.versions[n.stepMesh.selected]===v)
+  const mounted=()=>section.isConnected && view.stepActive()
   const show=ids=>{renderer.isolate(0);renderer.highlight(ids)}
   const checkVersion=items=>{
     requireJoint(v)
+    if (hasPreload(v)) throw Error('已启用预紧，请使用螺栓预紧与接触。')
     if (!mounted() || !same(v.connectors,items)) throw Error('连接器已变化，请重新复核。')
     if (connectors.querySelector('.s-editor')) throw Error('请先应用或取消当前连接器草稿。')
   }

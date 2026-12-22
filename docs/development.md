@@ -28,10 +28,12 @@
 
 ### 工况与验证算例 · 第 04–06、10、12 章
 
-- 自建分析在「核对结果 → 核验归档」复查外部网格、冻结输入、票据、输出摘要和提取。正式版首份合格结果按工况采信，重试列为候选。更换需填写理由。重开后须再次核验。静力读取最大位移（mm），模态读取首阶频率（Hz）。需求可分别绑定必验、参考，锁定报告保留当时的来源。
-- STEP 网格页可复制工况或新增对算方案。仅带入当前网格和应用过的条件，各自复核后再运行。无工况标识的旧静力票据在本机作业页查看。
-- 在新建分析中选谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力，打开「验证算例」。选择第 10 或 12 章参数，冻结并计算 SI 解析参考，按需导出 JSON。可导入独立回读核对，保留 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。此入口不派发作业、不核实运行来源、不参与采信。
-- [算例接口](../backend/vibe_engineering/api/analysis_bench.py)使用 `X-VE-Workspace`。GET `/api/personal/analysis-bench/{kind}` 取参数。向子路径 `/freeze` POST 含 `params` 的 JSON 对象，向 `/verify` POST 回读文件并用 `X-VE-Input` 传当前输入摘要。请求上限分别为 512 KiB 和 2 MiB。
+- **外部网格**　自建分析在「核对结果 → 核验归档」复查网格、输入、票据和输出。正式版首份合格结果按工况采信，重试列为候选，更换须填写理由，重开须再核验。需求和文档可引用最大位移（mm）或原始第 N 阶频率（Hz）。例如 `{{分析结果:modes#fixed#2}}` 取第二阶。省略阶次默认首阶，缺阶提示待核验。
+- **STEP**　网格页复制工况或新增对算方案只带入当前网格和已应用条件，须分别复核。「工况运行记录」只列本工况、方案、网格与条件匹配的票据。旧票据在本机作业回看。重算须回原网格页。
+- **验证算例**　八类分析可选第 10 或 12 章参数，冻结 SI 输入并计算解析参考。独立回读保留 JSON 的 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。[算例接口](../backend/vibe_engineering/api/analysis_bench.py)用 `X-VE-Workspace` 和 `/api/personal/analysis-bench/{kind}`，支持取参、冻结和核对。
+- **工况模拟**　自建系统打开谐响应或稳态传热，选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。从最近 100 张票据中选「提取并核对」，可导出记录 JSON 和读数 CSV。改参须重新预检。单自由度振子和一维导热杆仅用于合成验证，均不读取 CAD。算例和模拟均不派发工程作业、不参与采信。
+
+[模拟接口](../backend/vibe_engineering/api/analysis_trials.py)向 `/api/personal/analysis-trials/{op}` 发送 POST，请求头含 `X-VE-Workspace` 和 `X-VE-Project-Id`。JSON 上限 128 KiB，必填保存点 `revision` 和工况 `scope`。操作为 `preflight`、`freeze`、`submit`、`history`、`extract`。票据独立存放在工作区的 `analysis-trials/archive.sqlite`。[接口示例](../tests/unit/test_trial_routes.py)
 
 ### 停止、日志与重提取 · 第 05、09 章
 
@@ -115,12 +117,13 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,job-path-plan,model-extraction,object-history,object-transaction,parametric,mesh-reuse,external-analysis,external-evidence,external-mesh*,requirement-evidence,flow-bindings,step-cases}.mjs
+node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,job-path-plan,model-extraction,object-history,object-transaction,parametric,mesh-reuse,external-analysis,external-evidence,external-mesh*,requirement-evidence,flow-bindings,step-cases,step-submissions}.mjs
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
 npx playwright install chromium
-npm test -- analysis-bench.spec.mjs external-evidence.spec.mjs requirement-evidence.spec.mjs plugin-center.spec.mjs personal.spec.mjs model-reports.spec.mjs model-extraction.spec.mjs job-log.spec.mjs job-live-log.spec.mjs job-log-export.spec.mjs job-stop.spec.mjs --workers=1
+node --test tests/{support-check,condition-page,decision-page,flow-review}.mjs
+npm test -- --workers=1
 cd ..
 node tests/live/v1-assistant.cjs
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock

@@ -1,0 +1,214 @@
+// 第 04、05、12 章。与正式工作页共用对象身份，模拟票据仅存在于本机试验归档。
+import {benchKind,comparison,download,parameterFields,preview,readParameters} from './analysis-bench.js'
+import {same} from './mechanics-state.js'
+
+const keys=['freeze_id','input_sha256','request_id','ticket_id','run_id','output_sha256']
+const identity=ticket=>Object.fromEntries(keys.map(k=>[k,ticket[k]]))
+const version=scope=>[scope.revision||'未编号',scope.snapshot_id].filter(Boolean).join(' · ')
+
+export function canSimulate(view,node){
+  return !!view.session?.hasAnalysisTrials&&['harmonic','steady_heat'].includes(benchKind(node.kind))&&
+    !node.standalone&&!node.counterpart&&!view.s.systemKey&&!view.s.recoveredFrom&&
+    view.db().systems.some(row=>row[0]===view.sys()&&row[6]==='user')
+}
+
+export function trialScope(view,node){
+  const tab=view.active(),part=view.node(node.input),first=view.flowCases(node)[0]
+  if(!canSimulate(view,node)||view.node(node.id)!==node||tab?.k!=='cae'||tab.id!==node.id||
+      tab.vtLook||tab.readOnly||!part||!first||first.historic||
+      (view.s.activeCase?.[node.id]||first.id)!==first.id)throw Error('请在原自建系统打开可编辑的分析工况。')
+  return {project_id:view.session.projectId,system_id:view.sys(),object_id:part.id,analysis_id:node.id,
+    analysis:benchKind(node.kind),case_id:first.id,revision:node.rev||'',snapshot_id:node.vtSnap||''}
+}
+
+function checkReceipt(ticket){
+  if(!['input_sha256','output_sha256'].every(k=>/^[a-f0-9]{64}$/.test(ticket[k]))||
+    !['freeze','ticket','run'].every(k=>new RegExp('^'+k+'-[a-f0-9]{32}$').test(ticket[k+'_id']))||
+    !ticket.request_id)throw Error('缺少完整的模拟运行身份或摘要。')
+}
+
+function summary(record,label,E){
+  const values=Object.entries(record.params.values).map(([k,v])=>
+    '<div class="ce-row"><span>'+label(k)+'</span><b>'+E(JSON.stringify(v))+'</b></div>').join('')
+  return values+'<p>输入 SHA-256　'+E(record.input_sha256)+'</p>'
+}
+
+function records(rows,E){
+  return rows.map((row,i)=>{
+    checkReceipt(row)
+    return '<div class="ce-row"><span>'+E(version(row.scope))+' · '+E(row.run_id)+'</span>'+
+      '<button type="button" data-extract="'+i+'">提取并核对</button></div>'
+  }).join('')||'<p>当前工况还没有模拟票据。</p>'
+}
+
+function samples(record,label){
+  const r=record.observed,harmonic=r.kind==='harmonic'
+  const fields=harmonic?['frequency_hz','force_n','real_m','imag_m','amplitude_m','phase_deg']:['x_m','temperature_k']
+  const rows=harmonic?r.curve.map(point=>fields.map(k=>point[k])):
+    r.field.x_m.map((x,i)=>[x,r.field.temperature_k[i]])
+  if(!rows.length||rows.some(row=>!row.every(Number.isFinite)))throw Error('模拟采样点不完整。')
+  const table='<details><summary>逐点读数 · '+rows.length+' 点</summary><div class="vs-table" style="max-height:270px;overflow:auto">'+
+    '<table><thead><tr>'+fields.map(k=>'<th>'+label(k)+'</th>').join('')+'</tr></thead><tbody>'+
+    rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>'
+  const csv=()=>[['source','run_id','input_sha256','output_sha256',...fields],
+    ...rows.map(row=>['simulation',record.run_id,record.input_sha256,record.output_sha256,...row])]
+    .map(row=>row.join(',')).join('\r\n')+'\r\n'
+  return {table,csv}
+}
+
+export function openSimulation(view,node){
+  const {session,esc:E}=view,tab=view.active(),workspace=session.workspace
+  const kind=benchKind(node.kind)
+  view.modal('工况模拟 · '+node.kind,'<section class="ce-modal" data-simulation>正在读取当前工况…</section>',body=>{
+    const box=body.querySelector('[data-simulation]'),find=selector=>box.querySelector(selector)
+    let scope,form,selection,labels,defaults,busy=false
+    const alive=()=>box.isConnected&&view.active()===tab&&session===view.session&&session.workspace===workspace
+    const label=key=>E(labels[key]||key)
+    function check(){
+      if(!alive()||!same(scope,trialScope(view,node)))throw Error('工程、对象或工况已变化，请重开模拟。')
+    }
+    function reset(){
+      selection=null
+      find('[data-stage]').replaceChildren()
+      find('[data-output]').replaceChildren()
+      find('[role=alert]').textContent=''
+    }
+    async function action(work){
+      if(busy)return
+      box.inert=busy=true
+      const error=find('[role=alert]')
+      if(error)error.textContent=''
+      try{await work()}
+      catch(e){
+        if(alive())(find('[role=alert]')||box).textContent=e.message
+      }finally{box.inert=busy=false}
+    }
+    async function request(op,data={}){
+      check()
+      const writing=['preflight','freeze','submit'].includes(op)
+      if(writing){
+        const issue=view.flowInputIssue?.(view.s,node,scope.case_id)
+        if(issue)throw Error(issue)
+      }
+      if(!await session.flush())throw Error('工程保存失败，未发送模拟请求。')
+      check()
+      const headers={'X-VE-Workspace':workspace,'X-VE-Project-Id':scope.project_id,'Content-Type':'application/json'}
+      const res=await fetch('/api/personal/analysis-trials/'+op,{method:'POST',headers,
+        body:JSON.stringify({scope,revision:session.revision,...data})})
+      check()
+      if(res.headers.get('X-VE-Workspace')!==workspace)throw Error('工作区已切换。')
+      const result=await res.json()
+      if(!res.ok)throw Error(result.detail||'未完成模拟操作，请核对本机服务。')
+      if(result.source!=='simulation'||result.adoptable!==false||writing&&!same(scope,result.scope))
+        throw Error('返回的工况或模拟来源不符。')
+      return result
+    }
+    async function history(){
+      const list=find('[data-tickets]')
+      list.replaceChildren()
+      const {tickets}=await request('history')
+      list.innerHTML=records(tickets,E)
+      for(const button of list.querySelectorAll('[data-extract]')){
+        button.onclick=()=>action(async()=>{
+          reset()
+          const prior=tickets[Number(button.dataset.extract)]
+          const record=await request('extract',identity(prior))
+          if(!same(identity(prior),identity(record))||!same(prior.scope,record.scope)||
+             record.observed.kind!==kind||!same(record.params.values,record.observed.input))
+            throw Error('模拟回读的原始输入或运行身份不匹配。')
+          const out=find('[data-output]'),points=samples(record,label)
+          out.innerHTML='<hr><h4>'+(record.prior?'旧版记录 · 只读':'本次模拟 · 只读')+' · '+E(version(record.scope))+'</h4>'+
+            '<p>票据 '+E(record.ticket_id)+'<br>运行 '+E(record.run_id)+'<br>请求 '+E(record.request_id)+
+            '<br>原始输出 SHA-256　'+E(record.output_sha256)+'</p>'+
+            preview(record,label,E)+points.table+comparison(record.comparison,label,E)+
+            '<div class="ve-act"><button data-export>导出模拟记录</button><button data-csv>导出读数 CSV</button>'+
+            '<button data-load>从原输入继续</button></div>'
+          find('[data-export]').onclick=()=>download(record)
+          find('[data-csv]').onclick=()=>view.download(points.csv(),record.run_id+'.csv','text/csv;charset=utf-8')
+          find('[data-load]').onclick=()=>{fill(record.params.values);form.scrollIntoView({block:'nearest'})}
+          out.scrollIntoView({block:'start'})
+        })
+      }
+    }
+    function fill(values){
+      reset()
+      find('.ve-grid').innerHTML=parameterFields(values,label,E)
+    }
+    function draw(){
+      const stage=find('[data-stage]'),frozen=!!selection.freeze_id
+      const heading=frozen?'输入已冻结':'预检查通过'
+      stage.innerHTML='<article><h4>'+heading+' · '+E(selection.params.adapter)+'</h4>'+
+        summary(selection,label,E)+(frozen?'<p>冻结号　'+E(selection.freeze_id)+'</p>':'')+
+        '<div class="ve-act"><button type="button" class="primary" data-next>'+
+        (frozen?'确认模拟':'冻结输入')+'</button></div></article>'
+      const next=find('[data-next]')
+      next.onclick=()=>action(async()=>{
+        const params=readParameters(form,defaults,labels)
+        if(!same(params,selection.params.values)){reset();throw Error('输入已改变，请重新预检查。')}
+        const {input_sha256,freeze_id}=selection
+        if(!frozen){
+          const result=await request('freeze',{params,input_sha256})
+          if(!result.freeze_id||result.input_sha256!==input_sha256||!same(result.params,selection.params))
+            throw Error('冻结前后输入不符。')
+          selection=result
+          draw()
+          return
+        }
+        const request_id=selection.requestId??=crypto.randomUUID()
+        next.textContent='重送原请求'
+        const ticket=await request('submit',{freeze_id,input_sha256,request_id,confirmed:true})
+        checkReceipt(ticket)
+        if(ticket.freeze_id!==freeze_id||ticket.input_sha256!==input_sha256||ticket.request_id!==request_id)
+          throw Error('回执与本次请求不符。')
+        delete selection.requestId
+        next.textContent='确认重新模拟'
+        stage.querySelector('[data-receipt]')?.remove()
+        const receipt=document.createElement('p')
+        receipt.dataset.receipt=''
+        receipt.textContent='模拟完成 · '+ticket.run_id+'。请选择票据提取原始输出。'
+        stage.append(receipt)
+        await history()
+      })
+      next.scrollIntoView({block:'nearest'})
+    }
+    action(async()=>{
+      if(!await session.flush()||!session.projectId)throw Error('请先保存工程。')
+      scope=trialScope(view,node)
+      check()
+      const res=await fetch('/api/personal/analysis-bench/'+kind,{headers:{'X-VE-Workspace':workspace}})
+      if(!res.ok||res.headers.get('X-VE-Workspace')!==workspace)throw Error('无法读取模拟参数。')
+      const preset=await res.json()
+      check()
+      if(preset.kind!==kind)throw Error('模拟参数与当前分析类型不符。')
+      labels=preset.labels
+      defaults=preset.params
+      const context=[view.node(scope.object_id).name,node.name,view.flowCases(node)[0].name,version(scope)]
+      box.innerHTML='<h4>'+E(context.join(' · '))+'</h4>'+
+        '<p>本机合成验证 · SI 单位。使用独立小模型，不读取 CAD，不启动工程求解。模拟记录不参与采信。</p>'+
+        '<p>'+ (kind==='harmonic'?'单自由度沿 X 接地 · 余弦力峰值 · 相位 0° · 激励表线性插值。':
+          '等截面一维杆 · 四个单元 · 两端恒温、侧面绝热、无热源。轴向取 +X，两端按外法线计。')+'</p>'+
+        '<form><div class="ve-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 12px"></div>'+
+        '<div class="ve-act"><button type="button" data-preset="params">第 10 章参数</button>'+
+        '<button type="button" data-preset="chapter12">第 12 章参数</button><button type="submit" class="primary">预检查</button></div></form>'+
+        '<div role="alert" class="ve-red"></div><div class="ce-aux" data-stage aria-live="polite"></div>'+
+        '<hr><h4>本工况模拟记录 · 最近 100 条</h4><div data-tickets class="ce-aux"></div>'+
+        '<section data-output class="ce-aux" aria-live="polite"></section>'
+      form=find('form')
+      fill(defaults)
+      for(const button of form.querySelectorAll('[data-preset]'))button.onclick=()=>fill(preset[button.dataset.preset])
+      form.oninput=reset
+      form.onsubmit=event=>{
+        event.preventDefault()
+        action(async()=>{
+          reset()
+          const params=readParameters(form,defaults,labels)
+          const result=await request('preflight',{params})
+          if(!same(result.params.values,params))throw Error('预检查返回的参数不一致。')
+          selection=result
+          draw()
+        })
+      }
+      await history()
+    })
+  },720)
+}

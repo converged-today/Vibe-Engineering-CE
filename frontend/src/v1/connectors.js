@@ -1,4 +1,4 @@
-import {hasPreload,savedContact,same} from './mechanics-state.js'
+import {hasPreload,savedContact,same,selectionMatches} from './mechanics-state.js'
 import {chosen,definitions,draftOf,editNumber,fields,pickLabels,planeKey,setting,targets,unit} from './connector-fields.js'
 import './connectors.css'
 
@@ -39,7 +39,7 @@ export function setupConnectors(view,el,version,mesh,renderer) {
   const {esc:E}=view
   const workspace=view.session.workspace
   const owner=view.s.nodes.find(n=>n.stepMesh?.versions[n.stepMesh.selected]===version)
-  const current=()=>root.isConnected && view.session.workspace===workspace &&
+  const current=()=>root.isConnected && view.stepActive() && view.session.workspace===workspace &&
     view.s.nodes.includes(owner) && owner.stepMesh.versions[owner.stepMesh.selected]===version
   const saved=()=>version.connectors||[]
   const originals=()=>requestBody(version,saved())
@@ -268,7 +268,9 @@ export function setupConnectors(view,el,version,mesh,renderer) {
     const out=await send('validate',body)
     if (!current()) return
     if (!same(originals(),expected)) throw Error('网格设置已变化，请重新打开连接器复核。')
-    if (!same(items,out.connectors) || out.solver_ready!==false || out.active.length!==items.filter(c=>c.enabled).length)
+    const active=items.filter(c=>c.enabled)
+    if (!same(items,out.connectors) || out.solver_ready!==false || out.active.length!==active.length ||
+        !active.every((c,i)=>selectionMatches(c,out.active[i])))
       throw Error('复核结果与本次设置不符，未保存。')
     const result=out.active.find(c=>c.id===reviewId)
     if (version.statics && out.active.length) throw Error('请先到静力分析工作页清除已应用的条件，再启用连接器。')

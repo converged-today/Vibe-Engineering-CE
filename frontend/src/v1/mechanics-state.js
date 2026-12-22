@@ -50,10 +50,55 @@ export function verifyFrozen(kind,v,candidate,spec,model) {
   if (!matched(model,v) || model.nodes!==v.nodes || model.elements!==v.elements ||
       !same(model.settings,spec) || Object.keys(candidate).some(k=>!same(candidate[k],model[k])))
     throw Error('冻结输入与已复核的工况不符。')
-  if (kind==='joint'||kind==='clamp') {
-    const active=activeConnectors(v)
-    if (!active.length || model.active?.length!==active.length ||
-        !model.active.every((x,i)=>x.id===active[i].id && /^[a-f0-9]{64}$/.test(x.selection_sha256)))
-      throw Error('冻结模型的连接器及选区不匹配。')
+  if (kind==='joint'||kind==='clamp') verifyConnectorModel(kind,v,model)
+}
+
+export function selectionMatches(c,pick){
+  const faces=c.type==='pin'?[...c.faces]:[c.head,c.nut||c.thread]
+  return pick?.id===c.id&&same(pick.faces,faces.sort((a,b)=>a-b))&&pick.side_count>0&&
+    pick.node_count>0&&/^[a-f0-9]{64}$/.test(pick.selection_sha256)
+}
+const pinK=(mode,value,scale)=>mode==='free'?0:mode==='rigid'?null:value*scale
+
+// 与 joint_kinematics.Couplings 对齐。刚性耦合逐节点三向约束，分布耦合按非自由分量计数。
+export function verifyConnectorModel(kind,v,model) {
+  requireJoint(v)
+  if(kind==='joint'&&(hasPreload(v)||savedContact(v)))throw Error('连接器静力不含预紧或面接触。')
+  if(kind==='clamp')checkConnectors(v,kind)
+  const bad=()=>{throw Error('冻结连接器、选区、耦合方程或弹簧与当前配置不符。')}
+  const active=activeConnectors(v)
+  if(!same(model.settings?.connectors,v.connectors)||!model.settings.confirmed||
+    model.active?.length!==active.length||model.links?.length!==active.length||
+    v.connectors.some(c=>c.mesh_id!==v.mesh_id))bad()
+  const springs=[],locks=[]
+  let equations=0,auxiliaryCount=0
+  for(const [i,c] of active.entries()){
+    const pick=model.active[i],link=model.links[i]
+    if(!selectionMatches(c,pick)||link?.id!==c.id||
+      !Array.isArray(link.first)||!link.second?.length||link.stiffness?.length!==6||
+      !link.stiffness.every(k=>k===null||Number.isFinite(k)&&k>=0)||
+      link.spring_nodes?.length!==link.stiffness.filter(k=>k>0).length)bad()
+    if(c.type==='pin'){
+      if((c.interaction==='ground')!==(link.first.length===0)||
+        !same(link.stiffness,[null,null,pinK(c.axial,c.stiffness,0.001),
+          null,null,pinK(c.rotation,c.torsion,1000)]))bad()
+    }else if(c.type!=='bolt'||!link.first.length||link.spring_nodes.length!==6)bad()
+    const nodes=[...link.first,...link.second]
+    if(pick.node_count!==nodes.length||new Set(nodes).size!==nodes.length||
+      !nodes.every(n=>Number.isSafeInteger(n)&&n>0&&n<=model.nodes))bad()
+    if(c.behavior==='RBE2'){
+      equations+=3*nodes.length
+      auxiliaryCount+=2+link.stiffness.filter(k=>k!==null).length
+    }else if(c.behavior==='RBE3'){
+      equations+=link.stiffness.filter(k=>k!==0).length
+      auxiliaryCount+=link.spring_nodes.length
+    }
+    else bad()
+    springs.push(...link.spring_nodes)
+    if(c.type==='bolt'&&c.preload)locks.push(model.lock_nodes?.[c.id])
   }
+  const auxiliary=[...springs,...locks]
+  if(model.equations!==equations||model.spring_elements!==springs.length||model.auxiliary_nodes!==auxiliaryCount+locks.length||
+    locks.length!==Object.keys(model.lock_nodes||{}).length||new Set(auxiliary).size!==auxiliary.length||
+    !auxiliary.every(n=>Number.isSafeInteger(n)&&n>model.nodes&&n<=model.nodes+model.auxiliary_nodes))bad()
 }

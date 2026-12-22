@@ -1,5 +1,6 @@
 // 本机作业只读服务端票据。演示队列的计时器、工程备份和 Agent 均不接触这些记录。
 import {checkReceipt} from './external-analysis.js'
+import {comparisonScope} from './step-cases.js'
 import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
 import {mountExtraction} from './model-extraction.js'
@@ -214,12 +215,12 @@ export function connectTickets(view) {
   // 仅在打开已存结果或选择收敛对比时读取候选作业，逐个核验以限制原始场的并发读取。
   async function checkedJobs(kind,select,active=()=>true) {
     const list=await summaries(kind)
-    if (!hasJobSummaries) return list.jobs.filter(j=>select(j) && validOutput(j))
     const checked=[]
     for (const j of list.jobs) {
       if (!active()) return []
-      if (!pendingCheck(j) || !j.run_id || !select(j)) continue
-      const job=await readTicket(j)
+      if (!j.run_id || j.status!=='completed' || !await select(j)) continue
+      if (!active()) return []
+      const job=j.summary?await readTicket(j):j
       if (validOutput(job)) checked.push(job)
     }
     return checked
@@ -277,7 +278,7 @@ export function connectTickets(view) {
         ${stopRequested(job)?'<p class="ve-sub" data-stop-time>停止请求已登记　'+esc(job.stop_requested_at)+(job.status==='running'?' · 等待进程退出':'')+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
-        ${!live(job) && !blocked() && !associated(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+        ${!live(job) && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
       if (retain) {
         target.querySelector('[data-running-info]').innerHTML=info
         target.querySelector('[data-running-actions]').innerHTML=actions
@@ -299,7 +300,8 @@ export function connectTickets(view) {
         }
         target.querySelector('.ve-act').prepend(open)
       }
-      if (view.session.hasMechanicsV4 && ['gap','clamp'].includes(job.analysis) && validOutput(job)) {
+      if (view.session.hasMechanicsV4 && job.request_id?.startsWith('step.') &&
+        ['gap','clamp'].includes(job.analysis) && validOutput(job)) {
         const compare=document.createElement('button')
         compare.type='button'
         compare.className='btn'
@@ -308,8 +310,23 @@ export function connectTickets(view) {
         compare.onclick=async ()=>{
           compare.disabled=true
           try {
-            const other=await checkedJobs(job.analysis,j=>j.mesh_id!==job.mesh_id,()=>compare.isConnected)
-            if (compare.isConnected) showConvergence(view,job,other,request,()=>monitor(id))
+            const accepts=await comparisonScope(view,job)
+            const other=await checkedJobs(job.analysis,j=>j.mesh_id!==job.mesh_id&&accepts(j),()=>compare.isConnected)
+            const scoped=async(...args)=>{
+              const ids=args[1]?.job_ids
+              const verify=async()=>{
+                if(!ids?.length)throw Error('请核对所选运行。')
+                for(const key of ids){
+                  const item=[job,...other].find(j=>j.job_id===key)
+                  if(!item||!await accepts(item))throw Error('运行与原工况不匹配。')
+                }
+              }
+              await verify()
+              const data=await request(...args)
+              await verify()
+              return data
+            }
+            if (compare.isConnected) showConvergence(view,job,other,scoped,()=>monitor(id))
           } catch (e) {view.toast(e.message)}
           finally {compare.disabled=false}
         }
@@ -431,8 +448,18 @@ export function connectTickets(view) {
     if (associated(expected)) return view.toast('请回到原分析重新核对绑定与冻结输入。')
     if (retry) return view.toast('请先核对上次 INP 请求的回执。')
     try {
-      const item=expected.summary?await readTicket(expected):expected
-      if (!retry) submit(isMechanics(item)?mechanicsItem(item.analysis,item.model):isContact(item)?item:modelInfo(item))
+      const item=expected.summary||contactJob(expected)?await readTicket(expected):expected
+      if(contactJob(item)){
+        const fields=isMechanics(item)?mechanicsFields(item.model):[
+          ['主面 / 从面',item.master_face+' / '+item.slave_face],
+          ['支承面 / 加载面',item.support_face+' / '+item.load_face],
+          ['压紧合力',item.force_n+' N'],['弹性模量',item.young_mpa+' MPa'],['泊松比',item.poisson]]
+        return view.modal('原作业冻结输入 · 只读',
+          '<p class="ve-note">旧票据缺少工况身份。请回原网格重新复核后运行。</p>'+
+          fields.map(([key,value])=>'<p>'+esc(key)+'　'+esc(String(value))+'</p>').join('')+
+          button('close','关闭','','btn'))
+      }
+      if (!retry) submit(modelInfo(item))
     } catch (e) {view.toast(e.message)}
   }
 
@@ -455,7 +482,7 @@ export function connectTickets(view) {
       view.toast('当前已有求解任务，请在本机作业中查看。')
       return
     }
-    const action = previous ? '重送原请求' : '运行'
+    const action = previous || link?.retry ? '重送原请求' : '运行'
     // 对话框从首次提交至确认回执始终使用同一请求号。轮询可能先于 POST 回执到达。
     const requestId = previous || link?.requestId || crypto.randomUUID()
     view.modal('运行 · '+(model?analysisName(model):'安装模态分析'),(model?describeModel(model,esc):`
@@ -486,6 +513,7 @@ export function connectTickets(view) {
           const data={request_id:requestId}
           if (plan) Object.assign(data,{input_sha256:model.input_sha256,normalized_sha256:model.normalized_sha256,
             plan_sha256:plan.plan_sha256,targets:plan.targets})
+          link?.sending?.()
           const raw = await request(path,data,model&&isMechanics(model)?90000:15000)
           const job = normalize(model,raw)
           if ((job.report_plan_sha256??null)!==(plan?.plan_sha256??null)||plan&&!same(job.report_targets,plan.targets))
@@ -497,7 +525,7 @@ export function connectTickets(view) {
           else if (model) rememberModel(null)
           else remember('')
           jobs = [job, ...jobs.filter(j=>j.job_id!==job.job_id)]
-          if (body.isConnected) {view.close();view.jobsShown=true}
+          if (body.isConnected && (!link?.visible||link.visible())) {view.close();view.jobsShown=true}
         } catch (error) {
           body.querySelector('[role=alert]').textContent = error.message
           go.textContent = '重送原请求'
@@ -575,13 +603,31 @@ export function connectTickets(view) {
       return matches
     },
     staticJobs:(meshId,active)=>checkedJobs('statics',j=>j.mesh_id===meshId,active),
+    async stepHistory(matches,active){
+      await refresh()
+      const rows=[]
+      for(const item of jobs){
+        if(!active())return []
+        if(!item.request_id?.startsWith('step.')||!await matches(item))continue
+        rows.push({name:item.name,status:describe(item),ticket:item.ticket_id,run:item.run_id,
+          open:async()=>{
+            const row=jobs.find(j=>j.job_id===item.job_id)
+            if(!row||row.ticket_id!==item.ticket_id||row.request_id!==item.request_id||
+              item.run_id&&row.run_id!==item.run_id||!await matches(row)||!active())
+              throw Error('当前工况或票据已变化，请重新核对。')
+            monitor(item.job_id)
+          }})
+      }
+      if(unavailable)throw Error('部分票据暂不可读，请到本机作业查看。')
+      return rows
+    },
     mechanics(kind,path,data) {
       if (!available.includes(kind)) throw Error('本机未配置该类型的求解。')
       if (path==='/preflight' && (retry || blocked())) throw Error('请先到本机作业核对当前请求。')
       return request('/'+kind+path,data,['gap','clamp','statics'].includes(kind)?90000:15000)
     },
     confirmMechanics:(kind,frozen,source,link)=>submit(mechanicsItem(kind,frozen),null,source,link),
-    confirmContact:(frozen,source)=>submit(contactItem(frozen),null,source),
+    confirmContact:(frozen,source,link)=>submit(contactItem(frozen),null,source,link),
     confirmModel:(model,source,link)=>submit(model,null,source,link),
     launch:()=>(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
       (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',blocked(pending)?'disabled':''):''),

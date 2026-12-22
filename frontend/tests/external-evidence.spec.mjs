@@ -60,7 +60,8 @@ test('分析页核验正式工况，原始频率参与判定，复核后才替�
     s.nodes.push({id:'bracket',name:'支架',type:'part',parent:'engine',rev:'V1'},n,
       {id:'frequencyReq',name:'一阶频率要求',type:'req',parent:'bracket',rev:'V1'})
     s.lib.req={frequencyReq:{desc:'底面固定',list:[{id:'frequencyLimit',name:'一阶频率',mode:'下限',lo:500,unit:'Hz',
-      sources:[{id:'fixedLimit',kind:'CAE',owner:'bracket',key:n.id,caseId:'fixed',role:'必验'}]}]}}
+      sources:[{id:'fixedLimit',kind:'CAE',owner:'bracket',key:n.id,caseId:'fixed',role:'必验'}]},
+      {id:'secondLimit',name:'第二阶频率',mode:'下限',lo:750,unit:'Hz',sources:[]}]}}
     s.activeCase={modes:'fixed'}
     VE.open('cae',n.id)
     if(!await VE.session.flush())throw Error('合成工程保存失败')
@@ -70,7 +71,7 @@ test('分析页核验正式工况，原始频率参与判定，复核后才替�
       await entry.prepare()
       const stamp='2026-12-21T00:00:0'+digit+'Z',key=digit.repeat(32),extraction_id='extract-'+key
       const job={...model,job_id:'job-'+key,ticket_id:'ticket-'+key,run_id:'run-'+key,request_id:entry.requestId,
-        status:'completed',exit_code:0,finished_at:stamp,solver_sha256:'c'.repeat(64),frequencies_hz:[hz,720.3],
+        status:'completed',exit_code:0,finished_at:stamp,solver_sha256:'c'.repeat(64),frequencies_hz:[hz,digit==='1'?720.3:760.25],
         outputs_sha256:{'mod.dat':digit.repeat(64),'mod.frd':'d'.repeat(64),'ccx.log':'e'.repeat(64)},
         extraction_id,extractions:[{extraction_id,status:'completed',started_at:stamp,finished_at:stamp,
           previous_extraction_id:null,message:'合成回执'}]}
@@ -104,12 +105,46 @@ test('分析页核验正式工况，原始频率参与判定，复核后才替�
   expect(await state()).toMatchObject({x:null,raw:null,selected:null,status:'待验证',decisions:0,reads:0})
   await verify()
   await expect(box).toContainText('已采信 · 第一阶频率 512.4 Hz')
+  await expect(box.locator('[data-mode="2"]')).toHaveText(['第 2 阶 · 720.3 Hz','第 2 阶 · 760.25 Hz'])
+  await expect(box).toContainText('未做振型配对')
   await expect(box).toContainText('候选')
   expect(await state()).toMatchObject({raw:512.4,x:512.4,selected:jobs[0].run_id,primary:null,status:'结果冲突',reads:2,decisions:1})
   await close()
   await openMetric()
   await expect(row).toContainText('结果冲突')
   await expect(row).toContainText('499.9999999 Hz')
+  const second=page.locator('[data-mid=secondLimit]')
+  const form=page.locator('.lib-dialog')
+  const submit=()=>form.locator('[type=submit]').click()
+  const chooseSecond=async()=>{
+    await form.locator('select[name=key]').selectOption('modes#fixed')
+    const modes=form.locator('select[name=modeIndex]')
+    await expect(modes).toHaveValue('1')
+    await modes.selectOption('2')
+    await submit()
+  }
+  await second.locator('[data-lib=bind]').click()
+  await chooseSecond()
+  await expect(second.locator('td').nth(2)).toHaveText('720.3 Hz')
+  await expect(second).toContainText('760.25 Hz')
+  await expect(second).toContainText('结果冲突')
+  await page.evaluate(()=>VE.open('docs'))
+  const action=key=>page.locator('[data-lib="'+key+'"]').first().click()
+  await action('newReport')
+  await action('edit')
+  await page.locator('.lib-editor').fill('{{验证报告}}\n固定工况读数 ')
+  await action('reference')
+  await chooseSecond()
+  await expect(page.locator('.lib-editor')).toHaveValue(/\{\{分析结果:modes#fixed#2\}\}/)
+  await action('save')
+  await expect(page.locator('.lib-mark')).toContainText('原始第 2 阶 · '+jobs[0].run_id+' · 720.3 Hz')
+  await action('lock')
+  await submit()
+  await expect(page.locator('.lib-paper')).toContainText('固定报告 · 只读')
+  const locked=await page.evaluate(()=>({id:VE.active().id,report:VE.requirementSnapshot(VE.active().id)}))
+  expect(locked.report.evidence.runs.map(r=>[r.id,r.selectedModes])).toEqual(jobs.map(j=>[j.run_id,[1,2]]))
+  expect(locked.report.evidence.readings.map(r=>[r.modeIndex,r.x])).toEqual([[1,512.4],[2,720.3],[2,720.3]])
+  await openMetric()
   await backToCase()
   await start()
   await verify()
@@ -123,9 +158,14 @@ test('分析页核验正式工况，原始频率参与判定，复核后才替�
   await openMetric()
   await expect(row.locator('td').nth(2)).toHaveText('499.9999999 Hz')
   await expect(row).toContainText('未达标')
+  await expect(second.locator('td').nth(2)).toHaveText('760.25 Hz')
+  await expect(second.locator('td').nth(4)).toHaveText('达标')
+  expect(await page.evaluate(id=>VE.requirementSnapshot(id),locked.id)).toEqual(locked.report)
   expect(await page.evaluate(()=>VE.session.flush())).toBe(true)
   await page.reload()
   await expect(row).toContainText('待验证')
+  await expect(second.locator('td').nth(2)).toHaveText('—')
+  expect(await page.evaluate(id=>VE.requirementSnapshot(id),locked.id)).toEqual(locked.report)
   await serve([jobs[0],{...jobs[1],ticket_id:jobs[0].ticket_id}])
   expect(await state()).toMatchObject({x:null,status:'待验证',decisions:2,reads:0})
   await backToCase()

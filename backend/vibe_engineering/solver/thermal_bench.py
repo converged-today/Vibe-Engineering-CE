@@ -357,11 +357,29 @@ def _elements(p: Record) -> int:
     return n
 
 
-def _steady(p: Record) -> Record:
+STEADY_MODEL = "一维等截面导热，侧面绝热，无体热源，沿 +x 为正"
+
+
+def steady_input(p: Record) -> Record:
+    """只核对几何、材料和两端温度，供模拟和解析参考共用。"""
     _keys(p, {"length_m", "area_m2", "conductivity_w_mk", "left_k", "right_k"})
     length, area = _geometry(p)
     k = _positive(p, "conductivity_w_mk")
     left, right = _positive(p, "left_k", 1e5), _positive(p, "right_k", 1e5)
+    return {
+        "length_m": length,
+        "area_m2": area,
+        "conductivity_w_mk": k,
+        "left_k": left,
+        "right_k": right,
+    }
+
+
+def _steady(p: Record) -> Record:
+    values = steady_input(p)
+    length, area = values["length_m"], values["area_m2"]
+    k = values["conductivity_w_mk"]
+    left, right = values["left_k"], values["right_k"]
     gradient = (right - left) / length
     flux = -k * gradient
     rate = area * flux
@@ -602,7 +620,7 @@ def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     values = calculate_case[kind](params)
     model = {
         "fatigue": "单轴有符号应力，Miner 线性累积损伤",
-        "steady_heat": "一维等截面导热，侧面绝热，无体热源，沿 +x 为正",
+        "steady_heat": STEADY_MODEL,
         "transient_heat": (
             "均匀初温，全表面绝热，热源开关时取右极限"
             if params.get("mode") == "adiabatic"

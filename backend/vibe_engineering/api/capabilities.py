@@ -51,7 +51,7 @@ def capabilities(
             features[name] = Feature(available=not missing, missing=missing)
 
     register(
-        "assistant analysis-bench object-transactions object-history object-patch session-patch session-events session-receipts recovery material-library"
+        "assistant analysis-bench analysis-trials object-transactions object-history object-patch session-patch session-events session-receipts recovery material-library"
     )
     register("kit", "personal-kit")
     register("archive", "modal-archive")

@@ -435,6 +435,9 @@ export async function openCaseReview(view,node) {
     const box=body.querySelector('[data-review-case]')
     const active=()=>box.isConnected&&view.active()===activeTab&&view.node(node.id)===node
     const progress=message=>{box.textContent=message}
+    const frequencies=proof=>proof.frequencies_hz?
+      '<div data-mode-list>'+proof.frequencies_hz.map((value,i)=>
+        '<span data-mode="'+(i+1)+'">第 '+(i+1)+' 阶 · '+E(value)+' Hz</span>').join('　')+'</div>':''
     async function load(ref,binding,guard){
       if(!view.tickets?.modelTicket||!view.session.hasModels)throw Error('请连接原工作区的本机服务。')
       const bytes=await getBytes(view.session.workspace,binding.source_sha256)
@@ -457,17 +460,18 @@ export async function openCaseReview(view,node) {
         const selectedLabel=selected?'已采信 · '+selected.quantity+' '+selected.value+' '+selected.unit:
           canUse?'未采信 · 请先核对候选和原记录':'试算只读 · 当前结果不能用于正式指标'
         box.innerHTML='<h4>'+E(selectedLabel)+'</h4>'+
+          (items.some(p=>p.frequencies_hz)?'<p>频率按求解器原始阶次列出，保留零频与重根。未区分刚体与弹性模态，未做振型配对。采信整次运行，需求和资料可分阶引用。</p>':'')+
           warnings.map(w=>'<p class="ve-red">'+E(w.request)+' · '+E(w.reason)+'</p>').join('')+
           items.map((p,i)=>'<article><div class="ce-row"><b>'+E(p.quantity+' '+p.value+' '+p.unit)+'</b>'+
             (selected===p?'当前选用':'候选')+
             (canUse?'<button class="btn" data-decide="'+i+'">'+(selected===p?'复核后保留':'复核并选用')+'</button>':'')+
-            '</div><details><summary>'+E(p.finished_at+' · '+p.run_id)+'</summary><pre>'+E(JSON.stringify(p,null,2))+'</pre></details></article>').join('')+
+            '</div>'+frequencies(p)+'<details><summary>'+E(p.finished_at+' · '+p.run_id)+'</summary><pre>'+E(JSON.stringify(p,null,2))+'</pre></details></article>').join('')+
           (history.length?'<h4>采信记录</h4>'+history.map(r=>'<p>'+E(r.time+' · '+r.proof.run_id+' · '+r.reason)+'</p>').join(''):'')+
           '<div data-confirm></div><div class="ve-act">'+view.button('close','关闭','','btn')+'</div>'
         for(const button of box.querySelectorAll('[data-decide]'))button.onclick=()=>{
           const proof=items[Number(button.dataset.decide)]
           const panel=box.querySelector('[data-confirm]')
-          panel.innerHTML='<h4>'+E(proof.run_id+' · '+proof.value+' '+proof.unit)+'</h4>'+
+          panel.innerHTML='<h4>'+E(proof.run_id+' · '+proof.quantity+' '+proof.value+' '+proof.unit)+'</h4>'+frequencies(proof)+
             '<p>核对本工况所有候选后再确认。原运行和已固定报告保留。</p>'+
             '<label class="ve-field">复核理由<input maxlength="320"></label><button class="primary">确认采信</button>'
           const input=panel.querySelector('input')

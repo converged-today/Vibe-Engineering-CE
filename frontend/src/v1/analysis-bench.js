@@ -6,6 +6,26 @@ const kinds=new Map([
 export const benchKind=name=>kinds.get(name)
 const number=x=>Number.isFinite(x)?String(Number(x.toPrecision(7))):'—'
 
+export function parameterFields(values,label,E){
+  return Object.entries(values).map(([key,value])=>{
+    const complex=typeof value==='object'
+    return '<label class="ve-field" style="min-width:0;'+(complex?'grid-column:1/-1':'')+'">'+label(key)+
+      (complex?'<textarea name="'+key+'" rows="2" required>'+E(JSON.stringify(value))+'</textarea>':
+        '<input name="'+key+'" required '+(typeof value==='number'?'type="number" step="any"':'type="text"')+
+        ' value="'+E(String(value))+'">')+'</label>'
+  }).join('')
+}
+
+export function readParameters(form,values,labels){
+  const params={}
+  for(const [key,value] of Object.entries(values)){
+    const field=form.querySelector('[name='+key+']')
+    try{params[key]=typeof value==='object'?JSON.parse(field.value):typeof value==='number'?field.valueAsNumber:field.value}
+    catch{throw Error('请检查 '+(labels[key]||key)+' 的 JSON 格式。')}
+  }
+  return params
+}
+
 function chartData(r) {
   const curve=(x,y)=>[x,y,r.curve.map(row=>row[x]),r.curve.map(row=>row[y])]
   switch(r.kind){
@@ -21,8 +41,9 @@ function chartData(r) {
   }
 }
 
-function preview(result,label,escape) {
-  const r=result.reference
+export function preview(result,label,escape) {
+  const r=result.observed||result.reference
+  const title=result.observed?'模拟回读':'解析参考'
   const [x,y,xs,ys]=chartData(r)
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys)
   const points=xs.map((v,i)=>[80+502*(v-xmin)/(xmax-xmin||1),132-117*(ys[i]-ymin)/(ymax-ymin||1)].join(',')).join(' ')
@@ -40,13 +61,13 @@ function preview(result,label,escape) {
     r.cycles.map((row,i)=>'<div class="ce-row"><span>第 '+(i+1)+' 段 · 幅值 '+number(row.amplitude_pa)+' Pa · '+
       number(row.count)+' 次 / 允许 '+number(row.allowed_cycles)+' 次</span><b>损伤 '+number(row.damage)+'</b></div>').join('')+
     '<p>'+escape(r.safety_status)+'</p>':''
-  return '<h4>解析参考 · '+escape(r.model)+'</h4>'+(xs.length?'<p>'+caption+'</p>'+svg:'')+cycles+
+  return '<h4>'+title+' · '+escape(r.model)+'</h4>'+(xs.length?'<p>'+caption+'</p>'+svg:'')+cycles+
     values.map(([k,v])=>'<div class="ce-row"><span>'+label(k)+'</span><b>'+number(v)+'</b></div>').join('')+
-    '<details><summary>冻结输入与全部参考值</summary><p>SHA-256　'+escape(result.input_sha256)+'</p>'+
+    '<details><summary>冻结输入与全部'+title+'</summary><p>SHA-256　'+escape(result.input_sha256)+'</p>'+
     '<pre style="max-height:240px;overflow:auto">'+escape(JSON.stringify(r,null,2))+'</pre></details>'
 }
 
-function comparison(report,label,escape) {
+export function comparison(report,label,escape) {
   const rows=report.differences.map(d=>{
     const position=d.path|| (Number.isInteger(d.index)?'第 '+(d.index+1)+' 点':'')
     return '<tr class="'+(d.passed?'':'ve-red')+'"><td>'+label(d.field)+'<br>'+escape(position)+'</td>'+
@@ -60,11 +81,11 @@ function comparison(report,label,escape) {
     '<tbody>'+rows.join('')+'</tbody></table></div>':'')
 }
 
-function download(result){
+export function download(result){
   const link=document.createElement('a')
   const url=URL.createObjectURL(new Blob([JSON.stringify(result)],{type:'application/json'}))
   link.href=url
-  link.download=result.kind+'-'+result.input_sha256.slice(0,12)+'.json'
+  link.download=(result.run_id||result.kind+'-'+result.input_sha256.slice(0,12))+'.json'
   link.click()
   setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
@@ -106,13 +127,7 @@ export function openBench(view,node){
       const reset=()=>{version++;out.replaceChildren();err.textContent=''}
       function populate(){
         reset()
-        find('.ve-grid').innerHTML=Object.entries(presets[choice.value]).map(([key,value])=>{
-          const complex=typeof value==='object'
-          return '<label class="ve-field" style="min-width:0;'+(complex?'grid-column:1/-1':'')+'">'+label(key)+
-            (complex?'<textarea name="'+key+'" rows="2" required>'+E(JSON.stringify(value))+'</textarea>':
-              '<input name="'+key+'" required '+(typeof value==='number'?'type="number" step="any"':'type="text"')+
-              ' value="'+E(String(value))+'">')+'</label>'
-        }).join('')
+        find('.ve-grid').innerHTML=parameterFields(presets[choice.value],label,E)
       }
       find('[data-reset]').onclick=choice.onchange=populate
       populate()
@@ -122,12 +137,7 @@ export function openBench(view,node){
         reset()
         const id=version
         try{
-          const params={}
-          for(const [key,value] of Object.entries(presets[choice.value])){
-            const field=find('[name='+key+']')
-            try{params[key]=typeof value==='object'?JSON.parse(field.value):typeof value==='number'?field.valueAsNumber:field.value}
-            catch{throw Error('请检查 '+(presets.labels[key]||key)+' 的 JSON 格式。')}
-          }
+          const params=readParameters(form,presets[choice.value],presets.labels)
           out.textContent='正在计算…'
           const frozen=await request('/freeze',JSON.stringify({params}))
           if(!valid(id))return

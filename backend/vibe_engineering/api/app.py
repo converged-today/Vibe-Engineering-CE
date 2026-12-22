@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from vibe_engineering.api.analysis_bench import router as analysis_bench_router
+from vibe_engineering.api.analysis_trials import trials_router
 from vibe_engineering.api.assistant import assistant_router
 from vibe_engineering.api.capabilities import Capabilities, capabilities
 from vibe_engineering.api.material_library import material_library_router
@@ -79,6 +80,7 @@ def create_app(
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
     app.include_router(personal_router(workspace))
     app.include_router(analysis_bench_router)
+    app.include_router(trials_router(workspace))
     agent_root = (
         agent_home or Path.home() / ".vibe-engineering" / "assistants" / project
     ).resolve()

@@ -7,7 +7,7 @@ const sha=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x)
 const formal=rev=>/^V[1-9]\d*$/.test(rev)
 const proofFields=['job_id','request_id','ticket_id','run_id','extraction_id','solver_sha256','outputs_sha256']
 
-export function extractReading(record,job) {
+export function extractReading(record,job,binding) {
   checkReceipt(record,job)
   const last=job.extractions?.at(-1)
   if(job.status!=='completed'||job.exit_code!==0||!job.finished_at||job.pending_extraction||
@@ -17,12 +17,19 @@ export function extractReading(record,job) {
       last.status!=='completed'||!last.finished_at)
     throw Error('缺少完整运行、输出摘要或成功提取记录。')
   const modal=job.analysis==='frequency'
+  const frequencies=job.frequencies_hz
+  // 保留求解器的顺序、重根和零频。票据没有振型配对或刚体分类，不能按阈值跳阶。
+  if(modal&&(!Number.isInteger(job.modes)||job.modes<1||job.modes>24||
+    [binding?.modes,binding?.model?.modes].some(n=>n!==undefined&&n!==job.modes)||
+    !Array.isArray(frequencies)||frequencies.length!==job.modes||
+    !Array.from(frequencies).every((x,i)=>Number.isFinite(x)&&x>=0&&(!i||x>=frequencies[i-1]))))
+    throw Error('频率表缺阶、数值无效或与冻结阶数不一致。')
   const value=modal?job.frequencies_hz?.[0]:job.max_displacement
-  if(!Number.isFinite(value)||value<0||(modal
-    ?job.modes!==job.frequencies_hz.length||!job.frequencies_hz.every(x=>Number.isFinite(x)&&x>=0)
-    :job.analysis!=='static'||job.reaction_force?.length!==3||!job.reaction_force.every(Number.isFinite)))
-    throw Error('读数不完整，请检查首阶频率或最大位移及支承反力。')
+  if(!modal&&(!Number.isFinite(value)||value<0||job.analysis!=='static'||
+    job.reaction_force?.length!==3||!job.reaction_force.every(Number.isFinite)))
+    throw Error('读数不完整，请检查最大位移及支承反力。')
   const proof=Object.fromEntries(proofFields.map(k=>[k,structuredClone(job[k])]))
+  if(modal)Object.assign(proof,{modes:job.modes,frequencies_hz:[...frequencies]})
   return {...proof,scope:structuredClone(record.scope),value,unit:modal?'Hz':'mm',
     quantity:modal?'第一阶频率':'最大位移',finished_at:job.finished_at,extracted_at:last.finished_at,
     retry:!!job.previous_job_id}
@@ -53,30 +60,51 @@ function currentProof(ref,proof) {
     ['request_id','job_id','ticket_id','run_id'].every(k=>ref[k]===proof[k])
 }
 
-function reading(proof,history,accepted) {
-  const {scope,value,unit}=proof
-  const run={...structuredClone(proof),id:proof.run_id,node:scope.analysis_id,caseId:scope.case_id,
-    rev:scope.revision,vtSnap:scope.snapshot_id,solver:'CalculiX',accepted,
-    time:proof.finished_at,value:value+' '+unit,reason:accepted?history.at(-1).reason:'候选',
-    history:structuredClone(history)}
-  return {value,unit,run}
+// 旧决定只记首阶和来源。其余阶须重新核验同一运行的输入、提取号与全部输出摘要。
+function sameProof(stored,proof){
+  if(stored&&proof?.scope.analysis==='frequency'&&!Object.hasOwn(stored,'frequencies_hz')&&!Object.hasOwn(stored,'modes')){
+    const {modes,frequencies_hz,...legacy}=proof
+    return same(stored,legacy)
+  }
+  return same(stored,proof)
 }
 
-export function caseEvidence(view,n,caseId) {
+function reading(proof,history,accepted,modeIndex) {
+  const {scope,unit}=proof
+  const modal=scope.analysis==='frequency'
+  const value=modal?proof.frequencies_hz[modeIndex-1]:proof.value
+  const selector=modal?{modeIndex,quantity:modeIndex===1?'第一阶频率':'第 '+modeIndex+' 阶频率'}:{}
+  const run={...structuredClone(proof),id:proof.run_id,node:scope.analysis_id,caseId:scope.case_id,
+    rev:scope.revision,vtSnap:scope.snapshot_id,solver:'CalculiX',accepted,...selector,
+    time:proof.finished_at,value:value+' '+unit,reason:accepted?history.at(-1).reason:'候选',
+    history:structuredClone(history)}
+  return {value,unit,run,...selector}
+}
+
+export function caseEvidence(view,n,caseId,modeIndex) {
   const ctx=context(view,n,caseId)
   if(ctx===null)return null
   const missing=reason=>({value:null,unit:n.kind==='静力分析'?'mm':'Hz',run:null,reason})
   if(!ctx.scope)return missing('输入已变更或绑定待复核')
   if(!formal(n.rev))return missing('试算仅供对照')
+  if(ctx.scope.analysis==='frequency'){
+    if(modeIndex===undefined)modeIndex=1
+    if(!Number.isInteger(modeIndex)||modeIndex<1||modeIndex>24||modeIndex>ctx.binding.modes)
+      return missing('冻结输入不含所选阶次')
+  }else if(modeIndex!==undefined)return missing('当前工况不是模态分析')
   const cache=verified.get(ctx.target)
   if(!cache||!same(ctx.binding,cache.binding)||!same(ctx.scope,cache.scope)||
       !cache.refs.every((ref,i)=>same(ref,ctx.refs[i])))return missing('请在分析页核对结果')
   const history=ctx.refs[0]?.decisions||[],last=history.at(-1)
   const proof=cache.items.find(p=>p.run_id===last?.proof?.run_id)
-  if(!proof||!same(last.proof,proof))return missing('当前工况无已核验的采信记录')
-  const accepted=reading(proof,history,true)
-  const reviewed=new Set(last.reviewed)
-  accepted.candidates=cache.items.filter(p=>!reviewed.has(p.run_id)).map(p=>({...reading(p,[],false),comparable:true}))
+  if(!proof||!sameProof(last.proof,proof))return missing('当前工况无已核验的采信记录')
+  if(modeIndex>proof.modes)return missing('归档频率表缺少所选阶次')
+  const accepted=reading(proof,history,true,modeIndex)
+  // 旧决定只能消除首阶冲突。其他阶次或重新提取的候选需按实际核验的频率表确认。
+  const reviewed=p=>p.run_id===proof.run_id||(last.reviewed.includes(p.run_id)&&(
+    !proof.modes||!last.proof.modes&&modeIndex===1||last.reviewedSpectra?.some(old=>same(old,p))))
+  accepted.candidates=cache.items.filter(p=>!reviewed(p)&&p.modes===proof.modes)
+    .map(p=>({...reading(p,[],false,modeIndex),comparable:true}))
   return accepted
 }
 
@@ -95,7 +123,7 @@ export async function reviewCase(view,n,active,load) {
       throw Error('设计、工况或输入已变化，请重新核对。')
   }
   async function read(ref,job){
-    const proof=extractReading(ref,job)
+    const proof=extractReading(ref,job,binding)
     // 服务按模型串起上一张票据。同模型在另一个已确认工况中的首算不能算作本工况重试。
     if(proof.retry){
       const prior=n.externalSubmissions.find(r=>r.job_id===job.previous_job_id)
@@ -130,10 +158,12 @@ export async function reviewCase(view,n,active,load) {
   let history=anchor.decisions??[]
   if(!Array.isArray(history)||history.some(entry=>!entry?.proof||!same(entry.proof.scope,scope)||
       !refs.some(r=>currentProof(r,entry.proof))||!Array.isArray(entry.reviewed)||
-      !entry.reviewed.includes(entry.proof.run_id)||typeof entry.reason!=='string'||!entry.reason.trim()))
+      !entry.reviewed.includes(entry.proof.run_id)||typeof entry.reason!=='string'||!entry.reason.trim()||
+      entry.reviewedSpectra!==undefined&&(!Array.isArray(entry.reviewedSpectra)||entry.reviewedSpectra.some(p=>
+        !p||!entry.reviewed.includes(p.run_id)||!refs.some(r=>currentProof(r,p))))))
     throw Error('采信记录与当前工况不符。')
   const original=history.at(-1)?.proof
-  let chosen=items.find(p=>same(p,original))
+  let chosen=items.find(p=>sameProof(original,p))
   const canUse=formal(n.rev)
   async function decide(proof,reason,initial=false) {
     guard()
@@ -154,6 +184,7 @@ export async function reviewCase(view,n,active,load) {
     }
     const decision={proof:structuredClone(proof),reason:reason.trim(),time:new Date().toISOString(),
       reviewed:initial?[proof.run_id]:items.map(p=>p.run_id),automatic:initial}
+    if(!initial&&proof.modes)decision.reviewedSpectra=structuredClone(items.filter(p=>p!==proof))
     anchor.decisions=[...history,decision]
     try{
       if(!await view.session.flush())throw Error('采信依据保存失败。')

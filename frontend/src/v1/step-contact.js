@@ -2,7 +2,7 @@
 import {checkConnectors,savedContact,contactKinds,availableKind,hasPreload,mechanicsName,matched} from './mechanics-state.js'
 import {resumeMechanics,discardMechanics,inspectMechanics,replaceContact,contactHint,selectedKind} from './step-mechanics.js'
 const value=n=>String(Number(n.toPrecision(7)))
-const mounted=(el,version,view)=>el.isConnected && view.s.nodes.some(n=>
+const mounted=(el,version,view)=>el.isConnected && view.stepActive() && view.s.nodes.some(n=>
   n.stepMesh?.versions[n.stepMesh.selected]===version)
 const pairKeys=['mesh_id','candidate_sha256','master_face','slave_face','support_face','load_face']
 const pairData=p=>Object.fromEntries(pairKeys.map(key=>[key,p[key]]))
@@ -171,7 +171,7 @@ export function setupContact(view,el,version,mesh,renderer) {
     editor.querySelector('[data-cancel]').onclick=reset
     form.onsubmit=event=>{
       event.preventDefault()
-      if (apply.disabled || !confirmed.checked || seen.size!==2) return
+      if (apply.disabled || !confirmed.checked || seen.size!==2 || !mounted(el,version,view)) return
       const num=k=>form.elements.namedItem(k).valueAsNumber
       const strain=num('force_n')/(pair.area_mm2*num('young_mpa'))
       if (!(strain>=1e-7 && strain<=0.001)) {
@@ -189,7 +189,7 @@ export function setupContact(view,el,version,mesh,renderer) {
       view.toast('已应用接触和边界条件，请预检查')
     }
     check.onclick=async()=>{
-      if (check.disabled||!current) return
+      if (check.disabled||!current||!mounted(el,version,view)) return
       submitted.disabled=check.disabled=true
       alert.textContent=''
       try {
@@ -206,7 +206,7 @@ export function setupContact(view,el,version,mesh,renderer) {
         const applied=current
         tickets.confirmContact(frozen,()=>{
           checkConnectors(version,'contact')
-          if (!check.isConnected || applied!==current || !version.contact ||
+          if (!mounted(el,version,view) || !check.isConnected || applied!==current || !version.contact ||
               Object.entries(applied).some(([k,v])=>version.contact[k]!==v))
             throw Error('工况已变化，请重新复核。')
         })

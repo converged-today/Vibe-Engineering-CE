@@ -113,16 +113,25 @@ function matchesInput(r,n,c){
   (n.vtSnap||'')===(r.vtSnap||'')&&(!input.vtSnap||input.vtSnap===snap)&&
   (!r.key||target!==n||!V.vtCompatible||V.vtCompatible(r))
 }
-function caseResult(n,c){
+function matchesMode({run,value,unit},modeIndex){
+ if(modeIndex===undefined)return !run?.modeIndex
+ return Number.isInteger(modeIndex)&&modeIndex>=1&&modeIndex<=24&&run?.modeIndex===modeIndex&&
+  run.scope?.analysis==='frequency'&&unit==='Hz'&&Array.isArray(run.frequencies_hz)&&run.frequencies_hz.length===run.modes&&
+  modeIndex<=run.modes&&Number.isFinite(value)&&value>=0&&run.frequencies_hz[modeIndex-1]===value
+}
+function caseResult(n,c,modeIndex){
  const primary=c.id===conditions(n)[0].id,target=primary?n:c
  const pending='暂无正式读数'
  if(n.counterpart||String(n.rev).startsWith('草稿-'))return {pending:'草稿或对算'}
- const evidence=V.caseEvidence?.(n,c.id)
+ const evidence=V.caseEvidence?.(n,c.id,modeIndex)
  // 外部冻结输入的唯一读口。未采信、已失效或不可核验时不得借用页面显示值。
- if(evidence!=null||target.externalBinding){
+ if(evidence!=null||target.externalBinding||modeIndex!==undefined){
   const {value,unit,run,reason,candidates=[]}=evidence||{}
-  const valid=run?.accepted===true&&run.id&&run.node===n.id&&run.caseId===c.id&&run.rev===n.rev&&Number.isFinite(value)
-  return {x:valid?value:null,u:unit||'',run:valid?run:null,external:true,pending:reason||pending,candidates:valid?candidates:[]}
+  const selected=modeIndex===undefined&&run?.modeIndex!==undefined?1:modeIndex
+  const valid=run?.accepted===true&&run.id&&run.node===n.id&&run.caseId===c.id&&run.rev===n.rev&&
+   Number.isFinite(value)&&matchesMode(evidence,selected)
+  return {x:valid?value:null,u:unit||'',run:valid?run:null,external:true,modeIndex:selected,
+    pending:reason||(selected!==undefined?'原始阶次待核对':pending),candidates:valid?candidates:[]}
  }
  const value=target.value
  if(value==null||value==='')return {pending:'待计算'}
@@ -144,7 +153,8 @@ function current(src){
   return {name:objectLabel(n),x:null,u:'',ref:'关联对象已改变',pending:'待复核'}
  const caseId=caseKey(n,src.caseId),c=conditions(n).find(c=>c.id===caseId&&!c.historic)
  if(!c)return {name:objectLabel(n),x:null,u:'',caseId,ref:'原工况不可用',pending:'待复核'}
- const result=caseResult(n,c),name=objectLabel(n)+(n.cases?.length>1?' · '+c.name:'')
+ const result=caseResult(n,c,src.modeIndex),name=objectLabel(n)+(n.cases?.length>1?' · '+c.name:'')+
+  (result.modeIndex!==undefined?' · 第 '+result.modeIndex+' 阶频率':'')
  return {name,x:null,u:'',...result,caseId,caseName:c.name,ref:[n.rev,result.run?.id||result.pending].filter(Boolean).join(' · '),key:src.key};
  }
  if(src.kind==='CAD'){
@@ -180,9 +190,9 @@ const displayDelta=x=>x!==0&&Math.abs(x)<.0001?(x>0?'+':'')+String(x):sign(x)
 function alternatives(r,src){
  if(!r.run)return []
  const n=node(src.key),c=conditions(n).find(item=>item.id===r.caseId)
- if(r.external)return r.candidates.filter(a=>a.run?.id&&a.run.id!==r.run.id&&a.run.node===n.id&&
+ if(r.external)return r.candidates.filter(a=>a.run?.id&&a.run.id!==r.run.id&&a.run.node===n.id&&matchesMode(a,r.modeIndex)&&
   a.run.caseId===c.id&&a.run.rev===n.rev&&a.run.accepted!==true).map(a=>({
-   run:a.run,x:a.value,u:a.unit,comparable:a.comparable===true&&same(a.run.scope,r.run.scope),id:a.run.id}))
+   run:a.run,x:a.value,u:a.unit,modeIndex:r.modeIndex,comparable:a.comparable===true&&same(a.run.scope,r.run.scope)&&a.run.modes===r.run.modes,id:a.run.id}))
  const alternatives=(S().runs||[]).filter(a=>a.id!==r.run.id&&a.accepted===false&&sameCase(a,n,c)).map(a=>{
   const comparable=matchesInput(a,n,c)&&!!a.input&&!!r.run.input&&a.solver===r.run.solver&&
    (!a.key||!r.run.key||a.key===r.run.key)&&same(a.input,r.run.input)
@@ -261,7 +271,7 @@ function editRule(rid,m){
  const old=goal(m)
  const before=evalMetric(m)
  ;(m.changes??=[]).push(copy({at:new Date().toISOString(),rule:ruleOf(m),status:before.status,
-  readings:before.rows.map(row=>({binding:row.src.id,role:row.src.role,run:row.run?.id,x:row.x,u:row.u,delta:row.delta,status:row.status}))}))
+  readings:before.rows.map(row=>({binding:row.src.id,role:row.src.role,run:row.run?.id,modeIndex:row.modeIndex,x:row.x,u:row.u,delta:row.delta,status:row.status}))}))
  m.revision=(m.revision||1)+1
  if(rebind(o)){m.sources=[];V.toast('范围或单位改变，请重新绑定适用来源')}
  Object.assign(m,o);if(main)S().threshold=m.lo;if(r.list[0]===m&&node(rid))node(rid).goal=goal(m);
@@ -283,16 +293,36 @@ function caseChoices(owner){
  return S().nodes.filter(n=>analyzable(n,owner)).flatMap(n=>conditions(n).flatMap((c,index)=>{
   if(c.historic&&c.rev!==n.rev)return []
   const src={owner,key:n.id,objectId:n.input||n.parent,caseId:c.id,kind:c.historic?'示例工况':'CAE'}
-  return [{id:index?n.id+'#'+c.id:n.id,src,value:actual(current(src)),
+  const binding=(index?c:n).externalBinding
+  const modes=!c.historic&&binding?.analysis==='frequency'&&Number.isInteger(binding.modes)&&
+   binding.modes>0&&binding.modes<=24&&binding.modes===binding.model?.modes?binding.modes:0
+  return [{id:index?n.id+'#'+c.id:n.id,src,modes,input:binding?.model?.input_sha256,value:modes?'原始频率 '+modes+' 阶':actual(current(src)),
    name:objectLabel(n)+' · '+(c.name||c.id)+(c.historic?'（历史示例）':'')}]
  }))
+}
+function renderModes(f,choices){
+ const box=$(f,'[data-modes]'),choice=choices.find(item=>item.id===f.elements.key.value)
+ if(!choice?.modes){box.innerHTML='';return}
+ const selections=Array.from({length:choice.modes},(_,i)=>{
+  const modeIndex=i+1,x=current({...choice.src,modeIndex})
+  return option(String(modeIndex),'第 '+modeIndex+' 阶 · '+actual(x))
+ })
+ box.innerHTML=label('原始频率阶次','<select name="modeIndex">'+selections.join('')+'</select>')+
+  note('按求解器原始顺序取值。未区分刚体与弹性模态，未做振型配对。')
+}
+function selectedSource(owner,choices,d){
+ const selected=choices.find(item=>item.id===d.key)
+ if(!selected||!caseChoices(owner).some(item=>same(item,selected)))return
+ if(!selected.modes)return selected.src
+ const modeIndex=Number(d.modeIndex)
+ if(Number.isInteger(modeIndex)&&modeIndex>0&&modeIndex<=selected.modes)return {...selected.src,modeIndex}
 }
 function bind(rid,m){
  const owner=node(rid).parent,cases=caseChoices(owner)
  const designs=S().nodes.filter(n=>model(n)&&inScope(n,owner))
  const html=`<div class="lib-row">${label('来源',`<select name="kind">${opts(['CAE','CAD','手工录入','人工试验',...(V.isExample()?['插件回读样例']:[])],'CAE')}</select>`)}
  ${label('角色',`<select name="role">${opts(['必验','参考'],'必验')}</select>`)}</div>
- <div data-case>${label('仿真工况',`<select name="key">${cases.map(n=>option(n.id,n.name+' · '+(n.value||'暂无正式读数'),m.unit==='MPa'?'stress':'modal')).join('')||option('','关联对象尚无分析')}</select>`)}</div>
+ <div data-case>${label('仿真工况',`<select name="key">${cases.map(n=>option(n.id,n.name+' · '+(n.value||'暂无正式读数'),m.unit==='MPa'?'stress':'modal')).join('')||option('','关联对象尚无分析')}</select>`)}<div data-modes></div></div>
  <div data-manual>${label('工况名称',inp('name'))}<div class="lib-row">${label('读数 ('+m.unit+')',inp('x','','number'))}${label('来源 / 记录编号',inp('ref'))}</div></div>
  <div data-cad>${label('设计质量（kg）',`<select name="cad">${designs.map(n=>option(n.id,objectLabel(n),owner)).join('')}</select>`)}</div>`+
  note('同一来源可验证多个指标。草稿试算和对算不能直接作为正式验证来源。');
@@ -304,19 +334,24 @@ function bind(rid,m){
   if(converted(1,'kg',m.unit)==null)return '设计质量的单位为 kg，请核对指标单位'
   Object.assign(src,{key:d.cad,owner})
  }else{
-  const selected=cases.find(item=>item.id===d.key)
-  if(!selected||!caseChoices(owner).some(item=>same(item.src,selected.src)))return '请选择关联对象下的有效工况'
-  Object.assign(src,selected.src)
+  const selected=selectedSource(owner,cases,d)
+  if(!selected)return '请选择关联对象下的有效工况和阶次'
+  Object.assign(src,selected)
  }
  if(!src.key||!node(src.key))return '来源在当前工程中不可用';
- if(m.sources.some(s=>s.key===src.key&&caseKey(node(src.key),s.caseId)===caseKey(node(src.key),src.caseId)))return '该来源已绑定';
+ if(m.sources.some(s=>s.key===src.key&&caseKey(node(src.key),s.caseId)===caseKey(node(src.key),src.caseId)&&
+   (s.modeIndex??1)===(src.modeIndex??1)))return '该来源已绑定';
  const cur=current(src);if(cur.x!=null&&converted(cur.x,cur.u,m.unit)==null)return '请先核对数据单位，目标单位为 '+m.unit
  }else{
  if(d.x===''||!Number.isFinite(+d.x)||!d.name.trim()||!d.ref.trim())return '工况、读数与记录编号都需要填写';
  Object.assign(src,{x:+d.x,u:m.unit,name:d.name.trim(),ref:d.ref.trim()})
  }
  m.sources.push(src);log(rid,`新增${src.role}来源 · ${current(src).name}`)
- },f=>{const fn=()=>{const k=f.elements.kind.value;$(f,'[data-case]').hidden=k!=='CAE';$(f,'[data-cad]').hidden=k!=='CAD';$(f,'[data-manual]').hidden=['CAE','CAD'].includes(k)};f.onchange=fn;fn()})
+ },f=>{
+  f.elements.key.onchange=()=>renderModes(f,cases);renderModes(f,cases)
+  const fn=()=>{const k=f.elements.kind.value;$(f,'[data-case]').hidden=k!=='CAE';$(f,'[data-cad]').hidden=k!=='CAD';$(f,'[data-manual]').hidden=['CAE','CAD'].includes(k)}
+  f.onchange=fn;fn()
+ })
 }
 function contrast(rid,m,src){
  const cur=current(src);
@@ -429,7 +464,16 @@ function capture(set,row,metric){
  const {run,candidates=[],...data}=row
  function index(r){
   if(!r)return
-  const found=set.runs.findIndex(x=>x.id===r.id&&x.node===r.node&&x.caseId===r.caseId&&x.rev===r.rev&&x.ticket_id===r.ticket_id)
+  const found=set.runs.findIndex(x=>x.id===r.id&&x.node===r.node&&x.caseId===r.caseId&&x.rev===r.rev&&
+   x.ticket_id===r.ticket_id&&x.extraction_id===r.extraction_id&&same(x.scope,r.scope)&&same(x.frequencies_hz,r.frequencies_hz))
+  if(r.modeIndex!==undefined){
+   // 一次运行只存一张原始频率表。各读数用自己的阶次，避免首个引用的值代表所有阶。
+   const {modeIndex,value,quantity,...shared}=r
+   if(found<0)return set.runs.push({...shared,selectedModes:[modeIndex]})-1
+   const modes=set.runs[found].selectedModes
+   if(!modes.includes(modeIndex))modes.push(modeIndex)
+   return found
+  }
   return found<0?set.runs.push(r)-1:found
  }
  const item={...data,metric,runIndex:index(run),
@@ -452,17 +496,19 @@ function report(set){
     const value=actual(row)+(row.value!=null&&row.u!==m.unit?'（'+row.value+' '+m.unit+'）':'')
     lines.push('- '+[row.src.role,row.name,row.ref,value,row.status,
      row.delta!=null?'余量 '+displayDelta(row.delta)+' '+diffUnit(m):null].filter(Boolean).join(' · '))
-    for(const a of row.candidates)lines.push('- 对算候选 '+[a.id,actual(a),a.status,a.conflict?'待复核':''].filter(Boolean).join(' · '))
+    for(const a of row.candidates)lines.push('- 对算候选 '+[a.id,a.modeIndex?'第 '+a.modeIndex+' 阶':'',actual(a),a.status,a.conflict?'待复核':''].filter(Boolean).join(' · '))
    }
   }
  }
  lines.push('','## 本报告运行索引')
  if(!set.runs.length)lines.push('没有引用正式运行。')
  for(const r of set.runs){
+  const values=r.selectedModes?.map(i=>'第 '+i+' 阶 '+r.frequencies_hz[i-1]+' Hz').join('、')
   lines.push('- '+[r.id,node(r.node)?.name||r.node,r.rev,r.vtSnap,r.caseId||r.input?.caseId,r.solver||'未附求解器',
-   r.mesh||'未附网格',r.value??'未附读数',r.accepted?'已采信':'候选记录',r.reason].filter(Boolean).join(' · '))
+   r.mesh||r.scope?.source_sha256||'未附网格',values??r.value??'未附读数',r.accepted?'已采信':'候选记录',r.reason].filter(Boolean).join(' · '))
   if(r.scope)lines.push('- '+[r.scope.object_id,r.scope.model_id,r.scope.input_sha256,r.ticket_id,r.request_id,r.extraction_id].filter(Boolean).join(' · '))
  }
+ if(set.runs.some(r=>r.selectedModes))lines.push('已列频率按求解器原始阶次读取。未区分刚体与弹性模态，未做振型配对。')
  lines.push('','## 使用说明',(V.isExample()?'此报告采用演示数据。':'')+'请核对几何、输入、单位、工况、求解器和实际结果文件。')
  return lines.join('\n')
 }
@@ -476,7 +522,7 @@ function resolveDoc(d,set){
  set??=evidenceSet(d)
  const modal=node('modal')||node('capModal'),rid=node('modal')?'req1':'capModalReq',m=node(rid)&&reqData(rid).list[0]
  let full
- return d.body.replace(/\{\{(验证报告|一阶频率|当前设计|频率门限|分析结果:([A-Za-z0-9_-]+)(?:#([A-Za-z0-9_-]+))?)\}\}/g,(_,key,analysisId,cid)=>{
+ return d.body.replace(/\{\{(验证报告|一阶频率|当前设计|频率门限|分析结果:([A-Za-z0-9_-]+)(?:#([A-Za-z0-9_-]+)(?:#([^{}]*))?)?)\}\}/g,(_,key,analysisId,cid,mode)=>{
   if(key==='验证报告')return full??=report(set)
   if(key==='当前设计')return set.document.design
   if(key==='频率门限'){
@@ -489,10 +535,14 @@ function resolveDoc(d,set){
   const c=conditions(n).find(c=>c.id===caseKey(n,cid))
   if(!c||c.historic&&n.rev!==c.rev)return '原工况已失效，暂无正式读数'
   const src={kind:c.historic?'示例工况':'CAE',caseId:c.id,key:n.id}
+  if(mode!==undefined){
+   if(c.historic||!/^([1-9]|1\d|2[0-4])$/.test(mode))return '原始阶次无效，暂无正式读数'
+   src.modeIndex=Number(mode)
+  }
   const row=current(src)
   capture(set,{...row,src})
   if(key==='一阶频率')return actual(row)
-  return [objectLabel(n),c.name,n.rev,c.historic?'历史示例':row.run?.id,actual(row),row.x==null?row.pending:''].filter(Boolean).join(' · ')
+  return [objectLabel(n),c.name,n.rev,row.modeIndex?'原始第 '+row.modeIndex+' 阶':'',c.historic?'历史示例':row.run?.id,actual(row),row.x==null?row.pending:''].filter(Boolean).join(' · ')
  })
 }
 function snapshotDoc(n,d){
@@ -638,11 +688,11 @@ V.docs=(el,requested)=>{
   if(k==='token')return insert(b.textContent.trim())
   const choices=caseChoices(d.parent)
   if(!choices.length)return V.toast('关联对象下没有可引用的分析，请先创建分析')
-  form('引用分析结果',label('分析与工况',`<select name="key">${choices.map(x=>option(x.id,x.name+' · '+x.value)).join('')}</select>`),'插入引用',q=>{
-   const selected=choices.find(item=>item.id===q.key)
-   if(!selected||!caseChoices(d.parent).some(item=>same(item.src,selected.src)))return '分析已改变，请重新选择'
-   return ()=>insert('分析结果:'+selected.src.key+'#'+selected.src.caseId)
-  })
+  form('引用分析结果',label('分析与工况',`<select name="key">${choices.map(x=>option(x.id,x.name+' · '+x.value)).join('')}</select>`)+'<div data-modes></div>','插入引用',q=>{
+   const src=selectedSource(d.parent,choices,q)
+   if(!src)return '分析或阶次已改变，请重新选择'
+   return ()=>insert('分析结果:'+src.key+'#'+src.caseId+(src.modeIndex?'#'+src.modeIndex:''))
+  },f=>{f.elements.key.onchange=()=>renderModes(f,choices);renderModes(f,choices)})
  }
  if(k==='discard'){d.editing=false;delete d.draft;refresh()}
  if(k==='save'){

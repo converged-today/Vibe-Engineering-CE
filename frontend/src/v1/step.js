@@ -6,7 +6,7 @@ import {setupJoint} from './step-joint.js'
 import {contactPanel,setupContact} from './step-contact.js'
 import {mountMesh} from './mesh-view'
 import {bindQuality,refusedQuality} from './quality-request.js'
-import {bindCaseCopy,guardMesh,staticCaseView,meshTemplate} from './step-cases.js'
+import {bindCaseCopy,bindCaseHistory,guardMesh,stepCaseView,meshTemplate} from './step-cases.js'
 import {bindMeshActions,compatibleIndex} from './mesh-actions.js'
 import {replayCover,replayHistory} from './cover-replay.js'
 
@@ -440,6 +440,7 @@ function faceControls(view,el,version,controls,mesh) {
   return {
     controls,ids:[...state.ids],sets:structuredClone(state.sets),
     onApply:({ids})=>{
+      if(!view.stepActive())throw Error('当前工况或网格已变化，请重新打开。')
       // 单体允许在别的面设置支承，接地销所在的 CAD 面及所属单元侧不得复用。
       const used=new Set((version.connectors||[]).filter(c=>c.enabled).flatMap(c=>c.faces||[]))
       if (ids.some(id=>used.has(mesh.byId.get(id)?.cadId??id))) {
@@ -458,6 +459,7 @@ function faceControls(view,el,version,controls,mesh) {
       view.save()
     },
     onSaveSet:({name,ids})=>{
+      if(!view.stepActive())throw Error('当前工况或网格已变化，请重新打开。')
       if (!validName(name) || state.sets.some(s=>s.name===name) || !ids.length) throw Error('请检查选集名称和范围。')
       state.sets.push({name,ids:[...ids]})
       version.support=state
@@ -498,7 +500,7 @@ function modalMaterial(view,form,node,record,version) {
     if (info) info.textContent=''
   }
   const verify=()=>{
-    if (!form.isConnected || view.node(node.id)!==node || record.versions[record.selected]!==version ||
+    if (!form.isConnected || !view.stepActive() || view.node(node.id)!==node || record.versions[record.selected]!==version ||
         form.querySelector('fieldset').disabled) throw Error('网格版本或操作已变化，请重开材料库。')
   }
   if (trigger) trigger.onclick=async()=>{
@@ -557,11 +559,14 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
     alert.textContent=''
     const choice=support.value
     try {
-      const active=guardMesh(view,node,record,version)
       const initial=version.topology?meshTemplate(node):null
-      const current=()=>el.isConnected&&active()&&(!initial||same(initial,meshTemplate(node)))
       checkConnectors(version)
       const source=readMaterial()
+      const values=()=>['young','poisson','density','modes'].map(k=>form.elements.namedItem(k).value)
+      const material=values()
+      const current=()=>el.isConnected&&view.stepActive()&&choice===support.value&&
+        same(material,values())&&source===readMaterial()&&(!initial||same(initial,meshTemplate(node)))
+      if(!current())throw Error('当前网格或工况已变化，请重新打开。')
       const fixed=support.value==='faces'?faceSelection(mesh,version.support?.ids||[]):null
       if (version.solids>1) {
         checkAssemblyConditions(version)
@@ -598,7 +603,7 @@ function setupAnalysis(view,el,node,record,version,mesh,inp,renderer) {
       checkConnectors(version)
       model.mesh_id=version.mesh_id
       if (current()) view.tickets.confirmModel(model,()=>{
-        if (!current() || choice!==support.value ||
+        if (!current() || (version.topology&&!sameIds(renderer.selection().ids,version.support?.ids||[])) ||
             (fixed && (!sameIds(fixed.ids,version.support?.ids||[]) || version.support?.mesh_id!==version.mesh_id)))
           throw Error('网格或支承已变化，请重新复核。')
         checkAssemblyConditions(version)
@@ -640,6 +645,7 @@ async function showMesh(view,el,id,statics=false) {
   if (!version) throw Error('未找到该网格版本。')
   const active=guardMesh(view,node,record,version)
   const current=()=>el.isConnected&&active()
+  const scoped=stepCaseView(view,node,record,version)
   el.textContent='正在核对 STEP 与网格…'
   const inpBytes=await getBytes(session.workspace,version.mesh.blob_sha256)
   const inp=reader.decode(inpBytes)
@@ -656,7 +662,7 @@ async function showMesh(view,el,id,statics=false) {
     const {mountStatics}=await import('./statics.js')
     if (current()) {
       el.textContent=''
-      el._dispose=mountStatics(staticCaseView(view,node,record,version),el,version,mesh,record)
+      el._dispose=mountStatics(scoped,el,version,mesh,record)
     }
     return
   }
@@ -679,6 +685,7 @@ async function showMesh(view,el,id,statics=false) {
         ${topology&&session.hasMesh?`<button type="button" class="ve-q" data-mesh-copy="case">${view.ico('copy')}复制工况</button>
         <button type="button" class="ve-q" data-mesh-copy="strategy">${view.ico('git-compare')}新增对算方案</button>
         <p class="ve-sub">工况 ${E(node.meshCaseId||node.id)}<br>方案 ${E(node.meshStrategyId||node.id)}</p>`:''}
+        ${session.hasModels?'<button type="button" class="ve-q" data-step-history>'+view.ico('history')+'工况运行记录</button>':''}
         <button type="button" class="ve-q" data-external-mesh>${view.ico('upload')}导入外部网格</button>
         <h3>几何</h3><p>${E(node.name)}</p>
         ${node.nativeRevision?`<p class="ve-sub" data-native-source>${E(node.nativeRevision.rev)} · 筋厚 ${E(node.nativeRevision.rib)} mm</p>`:''}
@@ -738,18 +745,19 @@ async function showMesh(view,el,id,statics=false) {
     </div>
   </div>`
   const picker=el.querySelector('[data-face-picker]')
-  const options=picker?faceControls(view,el,version,picker,mesh):{}
+  const options=picker?faceControls(scoped,el,version,picker,mesh):{}
   const connectors=el.querySelector('[data-connectors]')
   if (connectors) options.interceptPick=id=>!!connectors.pickFace?.(id)
   const renderer=mountMesh(el.querySelector('.vm-stage'),mesh,options)
   if (connectors) {
-    setupConnectors(view,el,version,mesh,renderer)
-    if (session.hasMechanicsV2) setupJoint(view,el,version,mesh,renderer)
+    setupConnectors(scoped,el,version,mesh,renderer)
+    if (session.hasMechanicsV2) setupJoint(scoped,el,version,mesh,renderer)
   }
   el._dispose=renderer.dispose
   bindQuality(view,el,node,version,inp,exchange)
   bindMeshActions(view,el,node,record,version,mesh)
   bindCaseCopy(view,el,node,compatibleIndex,current)
+  bindCaseHistory(scoped,el,node,current)
   el.querySelector('[data-file=step]').onclick=async()=>{
     try {
       const source=await getBytes(session.workspace,record.source.blob_sha256)
@@ -807,8 +815,8 @@ async function showMesh(view,el,id,statics=false) {
       view.render()
     } catch(e) {view.toast(e.message)}
   }
-  if (!modal) setupContact(view,el,version,mesh,renderer)
-  else if (el.querySelector('[data-modal-setup]')) setupAnalysis(view,el,node,record,version,mesh,inp,renderer)
+  if (!modal) setupContact(scoped,el,version,mesh,renderer)
+  else if (el.querySelector('[data-modal-setup]')) setupAnalysis(scoped,el,node,record,version,mesh,inp,renderer)
 }
 
 export function installStepMesh(view) {

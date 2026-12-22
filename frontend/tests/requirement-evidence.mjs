@@ -132,3 +132,55 @@ test('AC-061 固定快照引用实际证据，跨指标去重，超过十条旧�
  V.s=JSON.parse(JSON.stringify(s))
  assert.deepEqual(V.requirementSnapshot('doc'),locked)
 })
+
+test('AC-055–058、061 同一工况的不同阶独立判断、冲突、引用，锁定时共享完整原始频率表',()=>{
+ const {s,metric,first}=project()
+ const src=metric.sources[0]
+ metric.sources=[src,{...src,id:'secondMode',modeIndex:2}]
+ metric.lo=700
+ const a=[0,712.40000001],b=[1,699.99999999]
+ const read=(accepted,modeIndex)=>{
+  const frequencies_hz=accepted?a:b
+  const value=frequencies_hz[modeIndex-1]
+  const id=accepted?'actual':'retry'
+  return {value,unit:'Hz',run:{...first,id,run_id:id,ticket_id:id+'-ticket',extraction_id:id+'-extract',
+   scope:{analysis:'frequency',input_sha256:'abc'},accepted,frequencies_hz,modes:2,modeIndex,value:value+' Hz'}}
+ }
+ V.caseEvidence=(_n,cid,i=1)=>cid==='eight'?{...read(true,i),candidates:[{...read(false,i),comparable:true}]}:null
+ s.lib.docs.doc.body='{{验证报告}}\n引用 {{分析结果:A#eight#2}}'
+ const {rows}=V.evaluateMetric(metric)
+ assert.deepEqual(rows.map(r=>[r.modeIndex,r.x,r.status]),[[1,0,'未达标'],[2,712.40000001,'结果冲突']])
+ const locked=V.requirementSnapshot('doc')
+ assert.deepEqual(locked.evidence.runs.map(r=>[r.id,r.selectedModes,r.frequencies_hz]),[
+  ['actual',[1,2],a],['retry',[1,2],b]])
+ assert.deepEqual(locked.evidence.readings.map(r=>[r.runIndex,r.modeIndex,r.x]),[
+  [0,1,0],[0,2,a[1]],[0,2,a[1]]])
+ assert.equal(locked.evidence.readings[1].candidates[0].runIndex,1)
+ assert.match(locked.body,/第 1 阶 0 Hz、第 2 阶 712\.40000001 Hz/)
+ assert.match(locked.body,/原始第 2 阶 · actual · 712\.40000001 Hz/)
+ a[1]=900
+ assert.equal(locked.evidence.runs[0].frequencies_hz[1],712.40000001)
+})
+
+test('缺阶、工况换版、服务误返首阶和错误候选均不得替代指定阶次',()=>{
+ const {metric,first,s}=project()
+ const source={...metric.sources[0],modeIndex:2}
+ metric.sources=[source]
+ const run={...first,id:'actual',scope:{analysis:'frequency'},modes:2,frequencies_hz:[490,610],modeIndex:1}
+ const evaluate=()=>V.evaluateMetric(metric)
+ assert.equal(evaluate().rows[0].x,null)
+ V.caseEvidence=()=>({run,unit:'Hz',value:490})
+ assert.equal(evaluate().status,'待验证')
+ run.modeIndex=2
+ assert.equal(evaluate().status,'待验证')
+ V.caseEvidence=()=>({run,unit:'Hz',value:610,candidates:[{value:490,unit:'Hz',comparable:true,
+   run:{...run,id:'other',modeIndex:1,accepted:false}}]})
+ assert.equal(evaluate().status,'达标')
+ assert.equal(evaluate().rows[0].candidates.length,0)
+ for(const token of ['0','2.5','3','-1','1e0','']){
+  s.lib.docs.doc.body='{{分析结果:A#eight#'+token+'}}'
+  const report=V.requirementSnapshot('doc')
+  assert.match(report.body,/暂无正式读数/)
+  assert.equal(report.evidence.runs.length,0)
+ }
+})

@@ -8,6 +8,7 @@ function fixture(rev='V1',analysis='static'){
   const source='a'.repeat(64)
   const model={analysis,model_id:'model-'+'c'.repeat(32),input_sha256:'b'.repeat(64),normalized_sha256:'c'.repeat(64)}
   const externalBinding={analysis,source_sha256:source,unit:'mm',model}
+  if(analysis==='frequency')externalBinding.modes=model.modes=2
   const externalMesh={name:'网格.inp',unit:'mm',source:{blob_sha256:source}}
   const part={id:'part',type:'part',rev,vtSnap:'v1',name:'安装板'}
   const other={id:'four',name:'四孔',rev,externalCase:true,externalMesh,externalBinding:structuredClone(externalBinding)}
@@ -34,8 +35,122 @@ function fixture(rev='V1',analysis='static'){
     return job
   }
   return {view,n,part,submit,review:(load=read)=>reviewCase(view,n,()=>true,load),
-    value:(id='eight')=>caseEvidence(view,n,id),read}
+    value:(id='eight',modeIndex)=>caseEvidence(view,n,id,modeIndex),read}
 }
+
+test('按原始阶次核验频率，零频与重根保留，缺阶及非法阶次不回退',async()=>{
+  const {submit,review,value,n}=fixture('V1','frequency')
+  const first=await submit(0)
+  first.frequencies_hz=[0,0]
+  await review()
+  const a=value(),b=value('eight',2)
+  assert.equal(a.value,0)
+  assert.equal(a.modeIndex,1)
+  assert.equal(b.value,0)
+  assert.equal(b.run.modeIndex,2)
+  assert.doesNotMatch(b.run.quantity,/弹性|刚体/)
+  assert.deepEqual(b.run.frequencies_hz,[0,0])
+  assert.deepEqual(n.externalSubmissions[0].decisions[0].proof.frequencies_hz,[0,0])
+  b.run.frequencies_hz[1]=55
+  first.frequencies_hz[1]=66
+  assert.equal(value('eight',2).value,0)
+  for(const i of [null,0,-1,3,25,1.5,NaN,'2']) {
+    const missing=value('eight',i)
+    assert.equal(missing.run,null)
+    assert.equal(missing.value,null)
+  }
+  const f=fixture()
+  await f.submit()
+  await f.review()
+  assert.equal(f.value('eight',1).run,null)
+})
+
+test('同一工况全部阶次只来自同一张票据，其他阶次变化也要重新核验',async()=>{
+  const {submit,review,value}=fixture('V1','frequency')
+  const original=await submit(512.4)
+  original.frequencies_hz[1]=750.000000001
+  const retry=await submit(498.6)
+  retry.frequencies_hz[1]=749.999999999
+  const result=await review()
+  const second=value('eight',2)
+  assert.equal(second.run.id,original.run_id)
+  assert.equal(second.run.ticket_id,original.ticket_id)
+  assert.equal(second.value,750.000000001)
+  assert.equal(second.candidates[0].run.id,retry.run_id)
+  assert.equal(second.candidates[0].run.modeIndex,2)
+  assert.equal(second.candidates[0].value,749.999999999)
+  retry.frequencies_hz[1]=801
+  await assert.rejects(result.decide(result.items[1],'未选阶次发生变化'),/变化/)
+  assert.equal(value('eight',2).value,750.000000001)
+  retry.frequencies_hz[1]=749.999999999
+  await result.decide(result.items[1],'复核同工况两阶读数')
+  assert.equal(value().value,498.6)
+  assert.equal(value('eight',2).value,749.999999999)
+  assert.equal(value('eight',2).run.extraction_id,retry.extraction_id)
+  assert.equal(second.value,750.000000001)
+  retry.frequencies_hz[1]=123
+  await review()
+  assert.equal(value().run,null)
+  assert.equal(value('eight',2).run,null)
+})
+
+test('只有旧首阶的决定须按原提取号和摘要重新读取，不改写原决定',async()=>{
+  const {submit,review,value,n}=fixture('V1','frequency')
+  const job=await submit(512.4)
+  await review()
+  const original=n.externalSubmissions[0].decisions[0].proof
+  delete original.modes
+  delete original.frequencies_hz
+  const old=structuredClone(original)
+  assert.equal(value().value,null)
+  await review()
+  assert.equal(value().value,512.4)
+  assert.equal(value('eight',2).value,900)
+  assert.deepEqual(n.externalSubmissions[0].decisions[0].proof,old)
+  job.outputs_sha256['mod.dat']='b'.repeat(64)
+  await review()
+  assert.equal(value('eight',2).value,null)
+  job.outputs_sha256['mod.dat']=old.outputs_sha256['mod.dat']
+  job.extractions[0].extraction_id=job.extraction_id='extract-'+'7'.repeat(32)
+  await review()
+  assert.equal(value('eight',2).value,null)
+})
+
+test('稀疏、缺阶、错阶数、非有限或负频率不能为决定提供证据',async()=>{
+  for(const patch of [{frequencies_hz:[1]},{frequencies_hz:[1,,]},{frequencies_hz:[1,NaN]},{frequencies_hz:[2,1]},
+    {frequencies_hz:[1,Infinity]},{frequencies_hz:[1,-5]},{frequencies_hz:[1,null]},
+    {frequencies_hz:[1],modes:1},{frequencies_hz:[1,2,3],modes:3},{frequencies_hz:[1,2],modes:'2'}]){
+    const {submit,review,value}=fixture('V1','frequency')
+    Object.assign(await submit(1),patch)
+    const result=await review()
+    assert.equal(result.warnings.length,1)
+    assert.equal(result.selected,undefined)
+    assert.equal(value('eight',2).run,null)
+  }
+})
+
+test('复核过的候选改变第二阶或提取号后重新列出，旧决定只处理首阶冲突',async()=>{
+  const {n,submit,review,value}=fixture('V1','frequency')
+  await submit(510)
+  const retry=await submit(490)
+  const result=await review()
+  await result.decide(result.selected,'确认同次运行的两阶读数')
+  assert.equal(value('eight',2).candidates.length,0)
+  retry.frequencies_hz[1]=901
+  await review()
+  assert.equal(value('eight',2).candidates[0].value,901)
+  retry.frequencies_hz[1]=900
+  retry.extraction_id=retry.extractions[0].extraction_id='extract-'+'8'.repeat(32)
+  await review()
+  assert.equal(value('eight',2).candidates[0].run.extraction_id,retry.extraction_id)
+  const decision=n.externalSubmissions[0].decisions.at(-1)
+  delete decision.reviewedSpectra
+  delete decision.proof.frequencies_hz
+  delete decision.proof.modes
+  await review()
+  assert.equal(value().candidates.length,0)
+  assert.equal(value('eight',2).candidates.length,1)
+})
 
 test('同一冻结模型的两个工况独立核验，读取只用本次复核的原值，重开须再验',async()=>{
   const {view,n,submit,review,value}=fixture('V2','frequency')
