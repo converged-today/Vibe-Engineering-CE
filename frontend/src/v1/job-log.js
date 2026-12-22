@@ -23,6 +23,32 @@ function position(item,total) {
     (item.line===1?item.offset===0:item.offset>=item.line-1)&&typeof item.text==='string'
 }
 
+// 段界只取原始行边界，页号、行号和字节位置始终相对整件 ccx.log。
+export function checkedSegment(record,prior) {
+  const part=record.segment_info,old=prior?.segment_info
+  if (!part&&!old)return // 兼容只提供页号的旧服务
+  const n=Math.ceil(record.page/10),first=(n-1)*500+1,last=Math.min(n*500,record.total_lines)
+  if(!part||part.number!==n||part.first_line!==first||part.last_line!==last||
+     !count(part.offset)||!count(part.end_offset)||part.offset<first-1||
+     part.end_offset>8*1024**2||part.end_offset-part.offset<last-first+1||
+     !digest(part.sha256)||(n===1?part.previous_sha256!==null||part.offset!==0:!digest(part.previous_sha256))||
+     n===1&&last===record.total_lines&&part.sha256!==record.log_sha256||
+     record.lines.some(r=>r.offset<part.offset+r.line-first||r.offset>=part.end_offset-(last-r.line)||
+       r.line===first&&r.offset!==part.offset))
+    throw Error('日志片段与原始行号或字节区间不符。')
+  if(!old)return
+  if(n===old.number){
+    if(part.offset!==old.offset||part.previous_sha256!==old.previous_sha256||last<old.last_line||
+       (last===old.last_line?!same(part,old):part.end_offset<=old.end_offset||part.sha256===old.sha256))
+      throw Error('已读取的日志片段发生变化。')
+    return
+  }
+  const [left,right]=n>old.number?[old,part]:[part,old]
+  if(left.end_offset>right.offset||left.number+1===right.number&&left.last_line%500===0&&
+     (left.end_offset!==right.offset||left.sha256!==right.previous_sha256))
+    throw Error('相邻日志片段未连续。')
+}
+
 function checkNotices(record,start) {
   const {error_notices:notices,unlisted_errors:other,error_count:errors,total_lines:total,lines,first_error:first}=record
   // 早期分页服务只返回首错，保留原来的定位入口。
@@ -76,6 +102,7 @@ export function checkedLogPage(identity,record,wanted,previous) {
       throw Error('日志行号、级别或原文位置不一致。')
   }
   checkNotices(record,start)
+  checkedSegment(record,previous)
   return record
 }
 
@@ -122,6 +149,7 @@ const controls=canExport=>`<div data-log-tools hidden>
   </div>
   ${canExport?`<div class="ve-row" style="margin-top:8px">
     <span class="ve-sub ve-fill" data-log-export-note role="status"></span>
+    <button class="btn" type="button" data-log-part hidden>导出当前片段</button>
     <button class="btn" type="button" data-log-export>导出脱敏日志</button>
   </div>`:''}
 </div>`
@@ -197,6 +225,34 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
       }
     }
     const button=field('export'),note=field('export-note')
+    const partial=field('part')
+    partial.onclick=async()=>{
+      const token=serial,part=record?.segment_info
+      const current=()=>active(token)&&session.hasJobLogExport===true&&!tools.hidden&&log.closest?.('dialog')?.open!==false
+      if(!current()||!part||button.disabled||partial.disabled||partial.hidden)return
+      partial.disabled=button.disabled=true
+      try{
+        const rows=[]
+        for(let i=Math.ceil(part.first_line/size);i<=Math.ceil(part.last_line/size);i++){
+          note.textContent='正在核对片段 '+part.number+' · 第 '+i+' 页…'
+          const page=await request(path+'/log/pages/'+i)
+          if(!current())return
+          if(page.live||!same(part,page.segment_info)||record.page===i&&!same(record.lines,page.lines))throw Error()
+          for(const row of checkedLogPage(identity,page,i,record).lines){
+            if(row.line!==part.first_line+rows.length||row.text.length>2*2048+8||
+               /[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(row.text))throw Error()
+            rows.push(row.text)
+          }
+        }
+        if(rows.length!==part.last_line-part.first_line+1)throw Error()
+        view.download(rows.join('\n')+'\n','ccx-'+identity.run_id+'-lines-'+part.first_line+'-'+part.last_line+'.txt','text/plain;charset=utf-8')
+        note.textContent='已请求下载脱敏片段 '+part.number+' · 第 '+part.first_line+' – '+part.last_line+' 行。'
+      }catch{
+        if(current())note.textContent='无法核验当前片段，未导出。'
+      }finally{
+        if(token===serial)partial.disabled=button.disabled=false
+      }
+    }
     button.onclick=async()=>{
       const token=serial
       const current=()=>active(token)&&session.hasJobLogExport===true&&!tools.hidden&&log.closest?.('dialog')?.open!==false
@@ -254,7 +310,7 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
     const {page,pages,lines,first_error:first}=record
     const query=search.value.toLowerCase()
     const visible=lines.filter(row=>(!level.value||row.level===level.value)&&row.text.toLowerCase().includes(query))
-    field('page').textContent='第 '+page+' / '+pages+' 页 · 显示 '+visible.length+' 行'
+    field('page').textContent=(record.segment_info?'片段 '+record.segment_info.number+' · ':'')+'第 '+page+' / '+pages+' 页 · 显示 '+visible.length+' 行'
     field('prev').disabled=page===1
     field('next').disabled=field('latest').disabled=page===pages
     field('first').hidden=!first
@@ -283,6 +339,7 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
     tools.hidden=true
     if (canExport) {
       field('export').disabled=false
+      field('part').disabled=false
       field('export-note').textContent='导出全部页，保留遮蔽和截断提示。'
     }
     text.textContent='正在核对本次运行…'
@@ -294,6 +351,7 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
       if (found&&page.lines.find(row=>row.line===found.line)?.text!==found.value)
         throw Error('查找结果与归档页不匹配。')
       record=page
+      if(canExport)field('part').hidden=!page.segment_info||page.pages<=10
       resetFind(found)
       const {total_lines,error_count,warning_count,first_error:first}=record
       field('summary').textContent='ccx.log · 解析器 v1 · 共 '+total_lines+' 行 · 错误 '+error_count+' · 警告 '+warning_count+

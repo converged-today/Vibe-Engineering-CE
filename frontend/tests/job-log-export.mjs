@@ -110,3 +110,31 @@ test('关闭、切换工作区或票据、重新打开时拒绝迟到响应',asy
   assert.deepEqual(downloads,[])
   assert.equal(fields.export.disabled,false)
 })
+
+test('按原行范围导出当前脱敏片段，拒绝错页、串段和中途切换',async t=>{
+  const {state,fields,toggle,downloads,calls,view}=panel(t)
+  const segment_info={number:2,first_line:501,last_line:502,offset:10000,end_offset:10040,
+    sha256:'d'.repeat(64),previous_sha256:'e'.repeat(64)}
+  const page={...latest,total_lines:502,page:11,pages:11,segment_info,lines:[
+    {line:501,offset:10000,text:'〔已隐藏可能包含路径或凭据的行〕',level:'info'},
+    {line:502,offset:10020,text:'final',level:'info'},
+  ]}
+  state.page=page
+  await toggle(true)
+  assert.equal(fields.part.hidden,false)
+  for(const diff of [{page:10},{live:true},{lines:[{...page.lines[0],text:'unexpected'},page.lines[1]]},
+    {segment_info:{...segment_info,previous_sha256:'1'.repeat(64)}}]){
+    state.response={...page,...diff}
+    await fields.part.onclick()
+    assert.equal(downloads.length,0)
+  }
+  state.response=page
+  await fields.part.onclick()
+  assert.deepEqual(downloads,[['〔已隐藏可能包含路径或凭据的行〕\nfinal\n',
+    'ccx-'+ticket.run_id+'-lines-501-502.txt','text/plain;charset=utf-8']])
+  assert.ok(calls.slice(1).every(([url])=>url===path+'/log/pages/11'))
+  const pending=fields.part.onclick()
+  view.session.workspace='changed'
+  await pending
+  assert.equal(downloads.length,1)
+})

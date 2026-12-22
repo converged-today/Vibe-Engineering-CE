@@ -8,8 +8,8 @@ export async function fingerprint(bytes) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('')
 }
 
-async function exchange(workspace, path, body, method='POST') {
-  const headers = {'X-VE-Workspace':workspace}
+async function exchange(workspace, path, body, method='POST', extras={}) {
+  const headers = {...extras,'X-VE-Workspace':workspace}
   if (typeof body === 'string') headers['Content-Type'] = 'application/json'
   const response = await fetch(base+path, {
     cache:'no-store', headers, method:body ? method : 'GET', body,
@@ -32,12 +32,58 @@ export async function putBytes(workspace, bytes) {
   return {blob_sha256:hash}
 }
 
-export async function getBytes(workspace, hash) {
-  if (!digestPattern.test(hash)) throw Error('CAD 文件索引无效。')
-  const response = await exchange(workspace,'blobs/'+hash)
+function reference(hash) {
+  if (typeof hash!=='string'||!digestPattern.test(hash)) throw Error('CAD 文件索引无效。')
+  return 'blobs/'+hash
+}
+
+const blockSize=1024**2
+async function checkedChunks(workspace,hash,response) {
+  if (response.headers.get('X-VE-Blob-Manifest')!=='1') throw Error('文件分块清单无效。')
+  const plan=await response.json()
+  const {snapshot,size,chunk_size,chunk_sha256}=plan??{}
+  if(plan?.sha256!==hash||typeof snapshot!=='string'||!/^[a-f0-9]{32}$/.test(snapshot)||
+     !Number.isSafeInteger(size)||size<=0||size>256*blockSize||chunk_size!==blockSize||
+     !Array.isArray(chunk_sha256)||chunk_sha256.length!==Math.ceil(size/blockSize)||
+     !chunk_sha256.every(s=>typeof s==='string'&&digestPattern.test(s)))throw Error('文件分块清单与原件不符。')
+  async function read(index) {
+    if(!Number.isSafeInteger(index)||index<0||index>=chunk_sha256.length)throw Error('文件分块序号超出范围。')
+    const part=await exchange(workspace,reference(hash)+'/chunks/'+index,null,'GET',{'X-VE-Blob-Snapshot':snapshot})
+    const length=Math.min(blockSize,size-index*blockSize),expected=chunk_sha256[index]
+    if(part.headers.get('X-VE-Blob-Snapshot')!==snapshot||part.headers.get('X-VE-Blob-SHA256')!==hash||
+      part.headers.get('X-VE-Chunk-Index')!==String(index)||part.headers.get('X-VE-Chunk-SHA256')!==expected||
+      part.headers.get('Content-Length')!==String(length))throw Error('文件分块身份或长度不匹配。')
+    const bytes=await part.arrayBuffer()
+    if(bytes.byteLength!==length||await fingerprint(bytes)!==expected)throw Error('文件分块摘要不匹配，已停止打开。')
+    return bytes
+  }
+  return {size,count:chunk_sha256.length,read}
+}
+
+export async function blobChunks(workspace,hash) {
+  return checkedChunks(workspace,hash,await exchange(workspace,reference(hash)+'/chunks'))
+}
+
+async function readBlob(workspace,hash,verifyOnly=false) {
+  // 旧服务和小文件仍返回原字节。整件校验由服务端完成，恢复前只逐块复核，不在浏览器组装大件。
+  const response=await exchange(workspace,reference(hash),null,'GET',{'X-VE-Accept-Manifest':'1'})
+  if(response.headers.has('X-VE-Blob-Manifest')){
+    const chunks=await checkedChunks(workspace,hash,response)
+    const out=verifyOnly?null:new Uint8Array(chunks.size)
+    for(let i=0;i<chunks.count;i++){
+      const block=await chunks.read(i)
+      if(out)out.set(new Uint8Array(block),i*blockSize)
+    }
+    if(out&&await fingerprint(out)!==hash) throw Error('CAD 文件摘要不匹配，已停止打开。')
+    return out?.buffer
+  }
   const bytes = await response.arrayBuffer()
   if (await fingerprint(bytes) !== hash) throw Error('CAD 文件摘要不匹配，已停止打开。')
   return bytes
+}
+
+export function getBytes(workspace,hash) {
+  return readBlob(workspace,hash)
 }
 
 export async function getCAD(workspace, hash) {
@@ -66,7 +112,7 @@ async function resolveFiles(view, workspace, state, verify) {
       for (const item of Object.values(value)) objects.push(item)
     }
   }
-  if (verify) for (const hash of files) await getBytes(workspace,hash)
+  if (verify) for (const hash of files) await readBlob(workspace,hash,true)
   return files.size
 }
 
@@ -157,5 +203,8 @@ export async function openBackup(view, file) {
 }
 
 export async function verifyCheckpoint(view,source) {
-  await resolveFiles(view,view.session.workspace,source,true)
+  const {session}=view,{workspace,projectId}=session
+  await resolveFiles(view,workspace,source,true)
+  if(view.session!==session||session.workspace!==workspace||session.projectId!==projectId)
+    throw Error('工程已切换，请重新核对保存点。')
 }

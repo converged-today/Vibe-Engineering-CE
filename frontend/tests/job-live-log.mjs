@@ -189,3 +189,42 @@ test('请求未结束不堆积轮询。折叠重开、断线及切换运行后�
     object[key]=old
   }
 })
+
+test('跨段须衔接已封存摘要和偏移，片段内完整行与原边界一致',()=>{
+  const first=sample(500),next=sample(501)
+  first.segment_info={number:1,first_line:1,last_line:500,offset:0,end_offset:25000,
+    sha256:first.log_sha256,previous_sha256:null}
+  next.segment_info={number:2,first_line:501,last_line:501,offset:25000,end_offset:25050,
+    sha256:'a'.repeat(64),previous_sha256:first.log_sha256}
+  checkedLivePage(run,first,'latest')
+  checkedLivePage(run,next,'latest',first)
+  for(const bad of [{number:3},{offset:24999},{last_line:502},{end_offset:25000},
+    {previous_sha256:'a'.repeat(64)},{sha256:'x'}]){
+    assert.throws(()=>checkedLivePage(run,{...next,segment_info:{...next.segment_info,...bad}},'latest',first))
+  }
+  const altered={...next,segment_info:{...next.segment_info,sha256:'b'.repeat(64)}}
+  assert.throws(()=>checkedLivePage(run,altered,'latest',next))
+  assert.throws(()=>checkedLivePage(run,sample(501),'latest',first))
+})
+
+test('断线期间跨过整段，按第一个未读行续读，不跳行、不重复展示旧页',async t=>{
+  const {toggle,suspend,poll,fields,state,text}=panel(t)
+  state.total=498
+  await toggle(true)
+  suspend()
+  state.total=1003
+  await poll()
+  assert.equal(fields.resume.hidden,false)
+  assert.match(fields.resume.textContent,/499/)
+  assert.match(text.textContent,/line 498/)
+  const received=[]
+  for(let i=0;i<12;i++){
+    await fields.resume.onclick()
+    received.push(...text.children.map(e=>e.dataset.logLine))
+    await poll()
+  }
+  assert.deepEqual(received,Array.from({length:505},(_,i)=>499+i))
+  assert.equal(fields.resume.hidden,true)
+  assert.equal(fields.notices.children.length,1)
+  assert.match(fields.notices.textContent,/2 次/)
+})

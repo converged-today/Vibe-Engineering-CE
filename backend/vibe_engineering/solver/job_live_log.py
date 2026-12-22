@@ -74,8 +74,19 @@ class LiveLog:
         self._index = _Index()
         self._seen = 0
         self._digest = sha256(b"").digest()
+        self._invalidated = False
 
     def _snapshot(self) -> bytes:
+        if self._invalidated:
+            raise ValueError
+        try:
+            return self._read_original()
+        except (ValueError, FileNotFoundError):
+            # 已观测到换件、断档、截断或前缀改写后，即使同名文件恢复也不能接回原运行。
+            self._invalidated = True
+            raise
+
+    def _read_original(self) -> bytes:
         # 使用独立读句柄，允许快照之后继续追加，不接收外部替换的同名文件。
         info = r05.check_path(self.path)
         if (
@@ -87,9 +98,11 @@ class LiveLog:
             if not os.path.samestat(info, os.fstat(stream.fileno())):
                 raise ValueError
             raw = stream.read(info.st_size)
+        current = r05.check_path(self.path)
         if (
             len(raw) != info.st_size
-            or not os.path.samestat(info, r05.check_path(self.path))
+            or not os.path.samestat(info, current)
+            or not info.st_size <= current.st_size <= self.limit
             or sha256(memoryview(raw)[: self._seen]).digest() != self._digest
         ):
             raise ValueError

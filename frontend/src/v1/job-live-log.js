@@ -1,5 +1,5 @@
 // 第 05、09 章 AC-042。实时日志只展示当前受管进程已写完的行，不参与终态或结果判定。
-import {checkedLogPage} from './job-log.js'
+import {checkedLogPage,checkedSegment} from './job-log.js'
 import {same} from './mechanics-state.js'
 
 const size=50
@@ -73,6 +73,8 @@ export function checkedLivePage(identity,record,wanted,head,visible) {
         record.log_sha256!=='e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
       throw Error('空日志的页码或统计信息不一致。')
   } else checkedLogPage(identity,record,wanted)
+  if (head?.segment_info)checkedSegment(record,head)
+  if (visible?.segment_info&&visible!==head)checkedSegment(record,visible)
   checkRecent(record)
   if (head&&!consistent(head,record)||visible&&visible!==head&&!consistent(visible,record))
     throw Error('实时日志已回退或已读取的内容发生变化。')
@@ -96,6 +98,7 @@ const controls=`<p class="ve-sub" data-log-state role="status"></p>
   </div>
   <div class="ve-row" style="margin-top:8px">
     <span data-log-page class="ve-sub ve-fill"></span>
+    <button type="button" class="btn" data-log-resume hidden>续读新增</button>
     <button type="button" class="btn" data-log-prev>上一页</button>
     <button type="button" class="btn" data-log-next>下一页</button>
   </div>
@@ -109,6 +112,8 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
   const field=name=>log.querySelector('[data-log-'+name+']')
   const search=field('search'),level=field('level'),pause=field('pause'),range=field('window'),text=log.querySelector('pre')
   let head,visible,following=true,pending=false,offline=false,serial=0,shown=0
+  let through=0,skip=0
+  const resume=field('resume')
   const active=()=>!offline&&log.open&&log.isConnected&&target.dataset.id===identity.job_id&&
     session===view.session&&session.hasJobLiveLogs&&session.workspace===workspace
   function notices() {
@@ -150,6 +155,8 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
     field('summary').textContent='ccx.log · 求解中 · 解析器 v1 · 共 '+head.total_lines+' 行 · 错误 '+head.error_count+
       ' · 警告 '+head.warning_count+' · 采集时间 '+new Date(head.observed_at).toLocaleTimeString()
     pause.textContent=following?'暂停滚动':'跟随末尾'
+    resume.hidden=following||through>=head.total_lines
+    resume.textContent='续读新增 · 第 '+(through+1)+' 行'
     field('page').textContent=visible.page?'片段 '+visible.segment+' · 第 '+visible.page+' / '+head.pages+' 页 · 显示 '+shown+' 行':'等待首行'
     field('prev').disabled=visible.page<=1
     field('next').disabled=!visible.page||visible.page>=head.pages
@@ -157,7 +164,7 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
   function render(jump=0) {
     if (!visible)return
     const query=search.value.toLowerCase()
-    const lines=visible.lines.filter(row=>(!level.value||level.value===row.level)&&row.text.toLowerCase().includes(query))
+    const lines=visible.lines.filter(row=>row.line>skip&&(!level.value||level.value===row.level)&&row.text.toLowerCase().includes(query))
     shown=lines.length
     text.textContent=lines.length?'':visible.page?'本页没有匹配行。':'等待完整日志行…'
     let hit
@@ -178,7 +185,7 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
     text.scrollTop=following?text.scrollHeight:0
     hit?.scrollIntoView({block:'nearest'})
   }
-  async function load(wanted,jump=0) {
+  async function load(wanted,jump=0,continuation=false,tail=false) {
     if (!active())return
     const token=++serial
     pending=true
@@ -188,12 +195,19 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
       const raw=await request(path+'/log/live/'+identity.run_id+'/'+wanted)
       if (!active()||serial!==token)return
       const record=checkedLivePage(identity,raw,wanted,head,visible)
+      // 断线或一次跨过多页时，不能只用最新 50 行覆盖尚未展示的中间行。
+      if(following&&!tail&&through&&record.lines[0]?.line>through+1)following=false
+      if(continuation&&!record.lines.some(row=>row.line===through+1))throw Error('续读行号不连续。')
       const update=!head||!equal(record,head,['error_notices','unlisted_errors','recent_errors'])
       head=record
       field('tools').hidden=false
       if (update)notices()
       if (!visible||following||wanted!=='latest') {
-        const changed=!visible||!same(visible.lines,record.lines)
+        const changed=!visible||!same(visible.lines,record.lines)||skip
+        skip=continuation?through:0
+        if(continuation)level.value=search.value=''
+        if(following||continuation||record.lines[0]?.line<=through+1)
+          through=Math.max(through,record.lines.at(-1)?.line||0)
         visible=record
         if (changed||jump||wanted!=='latest')render(jump)
       }
@@ -209,12 +223,15 @@ export function mountLiveLog({view,target,identity,log,path,request}) {
   level.onchange=search.oninput=()=>{if (active()&&visible){render();status()}}
   field('prev').onclick=()=>load(visible.page-1)
   field('next').onclick=()=>load(visible.page+1)
+  resume.onclick=()=>{
+    if(!resume.hidden)return load(Math.ceil((through+1)/size),through+1,true)
+  }
   pause.onclick=()=>{
     following=!following
     status()
     if (following) {
       text.scrollTop=text.scrollHeight
-      return load('latest')
+      return load('latest',0,false,true)
     }
   }
   log.ontoggle=()=>{

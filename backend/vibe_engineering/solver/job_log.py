@@ -66,6 +66,16 @@ class ErrorNotice(FirstError):
     last_offset: int
 
 
+class Segment(BaseModel):
+    number: int
+    first_line: int
+    last_line: int
+    offset: int
+    end_offset: int
+    sha256: str
+    previous_sha256: str | None
+
+
 class Page(BaseModel):
     job_id: str
     ticket_id: str
@@ -84,6 +94,7 @@ class Page(BaseModel):
     unlisted_errors: int
     error_count: int
     warning_count: int
+    segment_info: Segment | None = None
 
 
 def _display(raw: bytes) -> str:
@@ -181,6 +192,30 @@ class Index:
                 self.warnings += 1
             self.offset += len(row)
 
+    def segment(self, data: bytes, number: int) -> Segment:
+        # 半开字节区间覆盖完整行（含 CR/LF）。封段后前缀由 LiveLog 或归档摘要保证。
+        start = self.segments[number][0]
+        end = (
+            self.segments[number + 1][0]
+            if number + 1 < len(self.segments)
+            else self.offset
+        )
+        length = PAGE_SIZE * PAGES_PER_SEGMENT
+        raw = memoryview(data)
+        return Segment(
+            number=number + 1,
+            first_line=number * length + 1,
+            last_line=min((number + 1) * length, self.total),
+            offset=start,
+            end_offset=end,
+            sha256=sha256(raw[start:end]).hexdigest(),
+            previous_sha256=sha256(
+                raw[self.segments[number - 1][0] : start]
+            ).hexdigest()
+            if number
+            else None,
+        )
+
     def page(
         self,
         ticket: Identity,
@@ -221,6 +256,9 @@ class Index:
             lines=lines,
             error_count=self.errors,
             warning_count=self.warnings,
+            segment_info=self.segment(data, (index - 1) // PAGES_PER_SEGMENT)
+            if index
+            else None,
             first_error=first,
             error_notices=[item.model_copy() for item in self.notices.values()],
             unlisted_errors=self.unlisted,

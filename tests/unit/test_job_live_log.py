@@ -210,6 +210,66 @@ def test_live_reads_recheck_run_and_both_input_copies(running: _Run) -> None:
     r.process.child.send_signal.assert_not_called()
 
 
+@pytest.mark.parametrize("running", ["model", "r05"], indirect=True)
+def test_reconnect_across_sealed_segments_preserves_bytes_and_archive(
+    running: _Run,
+) -> None:
+    r = running
+    log = r.process.input.parent / "ccx.log"
+    first = INITIAL + "工况\r\n".encode() * 498 + ERROR
+    second = ERROR * 19 + b"\n" * 481
+    secret = b"Token=hidden\n"
+    _append(log, first[len(INITIAL) :] + second[:4])
+    seal = _page(r, first)["segment_info"]
+    assert seal == {
+        "number": 1,
+        "first_line": 1,
+        "last_line": 500,
+        "offset": 0,
+        "end_offset": len(first),
+        "sha256": sha256(first).hexdigest(),
+        "previous_sha256": None,
+    }
+    # 两次读取之间跨过完整中间段和未写完的敏感行。
+    _append(log, second[4:] + secret[:-1])
+    middle = _page(r, first + second)
+    assert middle["segment_info"]["previous_sha256"] == seal["sha256"]
+    assert middle["segment_info"]["sha256"] == sha256(second).hexdigest()
+    assert middle["error_count"] == 20 and len(middle["error_notices"]) == 1
+    _append(log, b"\n")
+    raw = first + second + secret
+    latest = _page(r, raw)
+    assert latest["lines"][0]["line"] == 1001
+    assert "hidden" not in str(latest)
+    assert latest["segment_info"]["offset"] == len(first) + len(second)
+    assert latest["segment_info"]["previous_sha256"] == sha256(second).hexdigest()
+    assert _page(r, raw, "10")["segment_info"] == seal
+    assert _page(r, raw, "11")["segment_info"] == middle["segment_info"]
+    assert _page(r, raw) == latest
+    assert r.finish(17)["status"] == "failed"
+    assert (
+        r.http.get(r.path + "/log/pages/latest").json()["segment_info"]
+        == latest["segment_info"]
+    )
+    assert r.http.get(r.path + "/log/pages/1").json()["segment_info"] == seal
+    assert log.read_bytes() == raw
+
+
+@pytest.mark.parametrize("running", ["model"], indirect=True)
+def test_truncation_then_recreating_identical_prefix_is_not_managed_rotation(
+    running: _Run,
+) -> None:
+    r = running
+    log = r.process.input.parent / "ccx.log"
+    _page(r, INITIAL)
+    log.write_bytes(b"")
+    assert r.http.get(_url(r)).status_code == 409
+    log.write_bytes(INITIAL + ERROR)
+    assert r.http.get(_url(r)).status_code == 409
+    assert not r.finish(17).get("log_sha256")
+    assert r.http.get(r.path + "/log/pages/latest").status_code == 409
+
+
 @pytest.mark.parametrize("damage", ["replace", "rewrite", "truncate"])
 def test_untrusted_log_replacement_or_collected_prefix_is_rejected(
     running: _Run, damage: str
