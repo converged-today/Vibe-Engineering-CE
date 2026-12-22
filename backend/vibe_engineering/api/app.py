@@ -215,6 +215,15 @@ def create_app(
                 "; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob: data:"
                 "; script-src 'self' 'wasm-unsafe-eval'"
             )
+            if path in {"/", "/index.html"}:
+                # 沙箱内的 V2.7 只读手册继承父页策略。仅放行固定的四段脚本与入口。
+                policy += (
+                    " 'sha256-PhBSqd3zv+81AOTJqwLajPFVGPS7pbtVapKbdfoHHjA='"
+                    " 'sha256-E5lJCfj4RYAHgp7svE1z0XBi6/v2vdbFHm6pMu19IRU='"
+                    " 'sha256-a8635ZhcQivhvrTvB9mHyIo6ERp1KhqRDZnY/+TGcpw='"
+                    " 'sha256-qbmlutrFWkMMhT2rWSz1a+UlFUaGqIxL1bF8+Ghc67Q='"
+                    " 'sha256-+LI/Q0SUqRkUZQ0zF/ClpWj/NJ6xZTOswPu+CC+uVKc='"
+                )
             if personal_kit:
                 # V1 SolidCraft 0.64.0 在 srcdoc 中启动固定的 moduleSource。
                 policy += " 'sha256-Bi543RqmiUo7jhP+lea0Ni4GwCjhwRjbZ1Z2tqMIa9I='"

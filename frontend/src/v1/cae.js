@@ -3547,8 +3547,8 @@ VE.cae=(el,id,snapshot=false)=>{
   VE.modal('V2.7 参考资料 · 独立查阅','<div class="ce-reference"><div class="ce-row">'+tap('back','返回原分析','arrow-left','btn')+'<small>只读资料与本地八孔练习不改工程。参考目录中的其他物理场未开放计算。</small></div><iframe allow="focus-without-user-activation *" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox" title="参数手册、案例实查和独立八孔练习"></iframe></div>',dlg=>{
    dlg.querySelector('[data-ce=back]').onclick=()=>VE.close()
    const frame=dlg.querySelector('iframe')
-   const script='<script>window.present25('+JSON.stringify(mode)+','+JSON.stringify(subject)+')<'+'/script>'
-   const show=source=>{if(frame.isConnected)frame.srcdoc=source.replace('</body>',script+'</body>')}
+   const script='<script data-mode="'+VE.esc(mode)+'" data-subject="'+VE.esc(subject)+'">window.present25(document.currentScript.dataset.mode,document.currentScript.dataset.subject)<'+'/script>'
+   const show=source=>{if(frame.isConnected)frame.srcdoc=source.replace('</body>',()=>script+'</body>')}
    if(typeof handbook27==='string')return show(new TextDecoder().decode(Uint8Array.from(atob(handbook27),x=>x.charCodeAt(0))))
    // 生产包按需读取本机手册，核对字节后仍只在原有沙箱中显示。
    fetch(handbook27.url,{mode:'same-origin',integrity:handbook27.integrity})

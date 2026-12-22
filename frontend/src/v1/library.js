@@ -100,8 +100,12 @@ function reading(r){
 }
 function sameCase(r,n,c){
  const input=r.input||{},owner=n.input||n.parent
+ // 内置整机视图的渲染标识为 drive。只在原分析、对象、工况及几何版本均可核对时识别。
+ const engineView=input.geometry?.pid==='drive'&&owner==='engine'&&n.id==='engmode'&&
+  V.sys?.()==='ice'&&V.isExample()&&input.object===owner&&input.analysisId===n.id&&
+  input.caseId===c.id&&input.geometry.revision===r.rev
  return eligible(r)&&r.node===n.id&&(!r.systemId||r.systemId===V.sys?.())&&(!input.systemId||input.systemId===V.sys?.())&&
-  (!input.object||input.object===owner)&&(!input.geometry?.pid||input.geometry.pid===owner)&&
+  (!input.object||input.object===owner)&&(!input.geometry?.pid||input.geometry.pid===owner||engineView)&&
   (!input.analysisId||input.analysisId===n.id)&&(!input.kind||input.kind===n.kind)&&
   (r.caseId??input.caseId??(conditions(n).length===1?c.id:null))===c.id&&(!input.caseId||input.caseId===c.id)
 }

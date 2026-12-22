@@ -184,3 +184,24 @@ test('缺阶、工况换版、服务误返首阶和错误候选均不得替代�
   assert.equal(report.evidence.runs.length,0)
  }
 })
+
+test('AC-055 整机视图 drive 仅在内置 ice 的原几何、对象和工况下识别',t=>{
+ const {s,n,metric,first}=project()
+ t.mock.method(V,'isExample',()=>true)
+ s.system='ice'
+ Object.assign(n,{id:'engmode',input:'engine',parent:'engine'})
+ metric.sources=[{...metric.sources[0],key:n.id,owner:'engine'}]
+ first.node=n.id
+ Object.assign(first.input,{analysisId:n.id,object:'engine',geometry:{pid:'drive',revision:first.rev}})
+ const status=()=>V.evaluateMetric(metric).status
+ assert.equal(status(),'达标')
+ for(const [object,key,next] of [[first.input.geometry,'pid','block'],[first.input.geometry,'revision','V8'],
+    [first.input,'object',''],[first.input,'analysisId',''],[first.input,'caseId','four'],[s,'system','user']]){
+   const prior=object[key]
+   object[key]=next
+   assert.equal(status(),'待验证')
+   object[key]=prior
+ }
+ V.isExample.mock.mockImplementation(()=>false)
+ assert.equal(status(),'待验证')
+})

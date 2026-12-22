@@ -228,6 +228,10 @@ if __name__ == "__main__":
         "v1-session",
         "v1-panes",
         "v1-recovery",
+        "v1-handbook",
+        "v1-solver-review",
+        "v1-assembly-positions",
+        "v1-analysis-external-mock",
     ]
     if KIT.is_dir():
         scripts.append("v1-portable")
