@@ -34,6 +34,37 @@ FIELDS = ("ticket_id", "request_id", "input_sha256", "run_id")
 type Data = dict[str, Any]
 
 
+@pytest.fixture
+def mac_system_tmp(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_run, "gettempdir", lambda: "/tmp")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS 系统临时目录")
+@pytest.mark.usefixtures("mac_system_tmp")
+@pytest.mark.parametrize("running", ["contact", "statics"], indirect=True)
+def test_mac_default_temp_preserves_managed_run(running: "_Run") -> None:
+    run = running.process.input.parent
+    assert run.parent.parent == Path("/private/tmp")
+    assert running.read()["status"] == "running"
+    assert running.finish(17)["status"] == "failed"
+    assert not run.parent.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="符号链接目录")
+def test_custom_temporary_link_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "自定义 目录"
+    root.mkdir()
+    link = tmp_path / "tmp"
+    link.symlink_to(root, target_is_directory=True)
+    monkeypatch.setattr(model_run, "gettempdir", lambda: str(link))
+    with pytest.raises(OSError, match="作业路径异常"):
+        model_run.temporary_root()
+    monkeypatch.setattr(model_run, "gettempdir", lambda: str(root))
+    assert model_run.temporary_root() == root and not list(root.iterdir())
+
+
 class _Process:
     def __init__(self) -> None:
         self.release = Event()

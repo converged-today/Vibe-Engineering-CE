@@ -521,7 +521,9 @@ class ContactQueue:
                 ticket.message = "正在核对冻结接触输入与求解程序。"
                 persist()
                 run.mkdir()
-                with TemporaryDirectory(prefix="ve-cc-") as temp:
+                with TemporaryDirectory(
+                    prefix="ve-cc-", dir=model_run.temporary_root()
+                ) as temp:
                     try:
                         ticket.exit_code = model_run.solve(
                             self.solver, Path(temp), deck, control

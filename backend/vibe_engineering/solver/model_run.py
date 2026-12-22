@@ -3,10 +3,12 @@
 import math
 import os
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from tempfile import gettempdir
 
 from . import job_stop, model_frd, r05
 from .model_input import Deck, Vector
@@ -17,6 +19,17 @@ TIMEOUT = 180
 _vector = model_frd.vector
 _check_mesh = model_frd.check_mesh
 _fields = model_frd.displacement_fields
+
+
+def temporary_root() -> Path:
+    """仅识别 macOS 缺少 TMPDIR 时回退的系统别名，不解析任意链接。"""
+    root = Path(gettempdir())
+    if sys.platform == "darwin" and root == Path("/tmp"):
+        physical = Path("/private/tmp")
+        if root.samefile(physical):
+            root = physical
+    r05.check_path(root, directory=True)
+    return root
 
 
 def solve(
