@@ -16,7 +16,7 @@ async function panel(){
   let dialog
   const calls=[],toast=[],result={text:'请人工复核。',reference:{
     node_id:'mode',case_id:'first',rev:'V2',revision:3,evidence:'e'.repeat(64),mesh_digest:'f'.repeat(64)
-  },proposal:{node_id:'mode',case_id:'first',token:'transient',evidence:'proof',before:6,after:8,mesh:'M5'}}
+  },proposal:{node_id:'mode',case_id:'first',token:crypto.randomUUID(),evidence:'proof',before:6,after:8,mesh:'M5'}}
   const v={s,node:id=>s.nodes.find(row=>row.id===id),session:{flush:async()=>true},
     actions:{},button:(k,label)=>k+' '+label,esc:String,active:()=>({k:'flow'}),save(){},toast:t=>toast.push(t),
     assist:{available:()=>true,scope:()=>'scope',async request(op,body){
