@@ -179,6 +179,7 @@ export async function openSession(view) {
     get projectId() { return journal.projectId },
     get eventCursor() { return journal.cursor },
     refreshEvents: journal.refresh,
+    readEvents: journal.readEvents,
     async flush() {
       if (!queue(view.db(), true)) return false
       return await writing ?? !failure

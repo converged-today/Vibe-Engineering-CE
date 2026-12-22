@@ -251,3 +251,27 @@ test('不能跨票据拼接，不完整的提取、缺失输出、浮点异常�
     assert.equal(value().run,null)
   }
 })
+
+test('AC-052、055 全模型 Mises 独立于最大位移，旧版及来源有误时不回填',async()=>{
+  const f=fixture()
+  f.n.externalBinding.stress=true
+  const run=await f.submit()
+  run.stress={max_mises:211.25,node_id:24,element_ids:[22,30],normalized_node_id:9,normalized_element_ids:[1,2],
+    region:'all_nodes',averaging:'ccx_nodal_components',components:[211.25,0,0,0,0,0],source:'mod.frd',frd_sha256:run.outputs_sha256['mod.frd']}
+  const stress=()=>caseEvidence(f.view,f.n,'eight',undefined,'mises')
+  await f.review()
+  assert.equal(stress().value,211.25)
+  assert.equal(stress().unit,'MPa')
+  assert.equal(f.value().value,0.04)
+  assert.equal(f.value().unit,'mm')
+  const original=structuredClone(run.stress)
+  for(const patch of [{region:'surface'},{averaging:'other'},{frd_sha256:'0'.repeat(64)},{node_id:0},{components:[5,0,0,0,0,0]}]){
+    run.stress={...original,...patch}
+    assert.equal((await f.review()).items.length,0)
+    assert.equal(stress().value,null)
+  }
+  const old=fixture()
+  await old.submit()
+  await old.review()
+  assert.equal(caseEvidence(old.view,old.n,'eight',undefined,'mises').value,null)
+})

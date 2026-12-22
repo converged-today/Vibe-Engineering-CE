@@ -1,3 +1,5 @@
+import {positions,commitPosition} from './assembly-positions.js'
+
 (function(){
 'use strict'
 // V is a fixed design. T is a mutable workspace rooted at V. A snapshot ID, never a T label, identifies geometry for jobs.
@@ -420,5 +422,6 @@ function reset(){
  })
 }
 V.vt={init,current,part,owner,entry,labels,list,adoptedMass,results,snapshot,records,selected,rows,project,remember,jobTarget,flush,ensureTrial,changed,checkpoint,select,create,promote,continueFrom,reset,next,
+ positions:id=>positions(V,N(id)),savePosition:(plan,options)=>serialize(()=>commitPosition(V,plan,options)),
  jobMatches:j=>matching(j),runMatches:r=>matching(r)}
 })();

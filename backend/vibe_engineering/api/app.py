@@ -17,6 +17,8 @@ from vibe_engineering.api.analysis_bench import router as analysis_bench_router
 from vibe_engineering.api.analysis_trials import trials_router
 from vibe_engineering.api.assistant import assistant_router
 from vibe_engineering.api.capabilities import Capabilities, capabilities
+from vibe_engineering.api.cleanup import cleanup_router
+from vibe_engineering.api.document_pdf import document_router
 from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
 from vibe_engineering.api.personal import personal_router
@@ -81,6 +83,8 @@ def create_app(
     app.include_router(personal_router(workspace))
     app.include_router(analysis_bench_router)
     app.include_router(trials_router(workspace))
+    app.include_router(document_router(workspace))
+    app.include_router(cleanup_router(workspace))
     agent_root = (
         agent_home or Path.home() / ".vibe-engineering" / "assistants" / project
     ).resolve()

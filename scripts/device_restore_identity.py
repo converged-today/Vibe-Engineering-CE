@@ -1,6 +1,6 @@
 """仅本机 Windows 固件和安装摘要。不接收用户输入的机器号，不查询网络。"""
 
-import os
+import sys
 from hashlib import sha256
 from uuid import UUID
 
@@ -29,7 +29,7 @@ def _firmware_uuid(raw: bytes) -> UUID | None:
 
 
 def _hardware() -> UUID | None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
 
         read = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemFirmwareTable
@@ -45,7 +45,7 @@ def _hardware() -> UUID | None:
 
 
 def _installation() -> UUID | None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         import winreg
 
         with winreg.OpenKey(

@@ -63,6 +63,23 @@ class Receipt(BaseModel):
     event_seq: int | None
 
 
+class DomainChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal[
+        "design.promoted", "assembly.adopted", "result.accepted", "report.locked"
+    ]
+    system_id: str
+    object_id: str
+    reference_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    from_revision: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    to_revision: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    position: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    origin: Literal["demo", "external"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+    source_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
 class SavedEvent(BaseModel):
     model_config = ConfigDict(strict=True)
     seq: int
@@ -76,6 +93,7 @@ class SavedEvent(BaseModel):
     object_changes: list[ObjectChange] = Field(default_factory=list)
     relation_changes: list[RelationChange] = Field(default_factory=list)
     movements: list[Movement] = Field(default_factory=list)
+    domain_changes: list[DomainChange] = Field(default_factory=list)
 
 
 class EventPage(BaseModel):

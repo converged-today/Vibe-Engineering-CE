@@ -11,6 +11,7 @@ from typing import Any
 from zipfile import ZipFile
 
 from device_restore_cover import inspect_cover, replay_source
+from device_restore_documents import check_attachment, inspect_documents
 from device_restore_external import inspect_external
 from device_restore_mesh import inspect_versions
 from device_restore_parametric import Parametric
@@ -157,6 +158,9 @@ def _acyclic(links: dict[str, str]) -> None:
 
 
 def _content(data: bytes, role: str) -> None:
+    if role.startswith("attachment:"):
+        check_attachment(data, role.removeprefix("attachment:"))
+        return
     if role == "preview":
         mime, _, payload = data.partition(b";base64,")
         signatures = {
@@ -201,13 +205,16 @@ def _references(
     *,
     native: bool = False,
     roles: dict[int, str] | None = None,
+    report_refs: set[int] | None = None,
 ) -> Iterator[tuple[str, str]]:
     require(depth <= 60, "备份层级过深。")
     if isinstance(value, float):
         require(math.isfinite(value))
     elif isinstance(value, list):
         for item in value:
-            yield from _references(item, depth + 1, native=native, roles=roles)
+            yield from _references(
+                item, depth + 1, native=native, roles=roles, report_refs=report_refs
+            )
     elif isinstance(value, dict):
         if roles and id(value) in roles:
             yield checked_digest(value["blob_sha256"]), roles[id(value)]
@@ -234,7 +241,10 @@ def _references(
             ):
                 raise Invalid("存在外部链接的原生文档。")
             if not native and key in _REF and item is not None:
-                # 工程需求的手工来源编号同样叫 ref，不是 CAD 引用。
+                # 固定报告和手工来源编号也叫 ref，只在已登记的位置接受纯文本。
+                if key == "ref" and report_refs and id(value) in report_refs:
+                    require(isinstance(item, str))
+                    continue
                 if (
                     key == "ref"
                     and isinstance(item, str)
@@ -250,7 +260,9 @@ def _references(
                     require(item.keys() == {"blob_sha256"}, "CAD 文件来源不明。")
                     yield checked_digest(item["blob_sha256"]), role
             else:
-                yield from _references(item, depth + 1, native=native, roles=roles)
+                yield from _references(
+                    item, depth + 1, native=native, roles=roles, report_refs=report_refs
+                )
 
 
 def _designs(s: Row, nodes: dict[str, Row]) -> dict[str, tuple[str, str]]:
@@ -336,6 +348,7 @@ def _system(
     roles: dict[int, str],
     parametric: Parametric,
     archive: ZipFile,
+    report_refs: set[int],
 ) -> None:
     require(s.keys() <= _SYSTEM_KEYS, "存在未知工作台字段，请用同版 CE 导出。")
     nodes = _index(s["nodes"])
@@ -433,10 +446,11 @@ def _system(
     for name in ("docs", "req"):
         for key, item in s.get("lib", {}).get(name, {}).items():
             require(nodes[key]["type"] == ("doc" if name == "docs" else "req"))
-            require(
-                item.get("kind") != "external",
-                "本工具只恢复自包含工程，请先处理外链资料。",
-            )
+            if name == "req":
+                require(
+                    item.get("kind") != "external",
+                    "本工具只恢复自包含工程，请先处理外链资料。",
+                )
             if item.get("parent"):
                 require(item["parent"] in nodes)
             if name == "req":
@@ -446,6 +460,7 @@ def _system(
                             require(source["key"] in nodes)
                             if source.get("caseId"):
                                 require(source["caseId"] in cases[source["key"]])
+    inspect_documents(s.get("lib", {}).get("docs", {}), archive, roles, report_refs)
     designs = _designs(s, nodes)
     runs = _index(s["runs"] + s.get("frozen", []))
     _acyclic({k: r.get("sourceRun", "") for k, r in runs.items()})
@@ -509,7 +524,15 @@ def _system(
         snapshots=len(snapshots),
     )
     for snapshot in snapshots.values():
-        _system(snapshot["data"], totals, step_records, roles, parametric, archive)
+        _system(
+            snapshot["data"],
+            totals,
+            step_records,
+            roles,
+            parametric,
+            archive,
+            report_refs,
+        )
 
 
 def inspect_state(state: Row, archive: ZipFile) -> Row:
@@ -517,10 +540,19 @@ def inspect_state(state: Row, archive: ZipFile) -> Row:
     totals: Counter[str] = Counter()
     step_records: list[Row] = []
     roles: dict[int, str] = {}
-    _system(state, totals, step_records, roles, Parametric(archive, roles), archive)
+    report_refs: set[int] = set()
+    _system(
+        state,
+        totals,
+        step_records,
+        roles,
+        Parametric(archive, roles),
+        archive,
+        report_refs,
+    )
     roles.update(inspect_versions(step_records, archive))
     inspect_external(state, archive, roles)
-    counts = Counter(_references(state, roles=roles))
+    counts = Counter(_references(state, roles=roles, report_refs=report_refs))
     files = {}
     for (digest, role), count in sorted(counts.items()):
         require(digest not in files, "同一文件被当作两种不同格式使用。")
@@ -528,8 +560,12 @@ def inspect_state(state: Row, archive: ZipFile) -> Row:
         require(sha256(data).hexdigest() == digest)
         if role not in ("step", "mesh", "topology"):
             _content(data, role)
-        files[digest] = {"role": role, "bytes": len(data), "references": count}
-    require(files, "请选择含 CAD 文件的单系统 ZIP。")
+        files[digest] = {
+            "role": role.split(":")[0],
+            "bytes": len(data),
+            "references": count,
+        }
+    require(files, "请选择含 CAD 文件或受管附件的单系统 ZIP。")
     return {
         "state_sha256": sha256(archive.read("state.json")).hexdigest(),
         "counts": dict(totals),

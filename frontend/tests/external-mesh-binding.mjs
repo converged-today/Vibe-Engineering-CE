@@ -144,3 +144,12 @@ test('冻结回执须匹配模型名称、原文摘要、网格、分析类型�
       assert.throws(()=>verifyExternalModel(deck,mesh,spec,{...model,...patch}),/冻结模型/)
   }
 })
+
+test('AC-052 仅显式请求节点应力的静力模型加入输出卡，保留旧输入',async()=>{
+  const {solve,modes}=setup()
+  const legacy=await solve({}),stress=await solve({stress:true})
+  assert.equal(stress.content,legacy.content.replace('*END STEP','*EL FILE\nS\n*END STEP'))
+  assert.notEqual(stress.input,legacy.input)
+  await assert.rejects(solve({stress:'true'}),/应力输出/)
+  await assert.rejects(modes({stress:true}),/应力输出/)
+})

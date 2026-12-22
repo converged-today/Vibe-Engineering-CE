@@ -1,3 +1,5 @@
+import {openPositions} from './position-panel.js'
+
 (function(){
 'use strict'
 const V=window.VE,T=V.vt,{esc:E,button:B,ico:I,node:N}=V,S=()=>V.s
@@ -22,7 +24,7 @@ function pick(id){
  V.modal(N(id).name+' · 切换设计',`<div class="vt-context"><span>当前查看 <b>${E(d.label)}</b></span>${N(id).standalone?'':'<span>装配采用 '+E(p.adopted)+'</span>'}</div><div class="vt-options">${list.filter(x=>!x.trial).map(v=>{
   const trials=list.filter(t=>t.base===v.key&&t.trial)
   return `<div class="vt-base">${item(v)}${trials.length?`<details ${d.base===v.key?'open':''}><summary>${E(v.key)} 下的 ${trials.length} 个试验方案</summary>${trials.map(item).join('')}</details>`:''}</div>`
- }).join('')}</div><div class="vt-bar">${c('vtNew:'+id,'新建方案','plus','btn primary')}${c('vtHistory:'+id,'历史','history')}${c('vtCompare:'+id,'方案对比','columns-2')}${d.trial?c('vtPromote:'+id,'生成 '+E(T.next(id)),'arrow-up'):d.key!==p.adopted&&!N(id).standalone?c('vtAdopt:'+id,'装配采用','link'):''}</div>`,null,520)
+ }).join('')}</div><div class="vt-bar">${c('vtNew:'+id,'新建方案','plus','btn primary')}${c('vtHistory:'+id,'历史','history')}${c('vtCompare:'+id,'方案对比','columns-2')}${d.trial?c('vtPromote:'+id,'生成 '+E(T.next(id)),'arrow-up'):''}${!N(id).standalone&&N(N(id).parent)?.type==='assembly'?c('vtAdopt:'+id,!d.trial&&d.key!==p.adopted?'装配采用':'装配位置','link'):''}</div>`,null,520)
 }
 function newTrial(id,key){
  const d=current(id),editing=key&&T.entry(id,key)
@@ -63,39 +65,7 @@ function promoteDialog(id,snapId){
   })
  },560)
 }
-function adopt(id){
- const d=current(id),p=T.part(id),s=S(),n=N(id)
- if(!d||d.history||d.trial||d.key===d.adopted||n.standalone)return V.toast('请选择尚未用于装配的正式设计')
- const previous=current(id,d.adopted)
- const diff=Number.isFinite(d.mass)&&Number.isFinite(previous?.mass)?d.mass-previous.mass:null
- V.modal('确认装配采用',`<h2>${E(n.name)}　${E(d.adopted)} → ${E(d.key)}</h2><p>${E(kg(previous||{}))} → ${E(kg(d))}</p>${note('只切换此装配位置的引用。受影响的上级装配将保留旧版并生成新版本，整机分析需单独更新。'+(diff==null?'质量资料不全，需重新核算。':''))}${N('engmode')?'<label class="ve-row"><input id="eupdate" type="checkbox">更新整机模态输入，暂不求解</label>':''}<div class="ve-act">${c('close','取消','')}<button id="adoptconfirm" class="btn primary">采用 ${E(d.key)}</button></div>`,body=>{
-  body.querySelector('#adoptconfirm').onclick=()=>{
-   if(p.active!==d.key||p.adopted!==d.adopted||S()!==s)return V.toast('设计已变化，请重新核对')
-   const changed=[],assembly=s.assembly
-   p.adopted=d.key;if(id==='block')s.assembly=d.key
-   const seen=new Set()
-   for(let a=N(n.parent);a&&!seen.has(a.id);a=N(a.parent)){
-    seen.add(a.id)
-    if(a.type!=='assembly')continue
-    changed.push([a,structuredClone(a)])
-    a.rev=String(a.rev).replace(/(\d+)$/,m=>String(Number(m)+1).padStart(m.length,'0'))
-    a.mass=diff!=null&&Number.isFinite(a.mass)?Number((a.mass+diff).toFixed(3)):undefined
-   }
-   if(body.querySelector('#eupdate')?.checked&&N('engmode')){
-    const g=N('engmode');changed.push([g,structuredClone(g)])
-    Object.assign(g,{rev:N('engine').rev,value:'',mesh:'待重划',status:'待复算'})
-    if(g.cases?.[0])Object.assign(g.cases[0],{rev:g.rev,value:''})
-   }
-   s.log.push(V.date()+'　装配采用 '+n.name+' '+d.key)
-   if(!V.save()){
-    p.adopted=d.adopted;s.assembly=assembly;s.log.pop()
-    for(const [node,old] of changed)Object.assign(node,old)
-    return V.toast('无法保存装配引用，已保留原版本')
-   }
-   V.close();V.render();V.toast('已更新装配引用，其他方案及历史保持不变')
-  }
- })
-}
+function adopt(id){return openPositions(V,id)}
 function compare(id,seedSnap){
  const active=current(id),list=T.list(id)
  if(!active)return

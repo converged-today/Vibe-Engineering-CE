@@ -56,28 +56,37 @@ export function sessionJournal(headers, workspace, capabilities, notify) {
     return result
   }
 
+  // 主动查阅历史使用独立游标，不消费其他窗口的未读事件。
+  async function readEvents(after,limit=100) {
+    if (!hasSessionEvents || !project) throw Error('请先保存工程后再查阅记录。')
+    const response = await fetch('/api/personal/events?after=' + after + '&limit=' + limit, {
+      cache: 'no-store', headers: scope(),
+    })
+    if (response.status === 409) throw Error('工程或事件游标已变更，请先导出副本再重开。')
+    if (!response.ok) throw Error('工程更新检查失败，切回窗口后重试。')
+    const page = await response.json()
+    checkIdentity(response, page.project_id)
+    const events = page.events
+    if (!Array.isArray(events) || events.length > limit || typeof page.has_more !== 'boolean' ||
+        !Number.isSafeInteger(page.cursor) || page.cursor !== after + events.length ||
+        (page.has_more && !events.length) || events.some((e,i) => e?.seq !== after+i+1 ||
+        e.kind !== 'session.saved' || !Array.isArray(e.systems) || typeof e.metadata_changed !== 'boolean')) {
+      throw Error('工程事件不连续，请保留本地编辑后重开。')
+    }
+    return page
+  }
+
   async function replay() {
     let external = false
-    let links = 0, moves = 0
+    let links = 0, moves = 0, actions = 0
     do {
-      const response = await fetch('/api/personal/events?after=' + cursor + '&limit=100', {
-        cache: 'no-store', headers: scope(),
-      })
-      if (response.status === 409) throw Error('工程或事件游标已变更，请先导出副本再重开。')
-      if (!response.ok) throw Error('工程更新检查失败，切回窗口后重试。')
-      const page = await response.json()
-      checkIdentity(response, page.project_id)
+      const page = await readEvents(cursor)
       const events = page.events
-      if (!Array.isArray(events) || typeof page.has_more !== 'boolean' ||
-          !Number.isSafeInteger(page.cursor) || page.cursor !== cursor + events.length ||
-          (page.has_more && !events.length) || events.some((e,i) => e?.seq !== cursor+i+1 ||
-          e.kind !== 'session.saved' || !Array.isArray(e.systems) || typeof e.metadata_changed !== 'boolean')) {
-        throw Error('工程事件不连续，请保留本地编辑后重开。')
-      }
       for (const event of events) {
         if (!own.delete(event.request_id) && (event.metadata_changed || event.systems.length)) {
           external = true
           if (Array.isArray(event.relation_changes))links+=event.relation_changes.length
+          if (Array.isArray(event.domain_changes))actions+=event.domain_changes.length
           if (Array.isArray(event.movements))moves+=event.movements.length
         }
       }
@@ -85,7 +94,7 @@ export function sessionJournal(headers, workspace, capabilities, notify) {
       if (!page.has_more) break
     } while (true)
     if (external) notify('其他窗口已更新工程'+(links?'，关联变更 '+links+' 项':'')+
-      (moves?'，移动 '+moves+' 项':'')+'，当前编辑已保留。保存后重新打开可查看更新。')
+      (moves?'，移动 '+moves+' 项':'')+(actions?'，工程操作 '+actions+' 项':'')+'，当前编辑已保留。保存后重新打开可查看更新。')
   }
 
   function refresh() {
@@ -98,6 +107,6 @@ export function sessionJournal(headers, workspace, capabilities, notify) {
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
   }
-  return {write, refresh, get projectId() { return project }, get cursor() { return cursor },
+  return {write, refresh, readEvents, get projectId() { return project }, get cursor() { return cursor },
     afterSave() { if (own.size >= 32) void refresh() }}
 }

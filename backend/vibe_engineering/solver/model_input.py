@@ -28,6 +28,7 @@ CARDS = {
     "STATIC": ((), ()),
     "CLOAD": ((), ()),
     "NODE FILE": ((), ()),
+    "EL FILE": ((), ()),
     "END STEP": ((), ()),
 }
 type Analysis = Literal["frequency", "static"]
@@ -37,6 +38,14 @@ type Vector = tuple[float, float, float]
 
 class InvalidModel(ValueError):
     """可以直接呈现的导入诊断。"""
+
+
+@dataclass(frozen=True)
+class StressLabels:
+    """显式请求静力应力时保留源 INP 编号，顺序与规范化的连续编号一致。"""
+
+    nodes: tuple[int, ...]
+    elements: tuple[int, ...]
 
 
 @dataclass
@@ -49,6 +58,7 @@ class Deck:
     fixed: set[Dof]
     loads: dict[Dof, float]
     ignored_materials: tuple[str, ...] = field(default=(), kw_only=True)
+    stress_labels: StressLabels | None = field(default=None, kw_only=True)
 
 
 def _number(token: str) -> float:
@@ -348,6 +358,7 @@ class _Input:
         self.analysis: Analysis = "frequency"
         self.modes = 0
         self.output = False
+        self.stress = False
 
     def card(self, key: str, args: dict[str, str], rows: list[str]) -> None:
         if key not in ("ELASTIC", "DENSITY"):
@@ -384,9 +395,16 @@ class _Input:
                 self.phase = "end"
             elif key == "NODE FILE" and rows in (["U"], ["U,"]) and not self.output:
                 self.output = True
+            elif (
+                key == "EL FILE"
+                and self.analysis == "static"
+                and rows in (["S"], ["S,"])
+                and not self.stress
+            ):
+                self.stress = True
             else:
                 raise InvalidModel(
-                    "该分析步只支持零位移、静力 CLOAD 和 NODE FILE 的 U 输出。"
+                    "分析步只支持零位移、NODE FILE 的 U，静力另支持 CLOAD 和 EL FILE 的 S。"
                 )
             return
         if key == "MATERIAL" and not rows:
@@ -584,7 +602,12 @@ class _Input:
                 f"{node},{axis},{_fmt(f)}" for (node, axis), f in sorted(loads.items())
             )
             lines.extend(["*NODE PRINT,NSET=ALL", "U,RF"])
-        lines.extend(["*NODE FILE", "U", "*END STEP", ""])
+        lines.extend(["*NODE FILE", "U"])
+        labels = None
+        if self.stress:
+            lines.extend(["*EL FILE", "S"])
+            labels = StressLabels(tuple(self.nodes), tuple(self.elements))
+        lines.extend(["*END STEP", ""])
         return Deck(
             "\n".join(lines).encode("ascii"),
             self.analysis,
@@ -594,6 +617,7 @@ class _Input:
             fixed,
             loads,
             ignored_materials=ignored,
+            stress_labels=labels,
         )
 
 

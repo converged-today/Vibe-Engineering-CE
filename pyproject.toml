@@ -11,6 +11,7 @@ license = "AGPL-3.0-only"
 dependencies = [
     "fastapi>=0.115,<1",
     "pydantic>=2.12,<3",
+    "pymupdf>=1.26.5,<2",
     "uvicorn>=0.30,<1",
 ]
 
@@ -20,6 +21,9 @@ vibe-ce-api = "vibe_engineering.api.server:main"
 
 [dependency-groups]
 dev = ["httpx2>=2.18,<3", "mypy>=1.15", "pytest>=8", "ruff>=0.12"]
+release = [
+    "uv-build==0.13.13",
+]
 
 [[tool.uv.index]]
 url = "https://pypi.org/simple"
@@ -43,6 +47,8 @@ extend-select = ["I", "UP", "B"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+# PyMuPDF 在 py.typed 包中提供动态绑定的无注解方法。
+untyped_calls_exclude = ["pymupdf"]
 
 # M0 独立进程运行时从固定参考环境载入，CE 环境不安装这些模块。
 [[tool.mypy.overrides]]

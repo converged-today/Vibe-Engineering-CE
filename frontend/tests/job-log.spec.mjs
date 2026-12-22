@@ -202,3 +202,30 @@ test('AC-042 旧服务保留完成作业的日志尾部读取',async({page})=>{
   expect(logs).toEqual([detail(deck)+'/log'])
   await unchanged()
 })
+
+test('AC-042 通知默认隐藏名称，只在点击时请求系统许可，定位首错保留草稿',async({page})=>{
+  await page.addInitScript(()=>{
+    window.requests=0
+    window.Notification=class {
+      static permission='default'
+      static async requestPermission(){window.requests++;return this.permission='denied'}
+    }
+  })
+  const {logs,log,unchanged}=await fixture(page)
+  await page.locator('[data-ve="jobInbox"]').click()
+  const list=page.locator('dialog [data-list]')
+  await expect(list.locator('[data-notice]')).toHaveCount(4)
+  await expect(list).not.toContainText(failed.name)
+  expect(await page.evaluate(()=>window.requests)).toBe(0)
+  await page.locator('dialog [data-system]').click()
+  await expect(page.locator('dialog [data-hint]')).toContainText('拒绝')
+  expect(await page.evaluate(()=>window.requests)).toBe(1)
+  await page.locator('dialog [data-private]').uncheck()
+  await page.locator('dialog [data-mute]').check()
+  await list.getByText(failed.name,{exact:false}).click()
+  await expect(log.locator('[data-log-line="4"]')).toContainText(error)
+  await expect(log.locator('[data-log-summary]')).toContainText('同文共 20 次')
+  await expect(page.locator('#ticket-monitor .ve-act')).toHaveCount(0)
+  expect(logs).toEqual(['latest',1].map(page=>detail(failed)+'/log/pages/'+page))
+  await unchanged()
+})

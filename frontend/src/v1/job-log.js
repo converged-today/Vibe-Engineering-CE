@@ -123,7 +123,7 @@ const controls=canExport=>`<div data-log-tools hidden>
   </div>`:''}
 </div>`
 
-export function mountJobLog({view,target,job,log,path,request}) {
+export function mountJobLog({view,target,job,log,path,request,firstError=false}) {
   const identity=logIdentity(job)
   if (!identity)return
   const {session}=view,workspace=session.workspace
@@ -238,6 +238,10 @@ export function mountJobLog({view,target,job,log,path,request}) {
         (first?'。首错在第 '+first.line+' 行，字节偏移 '+first.offset+'，同文共 '+first.count+' 次。':'')
       tools.hidden=false
       renderNotices()
+      if(firstError){
+        firstError=false
+        if(first)return jumpTo(first.line)
+      }
       render(jump)
       if (wanted==='latest')text.scrollTop=text.scrollHeight
     } catch (error) {

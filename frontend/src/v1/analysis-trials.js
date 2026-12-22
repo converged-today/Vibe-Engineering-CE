@@ -13,19 +13,38 @@ export function canSimulate(view,node){
     view.db().systems.some(row=>row[0]===view.sys()&&row[6]==='user')
 }
 
-export function trialScope(view,node){
-  const tab=view.active(),part=view.node(node.input),first=view.flowCases(node)[0]
-  if(!canSimulate(view,node)||view.node(node.id)!==node||tab?.k!=='cae'||tab.id!==node.id||
-      tab.vtLook||tab.readOnly||!part||!first||first.historic||
-      (view.s.activeCase?.[node.id]||first.id)!==first.id)throw Error('请在原自建系统打开可编辑的分析工况。')
+export function trialScope(view,node,groupCase){
+  const tab=view.active(),part=view.node(node.input),cases=view.flowCases(node)
+  const activeId=groupCase||view.s.activeCase?.[node.id]||cases[0]?.id
+  const current=cases.find(c=>c.id===activeId)
+  if(!canSimulate(view,node)||view.node(node.id)!==node||
+      (groupCase?tab?.k!=='flow':tab?.k!=='cae'||tab.id!==node.id)||
+      tab.vtLook||tab.readOnly||!part||!current||current.historic||current.readOnly||
+      current!==cases[0]&&current.trialCase!==true)throw Error('请在原自建系统打开可编辑的分析工况。')
   return {project_id:view.session.projectId,system_id:view.sys(),object_id:part.id,analysis_id:node.id,
-    analysis:benchKind(node.kind),case_id:first.id,revision:node.rev||'',snapshot_id:node.vtSnap||''}
+    analysis:benchKind(node.kind),case_id:current.id,revision:node.rev||'',snapshot_id:node.vtSnap||''}
 }
 
-function checkReceipt(ticket){
+export function checkReceipt(ticket){
   if(!['input_sha256','output_sha256'].every(k=>/^[a-f0-9]{64}$/.test(ticket[k]))||
     !['freeze','ticket','run'].every(k=>new RegExp('^'+k+'-[a-f0-9]{32}$').test(ticket[k+'_id']))||
     !ticket.request_id)throw Error('缺少完整的模拟运行身份或摘要。')
+}
+
+export async function trialRequest(session,scope,op,data,check){
+  const {workspace}=session
+  const writing=['preflight','freeze','submit'].includes(op)
+  const headers={'X-VE-Workspace':workspace,'X-VE-Project-Id':scope.project_id,'Content-Type':'application/json'}
+  const res=await fetch('/api/personal/analysis-trials/'+op,{method:'POST',headers,
+    body:JSON.stringify({scope,revision:session.revision,...data})})
+  check()
+  if(res.headers.get('X-VE-Workspace')!==workspace)throw Error('工作区已切换。')
+  const result=await res.json()
+  check()
+  if(!res.ok)throw Error(result.detail||'未完成模拟操作，请核对本机服务。')
+  if(result.source!=='simulation'||result.adoptable!==false||writing&&!same(scope,result.scope))
+    throw Error('返回的工况或模拟来源不符。')
+  return result
 }
 
 function summary(record,label,E){
@@ -84,21 +103,12 @@ export function openSimulation(view,node){
       check()
       const writing=['preflight','freeze','submit'].includes(op)
       if(writing){
-        const issue=view.flowInputIssue?.(view.s,node,scope.case_id)
+        const issue=view.flowInputIssue?.(view.s,node,view.flowCases(node)[0].id)
         if(issue)throw Error(issue)
       }
       if(!await session.flush())throw Error('工程保存失败，未发送模拟请求。')
       check()
-      const headers={'X-VE-Workspace':workspace,'X-VE-Project-Id':scope.project_id,'Content-Type':'application/json'}
-      const res=await fetch('/api/personal/analysis-trials/'+op,{method:'POST',headers,
-        body:JSON.stringify({scope,revision:session.revision,...data})})
-      check()
-      if(res.headers.get('X-VE-Workspace')!==workspace)throw Error('工作区已切换。')
-      const result=await res.json()
-      if(!res.ok)throw Error(result.detail||'未完成模拟操作，请核对本机服务。')
-      if(result.source!=='simulation'||result.adoptable!==false||writing&&!same(scope,result.scope))
-        throw Error('返回的工况或模拟来源不符。')
-      return result
+      return trialRequest(session,scope,op,data,check)
     }
     async function history(){
       const list=find('[data-tickets]')
@@ -148,13 +158,49 @@ export function openSimulation(view,node){
       defaults=values
       find('.ve-grid').innerHTML=parameterFields(values,label,E)
     }
+    async function saveCase(duplicate){
+      check()
+      const params=readParameters(form,defaults,labels)
+      if(!selection||!same(selection.params.values,params))throw Error('参数已变化，请重新预检查。')
+      const prior=node.cases,cases=view.flowCases(node),state=view.s
+      const name=find('[data-case-title]').value.trim()
+      if(!name||name.length>60||/[<>\p{Cc}]/u.test(name)||cases.some(c=>(duplicate||c.id!==scope.case_id)&&c.name===name))
+        throw Error('请填写不重复的工况名。')
+      const values={name,trialValues:structuredClone(params)}
+      const active=state.activeCase?.[node.id]
+      const id=duplicate?view.uid('case'):scope.case_id
+      const updated=duplicate?[...cases,{id,...values,trialCase:true,rev:node.rev||'',status:'待模拟'}]:
+        cases.map(c=>c.id===id?{...c,...values}:c)
+      node.cases=updated
+      state.activeCase??={}
+      state.activeCase[node.id]=id
+      try{
+        if(!await session.flush())throw Error('工况未保存，请核对本地保存点。')
+      }catch(error){
+        if(node.cases===updated)node.cases=prior
+        if(state.activeCase[node.id]===id)state.activeCase[node.id]=active
+        view.save()
+        throw error
+      }
+      if(!alive())return
+      view.close()
+      view.render()
+      view.toast('工况已保存。可在关系图中按工况打组。')
+    }
     function draw(){
       const stage=find('[data-stage]'),frozen=!!selection.freeze_id
       const heading=frozen?'输入已冻结':'预检查通过'
       stage.innerHTML='<article><h4>'+heading+' · '+E(selection.params.adapter)+'</h4>'+
         summary(selection,label,E)+(frozen?'<p>冻结号　'+E(selection.freeze_id)+'</p>':'')+
         '<div class="ve-act"><button type="button" class="primary" data-next>'+
-        (frozen?'确认模拟':'冻结输入')+'</button></div></article>'
+        (frozen?'确认模拟':'冻结输入')+'</button></div>'+
+        (frozen?'':'<label class="ve-field">工况名称<input data-case-title maxlength="60" value="'+
+          E(view.flowCases(node).find(c=>c.id===scope.case_id).name)+'"></label>'+
+          '<div class="ve-act"><button data-store-case>保存工况参数</button><button data-copy-case>另存为新工况</button></div>')+'</article>'
+      if(!frozen){
+        find('[data-store-case]').onclick=()=>action(()=>saveCase(false))
+        find('[data-copy-case]').onclick=()=>action(()=>saveCase(true))
+      }
       const next=find('[data-next]')
       next.onclick=()=>action(async()=>{
         const params=readParameters(form,defaults,labels)
@@ -199,7 +245,8 @@ export function openSimulation(view,node){
         const {levels,...rest}=preset.chapter12
         preset.history={...rest,history:[[0,100e6],[1,-100e6],[2,100e6]]}
       }
-      const context=[view.node(scope.object_id).name,node.name,view.flowCases(node)[0].name,version(scope)]
+      const current=view.flowCases(node).find(c=>c.id===scope.case_id)
+      const context=[view.node(scope.object_id).name,node.name,current.name,version(scope)]
       box.innerHTML='<h4>'+E(context.join(' · '))+'</h4>'+
         '<p>本机合成验证 · SI 单位。使用独立小模型，不读取 CAD，不启动工程求解。模拟记录不参与采信。</p>'+
         '<p>'+descriptions[kind]+'</p>'+
@@ -212,7 +259,10 @@ export function openSimulation(view,node){
         '<hr><h4>本工况模拟记录 · 最近 100 条</h4><div data-tickets class="ce-aux"></div>'+
         '<section data-output class="ce-aux" aria-live="polite"></section>'
       form=find('form')
-      fill(preset.params)
+      const saved=current.trialValues
+      const allowed=[preset.params,preset.chapter12,preset.history].some(p=>p&&saved&&same(Object.keys(p).sort(),Object.keys(saved).sort()))
+      fill(allowed?saved:preset.params)
+      if(saved&&!allowed)find('[role=alert]').textContent='已保存的参数字段无法匹配。当前显示参考参数，请核对后再使用。'
       for(const button of form.querySelectorAll('[data-preset]'))button.onclick=()=>fill(preset[button.dataset.preset])
       form.oninput=reset
       form.onsubmit=event=>{

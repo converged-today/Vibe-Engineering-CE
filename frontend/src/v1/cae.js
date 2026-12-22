@@ -1,4 +1,5 @@
 import {same as sameInput} from './mechanics-state.js'
+import {reviewSolver,solverIssue} from './solver-review.js'
 
 (()=>{const VE=window.VE;
 function engineBlock(model,rib,id,gap){
@@ -2281,7 +2282,7 @@ function mount(host,opt){
  function persist(change=true){
   if(change)cfg.version++
   db.configs[key]=cfg
- state.key=key;state.mesh=meshOK()?cfg.mesh:'';target.solver=root().solver;state.issues=issues().map(q=>q.msg)
+ state.key=key;state.mesh=meshOK()?cfg.mesh:'';a.sw=target.solver=root().solver;state.issues=issues().map(q=>q.msg)
   if(kind==='thermal')node.kind=get('root').v.time+'传热'
   if(state.mesh&&!node.mappingIssue)target.mesh=state.mesh
   if(change){
@@ -2434,7 +2435,7 @@ function mount(host,opt){
   const geometry={pid,revision:rev,vtSnap,rib,entities,bodies:get('geometry').v.bodies}
   return copy({schema:'ve.cae.frozen.v1',analysisId:node.id,analysisName:node.name,object:node.input||node.parent,objectName:part.name,vtSnap,
    caseId:first?.id,caseName:first?.name,revision:rev,kind:node.kind,solver:r.solver,mesh:m?.id||'',configVersion:cfg.version,
-   config:{version:cfg.version,nodes,sets:cfg.sets,scope,mesh:m?.id||'',vendor:cfg.vendor?.status==='returned'?cfg.vendor.review:undefined},
+   config:{version:cfg.version,nodes,sets:cfg.sets,scope,mesh:m?.id||'',vendor:r.solver==='Abaqus'&&cfg.vendor?.status==='returned'?cfg.vendor.review:undefined},
    geometry,meshInfo:m?{id:m.id,source:m.name,summary:m.summary,date:m.date,element:m.input.element}:undefined,
    issues:issues().map(q=>q.msg)})
  }
@@ -2646,7 +2647,8 @@ const val=(x,f)=>x===''?'':fmt(Number(x)/ratio(f,draft))
   const result=audit(cfg.nodes,defs,kind,objects).items
   if(part.unmapped)result.unshift({target:'geometry',title:'几何输入',msg:'尚未映射几何'})
   if(!meshOK())result.push({target:'mesh',title:'网格',msg:cfg.mesh?'网格已过期，请更新':'请先生成或引用兼容的网格版本'})
-  if(VE.s.enabled[root().solver]===false)result.push({target:'root',title:'求解器',msg:'请在插件页启用 '+root().solver})
+  const issue=solverIssue(VE,root().solver)
+  if(issue)result.push({target:'root',title:'求解器',msg:issue})
   if(node.mappingIssue)result.push({target:'geometry',title:'几何输入',msg:'请在变更影响中修复约束选区映射'})
   if(node.id==='capModal'){
    const held=new Set(cfg.nodes.filter(x=>x.id==='fixed'&&live(x)).flatMap(x=>x.v.faces||[]))
@@ -2737,7 +2739,7 @@ let nested=[],lastMsg=''
   if(saved)draft.v[obj.ref]=chosen
   errors={};drawer='editor';inspector=true
  }
- function apply(show=true){
+ function apply(show=true,reviewed=false){
   if(!draft)return true
   let trial=base?cfg.nodes.map(x=>x.uid===draft.uid?draft:x):[...cfg.nodes,draft]
   const diagnostics=audit(trial,defs,kind,objects)
@@ -2747,6 +2749,16 @@ let nested=[],lastMsg=''
    notify(Object.values(errors)[0],true);return false
   }
   const changed=dirty(),was=meshOK()
+  if(!reviewed&&draft.id==='root'&&draft.v.solver!==root().solver){
+   const pending=draft
+   reviewSolver(VE,{node,defs,mode:'apply',read:()=>{
+    if(disposed||draft!==pending||d!==VE.s||state.key!==key||db.configs[key]!==cfg||target.solver!==root().solver)return null
+    const solver=draft.v.solver
+    return {from:{name:node.name,rev,solver:root().solver,cfg},to:{name:node.name,rev,solver,
+     cfg:{...cfg,version:cfg.version+1,nodes:trial,vendor:solver==='Abaqus'?cfg.vendor:undefined}}}
+   },commit:()=>apply(true,true)})
+   return false
+  }
   if(changed){
    draft.name=draft.name.trim()
    cfg.nodes=trial.map(x=>x===draft?clone(x):x)
@@ -3072,7 +3084,8 @@ VE.check=id=>{
  const chosen=node.cases?.slice(1).find(x=>x.id===VE.s.activeCase?.[id])
  if(chosen&&(!chosen.externalCase||chosen.historic))return ['历史工况只读，请返回主工况后提交']
  const solver=chosen?.solver||node.solver
- if(VE.s.enabled?.[solver]===false)return ['请在插件页启用 '+solver]
+ const issue=solver&&solverIssue(VE,solver)
+ if(issue)return [issue]
  if(!types[node.kind])return ['自定义分析需要先选择物理类型']
  VE.cae(null,id)
  return VE.s.cae[id].issues
@@ -3084,7 +3097,7 @@ VE.caeTemplate=id=>{
  if(!cfgFor(id)&&state?.template?.nodes)return copy(state.template)
  if(!cfgFor(id)&&types[VE.node(id)?.kind])VE.cae(null,id)
  const c=cfgFor(id)
- return c?copy({nodes:c.nodes,sets:c.sets,scope:VE.s.cae[id].scope,mesh:c.mesh,vendor:c.vendor?.status==='returned'?c.vendor.review:undefined}):copy(VE.s.cae?.[id]?.template||{example:['modal','stress','engmode'].includes(id)})
+ return c?copy({nodes:c.nodes,sets:c.sets,scope:VE.s.cae[id].scope,mesh:c.mesh,vendor:c.nodes.find(n=>n.id==='root')?.v.solver==='Abaqus'&&c.vendor?.status==='returned'?c.vendor.review:undefined}):copy(VE.s.cae?.[id]?.template||{example:['modal','stress','engmode'].includes(id)})
 }
 function archivedConfig(id,snap,s,caseId){
  if(!snap)return
@@ -3377,9 +3390,15 @@ VE.cae=(el,id,snapshot=false)=>{
   if(idx>0&&!selectedCase){
    const item=n.cases[idx]
    top.querySelectorAll('button').forEach(b=>b.hidden=true)
+   top.querySelector('select').onchange=e=>VE.open('cae',siblings[+e.target.value].id)
+   if(item.trialCase===true&&VE.canSimulate?.(n)){
+    $('.ce-tabs').hidden=true
+    body.innerHTML='<section class="ce-caseview"><div><h2>'+html(item.name)+'</h2><p>独立工况模拟 · 只读回看须按原票据提取。模拟记录不参与采信。</p>'+tap('simulate','工况模拟','flask-conical')+'</div></section>'
+    body.querySelector('button').onclick=()=>VE.openSimulation(n)
+    return
+   }
    versionBtn.hidden=false;versionLabel(null,item.rev)
    $('.ce-tabs').hidden=true
-   top.querySelector('select').onchange=e=>VE.open('cae',siblings[+e.target.value].id)
    body.innerHTML='<section class="ce-caseview"><div><b>'+ic('history')+' 历史工况 · 只读</b><h2>'+html(item.name)+'</h2><h1>'+html(item.value||'记录未附结果')+'</h1><p>'+html(n.kind)+'　'+html(part.name)+' · '+html(item.rev||'记录未附版本')+'</p><p>此条仅保留工况摘要。未附的条件、原始场与求解日志不可由主工况补齐。</p>'+tap('primaryCase','返回主工况','arrow-left','primary')+'</div></section>'
    body.querySelector('button').onclick=()=>{active[id]=n.cases[0].id;VE.render()}
    return
@@ -3434,18 +3453,41 @@ VE.cae=(el,id,snapshot=false)=>{
     VE.close()
     if(k==='edit')return switchTo('setup')
     if(k==='compare')return VE.compare(id)
-    const key=k==='create'?VE.uid('case'):list[Number(k.slice(6))].id
-    if(k==='create'){
-     const name=(VE.node(original)?.name||n.name)+' · 对算 '+list.length
-     s.nodes.push({id:key,name,parent:n.parent,type:'analysis',input:n.input,rev:n.rev,vtSnap:n.vtSnap,kind:n.kind,solver:other,value:'',status:'待配置',desc:n.desc,metric:n.metric,standalone:n.standalone,counterpart:original})
-     if(condition)VE.node(key).cases=[{id:condition.id,name:condition.name,rev:n.rev,status:'待配置',value:''}]
-     const template=VE.caeTemplate(id)
-     if(unmapped)delete template.vendor
-     s.cae[key]={template}
-    }
-    if(unmapped&&key===original)s.activeCase[original]=caseId
-    VE.open('cae',key)
-    VE.toast('已打开 '+VE.node(key).name+'，请复核后再提交')
+    const create=k==='create',chosen=create?null:list[Number(k.slice(6))]
+    const name=(primary?.name||n.name)+' · 对算 '+list.length
+    reviewSolver(VE,{node:n,defs:inst.defs,mode:create?'copy':'select',read:()=>{
+     if(!el.isConnected||VE.s!==s||cfgFor(id)!==inst.cfg||target.solver!==inst.root().solver||
+        VE.node(original)!==primary||condition&&n.cases?.find(c=>c.id===caseId)!==condition)return null
+     const from={name:n.name,solver:target.solver,rev,cfg:inst.cfg}
+     if(create){
+      const template=VE.caeTemplate(id)
+      delete template.vendor
+      return {from,to:{name,solver:other,rev,cfg:template}}
+     }
+     if(!chosen||VE.node(chosen.id)!==chosen||chosen.kind!==n.kind||chosen.input!==n.input||
+        chosen.rev!==n.rev||chosen.vtSnap!==n.vtSnap)return null
+     const dest=chosen.id===original&&unmapped?chosen.cases?.find(x=>x.id===caseId):null
+     if(unmapped&&caseId!=='default'&&!(dest||chosen.cases?.[0]?.id===caseId))return null
+     const lookup=JSON.parse(state.key)
+     lookup[1]=chosen.id
+     lookup[5]=dest?.externalCase?dest.id:''
+     const config=s.ceData.configs[JSON.stringify(lookup)]
+     const solver=dest?.solver||chosen.solver
+     if(config&&config.nodes.find(x=>x.id==='root')?.v.solver!==solver)return null
+     return {from,to:{id:chosen.id,name:chosen.name,solver,rev:chosen.rev,cfg:config}}
+    },commit:()=>{
+     const key=create?VE.uid('case'):chosen.id
+     if(create){
+      const template=VE.caeTemplate(id)
+      delete template.vendor
+      s.nodes.push({id:key,name,parent:n.parent,type:'analysis',input:n.input,rev:n.rev,vtSnap:n.vtSnap,kind:n.kind,solver:other,value:'',status:'待配置',desc:n.desc,metric:n.metric,standalone:n.standalone,counterpart:original})
+      if(condition)VE.node(key).cases=[{id:condition.id,name:condition.name,rev:n.rev,status:'待配置',value:''}]
+      s.cae[key]={template}
+     }
+     if(unmapped&&key===original)(s.activeCase??={})[original]=caseId
+     VE.open('cae',key)
+     VE.toast('已打开 '+VE.node(key).name+'，请复核后再提交')
+    }})
    }
   },540)
  }
@@ -3504,9 +3546,14 @@ VE.cae=(el,id,snapshot=false)=>{
   const subject=kind==='fatigue'||kind==='buckling'?'static':kind
   VE.modal('V2.7 参考资料 · 独立查阅','<div class="ce-reference"><div class="ce-row">'+tap('back','返回原分析','arrow-left','btn')+'<small>只读资料与本地八孔练习不改工程。参考目录中的其他物理场未开放计算。</small></div><iframe allow="focus-without-user-activation *" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox" title="参数手册、案例实查和独立八孔练习"></iframe></div>',dlg=>{
    dlg.querySelector('[data-ce=back]').onclick=()=>VE.close()
-   const source=new TextDecoder().decode(Uint8Array.from(atob(handbook27),x=>x.charCodeAt(0)))
+   const frame=dlg.querySelector('iframe')
    const script='<script>window.present25('+JSON.stringify(mode)+','+JSON.stringify(subject)+')<'+'/script>'
-   dlg.querySelector('iframe').srcdoc=source.replace('</body>',script+'</body>')
+   const show=source=>{if(frame.isConnected)frame.srcdoc=source.replace('</body>',script+'</body>')}
+   if(typeof handbook27==='string')return show(new TextDecoder().decode(Uint8Array.from(atob(handbook27),x=>x.charCodeAt(0))))
+   // 生产包按需读取本机手册，核对字节后仍只在原有沙箱中显示。
+   fetch(handbook27.url,{mode:'same-origin',integrity:handbook27.integrity})
+    .then(response=>{if(!response.ok)throw Error();return response.text()})
+    .then(show).catch(()=>{if(frame.isConnected)frame.replaceWith('本机参考资料缺失或校验失败，请核对工作台构建。')})
   },1340)
  }
  function dialog(title,content,fn,width=640){
@@ -3549,6 +3596,7 @@ VE.cae=(el,id,snapshot=false)=>{
  function vendor(){
   const c=cfg(),copyState=c.vendor,editing=copyState?.status==='editing'
   const enabled=s.enabled.Abaqus&&target.solver==='Abaqus'
+  const owner=s.activeCase?.[id],version=c.version,meshId=c.mesh
   const stale=editing&&(copyState.version!==c.version||copyState.rev!==rev||copyState.mesh!==c.mesh)
   const actions=editing?tap('discard','放弃副本','x','btn')+(stale||!enabled?'':tap('return','回传并保留差异','check','primary')):enabled?tap('start','建立工作副本','copy','primary'):tap('plugin','查看插件','puzzle','btn')
   dialog('Abaqus · '+(editing?'原厂回传':'原厂编辑'),'<p>本地交接演练，不启动 Abaqus，不读取 CAE 或 ODB 文件。编辑副本与原工程、运行记录分开保存。</p>'+
@@ -3560,6 +3608,9 @@ VE.cae=(el,id,snapshot=false)=>{
    '<div class="ce-row">'+(editing?tap('download','下载清单','download','btn'):'')+actions+'</div>',(act,q)=>{
     if(act==='download')return saveFile('Abaqus-交接清单.json',JSON.stringify(copyState,null,2))
     if(act==='plugin'){VE.close();return VE.open('plugins')}
+    if(VE.s!==s||VE.node(id)!==n||cfgFor(id)!==c||s.activeCase?.[id]!==owner||c.vendor!==copyState||
+       target.solver!=='Abaqus'||(act!=='discard'&&(!enabled||!s.enabled.Abaqus||c.version!==version||c.mesh!==meshId||n.rev!==rev)))
+     return VE.toast('版本、工况或插件状态已变化，请重新打开原厂副本')
     if(act==='start'){
      c.vendor={name:'Abaqus-D'+c.version+'-'+rev+'.cae',status:'editing',rev,version:c.version,mesh:c.mesh,source:VE.caeTemplate(id)}
     }else if(act==='discard'){delete c.vendor}

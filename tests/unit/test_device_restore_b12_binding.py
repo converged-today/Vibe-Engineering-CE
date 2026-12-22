@@ -90,10 +90,30 @@ def test_binding_is_not_a_job_or_a_cad_mapping(tmp_path: Path) -> None:
     assert not restored["jobs"] and restored["paused"]
 
 
+def test_stress_request_requires_its_own_frozen_model(tmp_path: Path) -> None:
+    binding = _binding("static")
+    binding["stress"] = True
+    binding["model"].update(
+        input_sha256="7211192dcc29f9fb07bda5c89b615c00b61a9b8ac2ae22eb9b9e86f4add736f3",
+        normalized_sha256="cc58b34938ed814fefd8f22f554f708b064c562d755ca7edb222c5714684fa7a",
+    )
+    state = _state()
+    state.update(externalMesh=_report(), externalBinding=binding)
+    _archive(tmp_path / ARCHIVE, state, files={_DIGEST: _RAW_MESH})
+    _run(tmp_path, *PACK)
+    _run(tmp_path, *RESTORE)
+    _run(tmp_path, *VERIFY)
+    restored = _session(tmp_path / DEST, tmp_path / ARCHIVE)
+    assert restored["externalBinding"] == binding
+    assert not restored["jobs"] and restored["paused"]
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
         ("schema", True),
+        ("stress", True),
+        ("stress", 1),
         ("source_sha256", "f" * 64),
         ("unit", "m"),
         ("elset", "OTHER"),

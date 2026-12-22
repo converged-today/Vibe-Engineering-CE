@@ -87,14 +87,30 @@ test('自建系统按独立工况绑定、复核候选，归档重开与导出�
  await lib('evidence')
  await expect(form).toContainText('已核对同一输入和阶次')
  await page.locator('dialog[open] [data-ve=close]').click()
- for(const format of ['md','html','pdf']){
+ const pdf=await page.evaluate(()=>VE.session.hasDocumentPdf)
+ for(const format of ['md','html',...(pdf?['pdf']:[]),'print']){
   await lib('export')
   await field('format').selectOption(format)
-  const downloaded=format!=='pdf'&&page.waitForEvent('download')
+  const downloaded=format!=='print'&&page.waitForEvent('download')
   await submit()
-  // PDF 只验证交给系统打印的正文，不模拟驱动生成 PDF。
-  const output=downloaded?await readFile(await (await downloaded).path(),'utf8'):await page.locator('iframe[srcdoc]').getAttribute('srcdoc')
-  for(const part of ['验证报告','498.6 Hz','未达标','run-retry','run-four','500 Hz','V1'])expect(output).toContain(part)
+  let output
+  if(format==='print')output=await page.locator('iframe[srcdoc]').getAttribute('srcdoc')
+  else{
+   const file=await downloaded,bytes=await readFile(await file.path())
+   if(format==='pdf'){
+    expect(bytes.subarray(0,5).toString()).toBe('%PDF-')
+    output=await page.evaluate(async payload=>{
+     const {putBytes}=await import('/src/v1/portable.js')
+     const workspace=VE.session.workspace
+     const source=await putBytes(workspace,Uint8Array.from(atob(payload),c=>c.charCodeAt(0)))
+     const response=await fetch('/api/personal/docs/text',{method:'POST',headers:{'Content-Type':'application/json',
+      'X-VE-Workspace':workspace},body:JSON.stringify(source)})
+     return (await response.json()).pages.map(p=>p.text).join('')
+    },bytes.toString('base64'))
+   }else output=bytes.toString()
+  }
+  for(const part of ['验证报告','498.6 Hz','未达标','run-retry','run-four','500 Hz','V1'])
+   expect(output.replace(/\s/g,'')).toContain(part.replace(/\s/g,''))
  }
  expect(await page.evaluate(()=>VE.s.jobs)).toEqual([])
  expect(errors).toEqual([])

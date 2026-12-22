@@ -217,7 +217,9 @@ class _Project:
                 return expected + 1
         if expected != self.revision:
             raise Conflict(self.revision)
-        changes = changed_scope(head, body, initial=self.objects.start() is None)
+        changes = changed_scope(
+            head, body, initial=self.objects.start() is None, project_id=self.project_id
+        )
         return self.commit_session(changes, body, request_id)
 
     def recovery(self) -> dict[str, object]:
@@ -557,7 +559,9 @@ class ProjectStore:
                 body = resolved.merge(revision, head)
             if len(body) > MAX_CHECKPOINT_BYTES:
                 raise CheckpointTooLarge
-            changes = changed_scope(head, resolved, initial=initial)
+            changes = changed_scope(
+                head, resolved, initial=initial, project_id=project_id
+            )
             validate(body)
             if not existing:
                 self._initialize(previous)

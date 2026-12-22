@@ -207,7 +207,12 @@ export async function prepareExternal(mesh,spec) {
       })
     }
   }
-  lines.push('*NODE FILE','U','*END STEP','')
+  lines.push('*NODE FILE','U')
+  if(Object.hasOwn(spec,'stress')){
+    if(modal||spec.stress!==true)fail('应力输出只适用于静力分析。')
+    lines.push('*EL FILE','S')
+  }
+  lines.push('*END STEP','')
   const content=lines.join('\n')
   if (content.length>maxBytes || lines.length>50000) fail('重建后的求解输入超过 2 MiB 或 50000 行。')
   const input=await fingerprint(new TextEncoder().encode(content))

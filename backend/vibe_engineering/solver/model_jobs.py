@@ -25,6 +25,7 @@ from .model_extraction import (
     record,
     retry,
 )
+from .model_frd import StressPeak
 from .model_input import MAX_INPUT, Analysis, Deck, parse_model
 from .model_run import ExtractionError, extract, output_digests, solve
 from .scheduler import LocalScheduler
@@ -90,6 +91,7 @@ class ModelTicket(FrozenModel):
     frequencies_hz: list[float] = Field(default_factory=list)
     max_displacement: float | None = None
     reaction_force: list[float] = Field(default_factory=list)
+    stress: StressPeak | None = Field(default=None, exclude_if=lambda v: v is None)
     outputs_sha256: dict[str, str] = Field(default_factory=dict)
     log_sha256: str | None = Field(
         default=None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda v: v is None
@@ -235,7 +237,9 @@ class ModelQueue:
             ticket.message = "原运行身份待核实，未重复派发。"
         return ticket
 
-    def _run_files(self, ticket: ModelTicket) -> dict[str, str]:
+    def _run_files(
+        self, ticket: ModelTicket, *, verify_stress: bool = False
+    ) -> dict[str, str]:
         folder = self._folder(ticket)
         run = folder / "run"
         # 旧成功票据可能没有起止时间，仍须逐字节核对当时的 started.json。
@@ -253,6 +257,18 @@ class ModelQueue:
             or r05.digest(run / "started.json") != sha256(ticket.identity()).hexdigest()
         ):
             raise ValueError("原始运行身份或输入不一致。")
+        if verify_stress and ticket.stress is not None:
+            # 详情回看从源 INP 还原编号，按同一份 FRD 核对数值、定位和摘要。
+            # 此处不写提取记录，列表摘要仍只读票据。
+            deck, _ = self._verified_inputs(ticket)
+            result = extract(folder, deck)
+            if (
+                result.stress != ticket.stress
+                or result.displacement != ticket.max_displacement
+                or result.reaction != ticket.reaction_force
+            ):
+                raise ValueError("静力结果与原始场不一致。")
+            return result.digests
         return output_digests(folder)
 
     def _checked(self, ticket: ModelTicket) -> ModelTicket:
@@ -264,7 +280,7 @@ class ModelQueue:
             try:
                 if ticket.extractions and not ticket.finished_at:
                     raise ValueError
-                if self._run_files(ticket) != ticket.outputs_sha256:
+                if self._run_files(ticket, verify_stress=True) != ticket.outputs_sha256:
                     raise ValueError
                 if (
                     ticket.can_reextract
@@ -287,6 +303,7 @@ class ModelQueue:
             ticket.frequencies_hz = []
             ticket.max_displacement = None
             ticket.reaction_force = []
+            ticket.stress = None
         return ticket
 
     def _records(
@@ -533,12 +550,14 @@ class ModelQueue:
                 result.digests != ticket.outputs_sha256
                 or len(result.frequencies) != ticket.modes
                 or (result.displacement is not None) != (ticket.analysis == "static")
+                or (result.stress is not None) != (deck.stress_labels is not None)
             ):
                 ticket.message = "提取结果与原始文件或冻结工况不一致。"
             else:
                 ticket.frequencies_hz = result.frequencies
                 ticket.max_displacement = result.displacement
                 ticket.reaction_force = result.reaction
+                ticket.stress = result.stress
                 ticket.status = "completed"
                 ticket.message = result.message
         # 解析期间可能发生文件替换。不得用新摘要更新已固定的原始证据。
@@ -554,6 +573,7 @@ class ModelQueue:
             ticket.frequencies_hz = []
             ticket.max_displacement = None
             ticket.reaction_force = []
+            ticket.stress = None
         record(ticket, started)
 
     def reextract(self, job_id: str, request: ExtractRequest) -> ModelTicket:

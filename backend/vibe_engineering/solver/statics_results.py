@@ -5,7 +5,7 @@ from collections import defaultdict
 from hashlib import sha256
 from pathlib import Path
 
-from . import model_run, r05
+from . import model_frd, r05
 from .contact_geometry import _cross, _minus
 from .model_input import Deck, InvalidModel, Vector
 from .statics_materials import Bodies, resolve, separate
@@ -75,55 +75,6 @@ def _check(run: Path, model: Frozen, deck: StaticDeck) -> dict[str, bytes]:
     ):
         raise ValueError("静力运行身份、日志或终态异常。")
     return files
-
-
-def _rows(
-    frame: bytes, index: int, nodes: int, name: bytes, components: list[bytes]
-) -> list[list[float]]:
-    lines = frame.splitlines()
-    count = len(components)
-    if (
-        len(lines) != nodes + count + 4
-        or lines[0].split() != [str(index).encode(), b"1", b"1"]
-        or lines[1].split()
-        != [b"100CL", b"101", b"1.000000000", str(nodes).encode(), b"0", b"1", b"1"]
-        or lines[2].split() != [b"-4", name, str(count).encode(), b"1"]
-        or lines[-1].strip() != b"-3"
-    ):
-        raise ValueError("静力场步骤、节点数或分量数量不匹配。")
-    for line, component in zip(lines[3 : 3 + count], components, strict=True):
-        if line.split()[:2] != [b"-5", component]:
-            raise ValueError("静力场分量顺序不一致。")
-    values = []
-    for n, line in enumerate(lines[3 + count : -1], 1):
-        if len(line) != 13 + 12 * count or line[:3] != b" -1" or int(line[3:13]) != n:
-            raise ValueError("静力场节点编号不连续。")
-        row = [float(line[i : i + 12]) for i in range(13, len(line), 12)]
-        if not all(map(math.isfinite, row)):
-            raise ValueError("静力场存在非有限值。")
-        values.append(row)
-    return values
-
-
-def _frd(frd: bytes, deck: Deck) -> tuple[list[Vector], list[list[float]]]:
-    if not frd.rstrip().endswith(b" 9999"):
-        raise ValueError("静力结果未完整写入。")
-    marker = b"    1PSTEP"
-    mesh, disp, stress, error = frd.rstrip().removesuffix(b" 9999").split(marker)
-    # 复用原生网格、节点位移和支承校验，完整应力帧与误差帧另行按 FRD 固定列读取。
-    vectors = model_run._fields(mesh + marker + disp + b" 9999", deck, [])
-    if [line.split()[1:2] for line in disp.splitlines()[3:7]] != [
-        [b"D1"],
-        [b"D2"],
-        [b"D3"],
-        [b"ALL"],
-    ]:
-        raise ValueError("位移场分量不符合 XYZ 约定。")
-    tensors = _rows(
-        stress, 2, len(vectors), b"STRESS", b"SXX SYY SZZ SXY SYZ SZX".split()
-    )
-    _rows(error, 3, len(vectors), b"ERROR", [b"STR(%)"])
-    return vectors, tensors
 
 
 def _balance(deck: StaticDeck, forces: list[Vector], vectors: list[Vector]) -> None:
@@ -205,13 +156,6 @@ def _dat(
     return reaction
 
 
-def _mises(t: list[float]) -> float:
-    x, y, z, xy, yz, zx = t
-    return math.sqrt(
-        ((x - y) ** 2 + (y - z) ** 2 + (z - x) ** 2) / 2 + 3 * (xy**2 + yz**2 + zx**2)
-    )
-
-
 def _surface(deck: StaticDeck) -> tuple[list[list[int]], list[int], list[list[int]]]:
     triangles = []
     faces = []
@@ -238,7 +182,7 @@ def _read(
     try:
         files = _check(run, model, deck)
         raw = files["mod.frd"]
-        vectors, tensors = _frd(raw, deck)
+        vectors, tensors = model_frd.static_fields(raw, deck)
         # 采用各节点合力模长之和作分母，纯力偶和闭合面压力的总合力可以为零。
         scale = math.fsum(
             math.hypot(*(deck.loads.get((n, d), 0.0) for d in range(1, 4)))
@@ -258,7 +202,7 @@ def _read(
             math.fsum(v * vectors[n - 1][d - 1] for (n, d), v in deck.loads.items())
             / 2000
         )
-        mises = list(map(_mises, tensors))
+        mises = list(map(model_frd.mises, tensors))
         displacement = [math.hypot(*v) for v in vectors]
         peak = max(displacement)
         stress = max(mises)

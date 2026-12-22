@@ -44,7 +44,7 @@ const view = window.VE
 try {
   view.session = await openSession(view)
   view.assist = assistantClient(view)
-  view.caseEvidence = (node,id,modeIndex) => caseEvidence(view,node,id,modeIndex)
+  view.caseEvidence = (node,id,modeIndex,field) => caseEvidence(view,node,id,modeIndex,field)
   view.benchKind = benchKind
   view.openBench = node => openBench(view,node)
   view.canSimulate = node => canSimulate(view,node)

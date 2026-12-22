@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -12,18 +11,23 @@ BUILD = "请在 CE 根目录执行 npm --prefix frontend run build 后重试。"
 
 
 def check_build(frontend: Path) -> None:
+    from frontend_build import checked_assets
+
     dist = frontend / "dist"
     index = dist / "index.html"
     if not index.is_file():
         raise ValueError(f"前端尚未构建。{BUILD}")
-    assets = re.findall(
-        r"""(?:src|href)=["']/?assets/([\w.-]+\.(?:js|css))["']""",
-        index.read_text(encoding="utf-8"),
-    )
-    if {Path(name).suffix for name in assets} != {".js", ".css"} or any(
-        not (dist / "assets" / name).is_file() for name in assets
-    ):
-        raise ValueError(f"前端构建缺少脚本或样式。{BUILD}")
+
+    def read_asset(name: str) -> bytes:
+        path = dist / name
+        if path.resolve(strict=True) != dist.resolve(strict=True) / name:
+            raise ValueError("前端资源不允许路径重定向。")
+        return path.read_bytes()
+
+    try:
+        checked_assets(index.read_bytes(), read_asset)
+    except (OSError, ValueError) as error:
+        raise ValueError(f"前端构建校验失败，{error} {BUILD}") from error
     inputs = [
         frontend / name
         for name in (

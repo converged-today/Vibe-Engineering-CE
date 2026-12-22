@@ -7,6 +7,22 @@ const sha=x=>typeof x==='string' && /^[a-f0-9]{64}$/.test(x)
 const formal=rev=>/^V[1-9]\d*$/.test(rev)
 const proofFields=['job_id','request_id','ticket_id','run_id','extraction_id','solver_sha256','outputs_sha256']
 
+function checkedStress(job){
+  const s=job.stress
+  const id=n=>Number.isSafeInteger(n)&&n>0
+  const ids=a=>Array.isArray(a)&&a.length>0&&a.every(id)&&new Set(a).size===a.length
+  if(!s||s.source!=='mod.frd'||s.frd_sha256!==job.outputs_sha256['mod.frd']||
+    s.averaging!=='ccx_nodal_components'||s.region!=='all_nodes'||!id(s.node_id)||!id(s.normalized_node_id)||
+    !ids(s.element_ids)||!ids(s.normalized_element_ids)||s.element_ids.length!==s.normalized_element_ids.length||
+    !Array.isArray(s.components)||s.components.length!==6||!s.components.every(Number.isFinite)||
+    !Number.isFinite(s.max_mises)||s.max_mises<0)throw Error('应力来源、区域、节点或平均方法不完整。')
+  const [x,y,z,xy,yz,zx]=s.components
+  const vm=Math.sqrt(((x-y)**2+(y-z)**2+(z-x)**2)/2+3*(xy**2+yz**2+zx**2))
+  if(!Number.isFinite(vm)||Math.abs(vm-s.max_mises)>1e-12*Math.max(vm,s.max_mises))
+    throw Error('节点应力分量与原始峰值不符。')
+  return structuredClone(s)
+}
+
 export function extractReading(record,job,binding) {
   checkReceipt(record,job)
   const last=job.extractions?.at(-1)
@@ -29,6 +45,10 @@ export function extractReading(record,job,binding) {
     job.reaction_force?.length!==3||!job.reaction_force.every(Number.isFinite)))
     throw Error('读数不完整，请检查最大位移及支承反力。')
   const proof=Object.fromEntries(proofFields.map(k=>[k,structuredClone(job[k])]))
+  if(binding?.stress===true){
+    if(modal)throw Error('模态运行不能提供静力应力。')
+    proof.stress=checkedStress(job)
+  }else if(job.stress!=null)throw Error('冻结输入未申请应力输出。')
   if(modal)Object.assign(proof,{modes:job.modes,frequencies_hz:[...frequencies]})
   return {...proof,scope:structuredClone(record.scope),value,unit:modal?'Hz':'mm',
     quantity:modal?'第一阶频率':'最大位移',finished_at:job.finished_at,extracted_at:last.finished_at,
@@ -69,23 +89,27 @@ function sameProof(stored,proof){
   return same(stored,proof)
 }
 
-function reading(proof,history,accepted,modeIndex) {
-  const {scope,unit}=proof
+function reading(proof,history,accepted,modeIndex,field) {
+  const {scope}=proof
+  const stress=field==='mises',unit=stress?'MPa':proof.unit
   const modal=scope.analysis==='frequency'
-  const value=modal?proof.frequencies_hz[modeIndex-1]:proof.value
-  const selector=modal?{modeIndex,quantity:modeIndex===1?'第一阶频率':'第 '+modeIndex+' 阶频率'}:{}
+  const value=stress?proof.stress.max_mises:modal?proof.frequencies_hz[modeIndex-1]:proof.value
+  const selector=stress?{field,quantity:'全模型节点 Mises 峰值'}:modal?{modeIndex,quantity:modeIndex===1?'第一阶频率':'第 '+modeIndex+' 阶频率'}:{}
   const run={...structuredClone(proof),id:proof.run_id,node:scope.analysis_id,caseId:scope.case_id,
     rev:scope.revision,vtSnap:scope.snapshot_id,solver:'CalculiX',accepted,...selector,
-    time:proof.finished_at,value:value+' '+unit,reason:accepted?history.at(-1).reason:'候选',
+    ...(proof.stress?{max_displacement:proof.value}:{}),
+    time:proof.finished_at,unit,value:value+' '+unit,reason:accepted?history.at(-1).reason:'候选',
     history:structuredClone(history)}
   return {value,unit,run,...selector}
 }
 
-export function caseEvidence(view,n,caseId,modeIndex) {
+export function caseEvidence(view,n,caseId,modeIndex,field) {
   const ctx=context(view,n,caseId)
   if(ctx===null)return null
-  const missing=reason=>({value:null,unit:n.kind==='静力分析'?'mm':'Hz',run:null,reason})
+  const missing=reason=>({value:null,unit:field==='mises'?'MPa':n.kind==='静力分析'?'mm':'Hz',run:null,reason})
   if(!ctx.scope)return missing('输入已变更或绑定待复核')
+  if(field!==undefined&&(field!=='mises'||ctx.scope.analysis!=='static'||ctx.binding.stress!==true))
+    return missing('原冻结输入未申请节点应力')
   if(!formal(n.rev))return missing('试算仅供对照')
   if(ctx.scope.analysis==='frequency'){
     if(modeIndex===undefined)modeIndex=1
@@ -99,12 +123,13 @@ export function caseEvidence(view,n,caseId,modeIndex) {
   const proof=cache.items.find(p=>p.run_id===last?.proof?.run_id)
   if(!proof||!sameProof(last.proof,proof))return missing('当前工况无已核验的采信记录')
   if(modeIndex>proof.modes)return missing('归档频率表缺少所选阶次')
-  const accepted=reading(proof,history,true,modeIndex)
+  if(field==='mises'&&!proof.stress)return missing('原运行缺少应力来源')
+  const accepted=reading(proof,history,true,modeIndex,field)
   // 旧决定只能消除首阶冲突。其他阶次或重新提取的候选需按实际核验的频率表确认。
   const reviewed=p=>p.run_id===proof.run_id||(last.reviewed.includes(p.run_id)&&(
-    !proof.modes||!last.proof.modes&&modeIndex===1||last.reviewedSpectra?.some(old=>same(old,p))))
+    !proof.modes&&!proof.stress||!last.proof.modes&&modeIndex===1||last.reviewedSpectra?.some(old=>same(old,p))))
   accepted.candidates=cache.items.filter(p=>!reviewed(p)&&p.modes===proof.modes)
-    .map(p=>({...reading(p,[],false,modeIndex),comparable:true}))
+    .map(p=>({...reading(p,[],false,modeIndex,field),comparable:true}))
   return accepted
 }
 
@@ -184,7 +209,7 @@ export async function reviewCase(view,n,active,load) {
     }
     const decision={proof:structuredClone(proof),reason:reason.trim(),time:new Date().toISOString(),
       reviewed:initial?[proof.run_id]:items.map(p=>p.run_id),automatic:initial}
-    if(!initial&&proof.modes)decision.reviewedSpectra=structuredClone(items.filter(p=>p!==proof))
+    if(!initial&&(proof.modes||proof.stress))decision.reviewedSpectra=structuredClone(items.filter(p=>p!==proof))
     anchor.decisions=[...history,decision]
     try{
       if(!await view.session.flush())throw Error('采信依据保存失败。')

@@ -1,3 +1,5 @@
+import {previewCleanup} from './cleanup.js'
+import {projectHistory} from './project-history.js'
 import {openObjectHistory} from './object-history.js'
 import {exportBackup,openBackup} from './portable.js'
 
@@ -95,12 +97,15 @@ let s=S(),block=N('block');if(!block)return M('变更影响',note('当前系统�
 const trial=V.vt?.current('block')?.trial
 let target=trial?s.rev:s.cadDirty?`草稿-${s.rib}mm`:s.rev
 const list=s.nodes.filter(n=>n.kind&&(n.input==='block'||n.parent==='block')&&!n.standalone)
-const assembly=!trial&&s.assembly!==s.rev
+let positions
+try{positions=V.vt.positions('block')}catch{positions=[]}
+const assembly=!trial&&positions.some(p=>p.rev!==s.rev)
+const adopted=positions.map(p=>'位置 '+p.number+' · '+E(p.rev)).join('，')||'装配位置待核对'
 let checks=new Set(list.filter(n=>(trial&&!n.value||n.rev!==target&&n.value)&&n.id!=='buckling'&&!n.counterpart).map(n=>n.id))
 let issue=!!N('stress')?.mappingIssue,repaired=false
 M('变更影响 · 气缸体',`<div class="ve-row"><span class="ve-tag">${E(target)} · 加强筋 ${s.rib} mm</span><span class="ve-sub">仅检查真实引用及受影响的装配位置</span><div class="ve-fill"></div>${B('cad:block','打开 CAD','box')}</div><div class="ve-grid" style="margin:12px 0"><div>${pic('block')}</div><div><b>换版检查</b><p>实体映射　<span class="ve-green">1 / 1</span></p><p>命名选集　<span id="mapstat" class="ve-green">已匹配</span></p><p>几何处理历史　${(s.ops||[1,1,0]).filter(Boolean).length} 项可重放</p><label><input type="checkbox" id="maperr"> 演练静强度支承 H04 丢失</label><div id="mapfix"></div></div></div>
 <table class="ve-table"><thead><tr><th>零件分析</th><th>当前输入</th><th>已有结果</th><th>更新计划</th></tr></thead><tbody>${list.map(n=>`<tr><td><label><input type="checkbox" data-ci="${n.id}" ${checks.has(n.id)?'checked':''}> ${E(n.name)}</label></td><td>${E(n.rev)}</td><td>${E(n.value||'—')}</td><td>${n.rev===target?(n.value?'输入一致':'待复算'):`采用 ${E(target)} · 复核网格`}</td></tr>`).join('')}</tbody></table>
-<div class="ve-box"><div class="ve-row"><b>总成 ${N('engine').rev} · 仍用 ${s.assembly}</b><div class="ve-fill"></div>${assembly&&!s.cadDirty?B('adopt','核对总成采用','layers','btn'):''}</div><div class="ve-sub">总成采用后再复核整机分析。仅更新零件不会改变总成引用。</div></div><div id="viwarn" class="ve-red"></div>${footer(act('close','取消','','')+'<button id="vapply" class="btn">仅更新输入</button><button id="vcalc" class="btn primary">更新并复算</button>')}`,el=>{
+<div class="ve-box"><div class="ve-row"><b>总成 ${N('engine').rev} · ${adopted}</b><div class="ve-fill"></div>${positions.length?B('adopt',assembly&&!s.cadDirty?'核对总成采用':'装配位置','layers','btn'):''}</div><div class="ve-sub">总成采用后再复核整机分析。仅更新零件不会改变总成引用。</div></div><div id="viwarn" class="ve-red"></div>${footer(act('close','取消','','')+'<button id="vapply" class="btn">仅更新输入</button><button id="vcalc" class="btn primary">更新并复算</button>')}`,el=>{
 $('maperr').onchange=e=>{issue=e.target.checked;repaired=false
 $('mapstat').textContent=issue?'7/8 · H04 需重选':'已匹配';$('mapfix').innerHTML=issue?'<button class="btn" id="remap">核对 Agent 候选 H09</button>':''
 if(issue)$('remap').onclick=()=>{$('mapfix').innerHTML='<p>示例映射 H04 → H09，请确认安装位置一致。</p><button id="mapconfirm" class="btn">确认替换</button>';$('mapconfirm').onclick=()=>{repaired=true;$('mapstat').textContent='8/8 已重选';$('mapfix').textContent='运行前复查网格节点覆盖'}}}
@@ -152,6 +157,12 @@ function removeLocalReceipts(state){
   if(!value||typeof value!=='object'||seen.has(value))continue
   seen.add(value)
   delete value.externalSubmissions
+  // 固定报告保留正文、运行号、提取号和摘要。便携副本不得持有可重送的本机身份。
+  if(value.scope?.input_sha256&&value.run_id&&value.outputs_sha256){
+    delete value.request_id
+    delete value.ticket_id
+    delete value.job_id
+  }
   for(const child of Object.values(value))if(child&&typeof child==='object')stack.push(child)
  }
 }
@@ -207,7 +218,7 @@ V.cmd('sys:'+newid);T('已打开独立副本，原工程保留')
 function download(txt,name,mime='application/json'){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:mime}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
 function storage(el){
 let s=S(),size=(JSON.stringify(s).length/1024).toFixed(1)
-el.innerHTML=`<div class="ve-scroll"><div class="ve-page"><h1>本地存储与恢复</h1>${note('工程保存在本机。可从保存点或 ZIP / JSON 备份恢复为副本，原工程保留。大型 CAD 文档和预览随 ZIP 备份迁移。实机求解文件与执行授权不随副本迁移。')}<h3>当前工程 · ${E(s.nodes[0].name)}</h3><div class="ve-box"><div class="ve-row"><b>${size} K 字符</b><span class="ve-sub">${s.cadVersions.length} 设计版本 · ${s.runs.length} 运行记录 · ${s.snaps.length} 工程快照</span><div class="ve-fill"></div>${act('backup','导出备份','download')}<button id="impbk" class="btn">恢复为副本</button><input type="file" accept=".zip,.json" id="vfile" hidden></div></div><h3>空间管理 · 示例容量</h3><div class="ve-box">${[['设计、网格与输入','1.3 GB','保留'],['已采用结果及报告依赖','3.6 GB','保护'],['未引用的中间文件',s.cleaned?'0 MB':'420 MB',s.cleaned?'已清理':B('cleanup','预览清理','trash-2','btn')]].map(a=>`<div class="ve-job">${a[0]}<span class="ve-fill"></span>${a[1]}　${a[2]}</div>`).join('')}</div>${B('versions','查看历史','history','btn')} ${B('snapshot','保存工程快照','camera','btn')}</div></div>`
+el.innerHTML=`<div class="ve-scroll"><div class="ve-page"><h1>本地存储与恢复</h1>${note('工程保存在本机。可从保存点或 ZIP / JSON 备份恢复为副本，原工程保留。大型 CAD 文档和预览随 ZIP 备份迁移。实机求解文件与执行授权不随副本迁移。')}<h3>当前工程 · ${E(s.nodes[0].name)}</h3><div class="ve-box"><div class="ve-row"><b>${size} K 字符</b><span class="ve-sub">${s.cadVersions.length} 设计版本 · ${s.runs.length} 运行记录 · ${s.snaps.length} 工程快照</span><div class="ve-fill"></div>${act('backup','导出备份','download')}<button id="impbk" class="btn">恢复为副本</button><input type="file" accept=".zip,.json" id="vfile" hidden></div></div><h3>空间管理</h3><div class="ve-box"><div class="ve-row">按工作区复查保存点和未引用文件<div class="ve-fill"></div>${V.session.hasCleanup?B('cleanup','预览清理','trash-2','btn'):'本机服务未开放清理'}</div></div>${V.session.hasSessionEvents?B('projectHistory','工程变更','list','btn'):''} ${B('versions','查看历史','history','btn')} ${B('snapshot','保存工程快照','camera','btn')}</div></div>`
 const f=el.querySelector('#vfile')
 el.querySelector('#impbk').onclick=()=>V.session.hasRecovery?V.recoveryDialog(V,()=>f.click(),importState):f.click()
 f.onchange=async()=>{
@@ -278,6 +289,6 @@ Object.assign(V.actions,{plus,objectHistory:id=>openObjectHistory(V,id),new:()=>
 import:()=>V.session.hasMesh||S().nodes.some(n=>n.stepMesh)?V.openStep(independent):M('导入 STEP · 来源演示',`<input id="stepfile" type="file" accept=".step,.stp">${note('只读取文件名并建立演示工作副本。正式版测量与直接编辑需要实体内核验证。')}`,()=>{$('stepfile').onchange=()=>{if($('stepfile').files[0])independent($('stepfile').files[0].name)}}),
 derive:rev=>{let s=S(),v=s.cadVersions.find(x=>x.rev===rev);if(!v)return;M('基于 '+rev+' 继续设计',note('将把当前设计复制为独立工作副本，原设计、草稿和历史不变。')+footer('<button class="btn primary" id="fromold">创建工作副本</button>'),()=>{$('fromold').onclick=()=>{let id=U('cad');s.nodes.push({id,name:'气缸体 · 派生自 '+rev,type:'part',rev:'V1',parent:'engine',rib:v.rib,source:rev,standalone:true});O('cad',id)}})},
 backup,
-cleanup:()=>M('清理预览 · 模拟',note('可释放 420 MB 未引用的临时文件。已采用结果、快照、报告依赖以及运行日志保留。')+footer('<button class="btn primary" id="cleanc">模拟清理</button>'),()=>{$('cleanc').onclick=()=>{S().cleaned=true;C();R()}})
+projectHistory:()=>projectHistory(V),cleanup:()=>previewCleanup(V)
 })
 })();

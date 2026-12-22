@@ -1,0 +1,39 @@
+// 对实际 V1 编译结果逐字节核对。write:false 不触碰主工作台 dist。
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
+import {createHash} from 'node:crypto'
+import {build} from 'vite'
+
+const root=fileURLToPath(new URL('../../',import.meta.url))
+const digest=(bytes,encoding='hex')=>createHash('sha256').update(bytes).digest(encoding)
+const source=name=>readFile(root+'src/v1/'+name+'.js','utf8')
+
+test('生产构建独立资源保留原字节、相对路径、手册完整性和所有异步分块',async()=>{
+ const images=await source('assets'),cae=await source('cae')
+ const previews=JSON.parse(images.slice(images.indexOf('{'),images.lastIndexOf('}')+1))
+ const handbook=Buffer.from(cae.match(/const handbook27="([^"]+)"/)[1],'base64')
+ const result=await build({root,base:'./',logLevel:'error',build:{write:false}})
+ const files=new Map(result.output.map(item=>[item.fileName,item.type==='chunk'?item.code:item.source]))
+ const index=files.get('index.html'),manifest=files.get('ve-build.json')
+ assert.ok(index.includes('name="ve-build" content="'+digest(manifest)+'"'))
+ const {assets}=JSON.parse(manifest)
+ const paths=[...files.keys()].filter(path=>path.startsWith('assets/'))
+ assert.deepEqual(Object.keys(assets).sort(),paths.sort())
+ for(const path of paths)assert.equal(digest(files.get(path)),assets[path],path)
+ const js=files.get(index.match(/src="\.\/(assets\/index-[\w-]+\.js)"/)[1])
+ function assertResource(relative,original){
+  assert.ok(js.includes('./assets/'+relative),relative)
+  assert.deepEqual(Buffer.from(files.get('assets/'+relative)),original)
+  assert.ok(!js.includes(original.toString('base64')),relative)
+ }
+ for(const [name,url] of Object.entries(previews)){
+  const [,kind,content]=url.match(/^data:image\/(png|webp);base64,(.+)$/)
+  const bytes=Buffer.from(content,'base64')
+  assertResource('ve-preview-'+name+'-'+digest(bytes)+'.'+kind,bytes)
+ }
+ assertResource('ve-handbook-'+digest(handbook)+'.bin',handbook)
+ assert.ok(js.includes('sha256-'+digest(handbook,'base64')))
+ assert.ok(js.includes('sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"'))
+})

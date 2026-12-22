@@ -41,12 +41,16 @@ def trials_router(workspace: Path) -> APIRouter:
             raw.extend(block)
         try:
             obj = decode(raw)
-            if not isinstance(obj, dict) or obj.keys() != _FIELDS[op] | {
-                "revision",
-                "scope",
-            }:
+            if not isinstance(obj, dict):
+                raise TypeError
+            if "group_id" in obj and (
+                not isinstance(obj["group_id"], str)
+                or not 1 <= len(obj["group_id"]) <= 256
+            ):
                 raise ValueError
-        except (ValueError, RecursionError) as exc:
+            if obj.keys() - {"group_id"} != _FIELDS[op] | {"revision", "scope"}:
+                raise ValueError
+        except (ValueError, TypeError, RecursionError) as exc:
             raise HTTPException(422, "请检查 JSON、字段或重复键。") from exc
         try:
             result = await run_in_threadpool(service.execute, op, project, obj)

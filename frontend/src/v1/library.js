@@ -1,4 +1,8 @@
 import {same} from './mechanics-state.js'
+import * as Files from './document-files.js'
+import {exportPdf,pdfPages,valueCandidates} from './document-values.js'
+import {fingerprint} from './portable.js'
+import {massLedger,massReport,showMassLedger} from './mass-ledger.js'
 
 ;(()=>{
 
@@ -37,6 +41,7 @@ function objectLabel(n){
  return [node(n.parent)?.name,n.name,n.code||n.id].filter(Boolean).join(' / ')
 }
 V.objectLabel=objectLabel
+V.showMassLedger=id=>showMassLedger(V,id)
 const model=n=>['part','assembly'].includes(n?.type)&&!n.standalone
 function ownerOf(key=S().selected){
  const n=node(key)
@@ -113,24 +118,29 @@ function matchesInput(r,n,c){
   (n.vtSnap||'')===(r.vtSnap||'')&&(!input.vtSnap||input.vtSnap===snap)&&
   (!r.key||target!==n||!V.vtCompatible||V.vtCompatible(r))
 }
-function matchesMode({run,value,unit},modeIndex){
+function matchesMode({run,value,unit},modeIndex,field){
+ if(field!==undefined)return field==='mises'&&modeIndex===undefined&&run?.field===field&&
+  run.scope?.analysis==='static'&&unit==='MPa'&&value===run.stress?.max_mises&&
+  run.stress?.frd_sha256===run.outputs_sha256?.['mod.frd']&&run.stress?.region==='all_nodes'&&
+  run.stress?.averaging==='ccx_nodal_components'
+ if(run?.field==='mises')return false
  if(modeIndex===undefined)return !run?.modeIndex
  return Number.isInteger(modeIndex)&&modeIndex>=1&&modeIndex<=24&&run?.modeIndex===modeIndex&&
   run.scope?.analysis==='frequency'&&unit==='Hz'&&Array.isArray(run.frequencies_hz)&&run.frequencies_hz.length===run.modes&&
   modeIndex<=run.modes&&Number.isFinite(value)&&value>=0&&run.frequencies_hz[modeIndex-1]===value
 }
-function caseResult(n,c,modeIndex){
+function caseResult(n,c,modeIndex,field){
  const primary=c.id===conditions(n)[0].id,target=primary?n:c
  const pending='暂无正式读数'
  if(n.counterpart||String(n.rev).startsWith('草稿-'))return {pending:'草稿或对算'}
- const evidence=V.caseEvidence?.(n,c.id,modeIndex)
+ const evidence=V.caseEvidence?.(n,c.id,modeIndex,field)
  // 外部冻结输入的唯一读口。未采信、已失效或不可核验时不得借用页面显示值。
- if(evidence!=null||target.externalBinding||modeIndex!==undefined){
+ if(evidence!=null||target.externalBinding||modeIndex!==undefined||field!==undefined){
   const {value,unit,run,reason,candidates=[]}=evidence||{}
   const selected=modeIndex===undefined&&run?.modeIndex!==undefined?1:modeIndex
   const valid=run?.accepted===true&&run.id&&run.node===n.id&&run.caseId===c.id&&run.rev===n.rev&&
-   Number.isFinite(value)&&matchesMode(evidence,selected)
-  return {x:valid?value:null,u:unit||'',run:valid?run:null,external:true,modeIndex:selected,
+   Number.isFinite(value)&&matchesMode(evidence,selected,field)
+  return {x:valid?value:null,u:unit||'',run:valid?run:null,external:true,modeIndex:selected,field,
     pending:reason||(selected!==undefined?'原始阶次待核对':pending),candidates:valid?candidates:[]}
  }
  const value=target.value
@@ -153,15 +163,15 @@ function current(src){
   return {name:objectLabel(n),x:null,u:'',ref:'关联对象已改变',pending:'待复核'}
  const caseId=caseKey(n,src.caseId),c=conditions(n).find(c=>c.id===caseId&&!c.historic)
  if(!c)return {name:objectLabel(n),x:null,u:'',caseId,ref:'原工况不可用',pending:'待复核'}
- const result=caseResult(n,c,src.modeIndex),name=objectLabel(n)+(n.cases?.length>1?' · '+c.name:'')+
-  (result.modeIndex!==undefined?' · 第 '+result.modeIndex+' 阶频率':'')
+ const result=caseResult(n,c,src.modeIndex,src.field),name=objectLabel(n)+(n.cases?.length>1?' · '+c.name:'')+
+  (src.field==='mises'?' · 全模型节点 Mises 峰值':result.modeIndex!==undefined?' · 第 '+result.modeIndex+' 阶频率':'')
  return {name,x:null,u:'',...result,caseId,caseName:c.name,ref:[n.rev,result.run?.id||result.pending].filter(Boolean).join(' · '),key:src.key};
  }
  if(src.kind==='CAD'){
-  const design=V.vt?.current(src.key)
-  const mass=design?design.mass:n?.mass
-  const valid=model(n)&&(!src.owner||inScope(n,src.owner))&&Number.isFinite(mass)
-  return {name:objectLabel(n)+'设计质量',x:valid?mass:null,u:'kg',ref:['CAD',design?.key||n?.rev].filter(Boolean).join(' · '),key:n?.id,pending:'缺少质量'}
+  const ledger=model(n)&&(!src.owner||inScope(n,src.owner))?massLedger(V,n.id):null
+  const pending=!ledger?'关联位置已改变':ledger.missing?'数据不全 · 缺 '+ledger.missing+' 项':''
+  return {name:objectLabel(n)+'设计质量',x:ledger?.kg??null,u:'kg',ledger,
+   ref:['CAD',ledger?.basis,ledger?.rev,pending].filter(Boolean).join(' · '),key:ledger?.id,pending}
  }
  return {name:src.name,x:Number.isFinite(src.x)?src.x:null,u:src.u,ref:src.kind+' · '+src.ref,pending:'缺少读数'}
 }
@@ -190,9 +200,9 @@ const displayDelta=x=>x!==0&&Math.abs(x)<.0001?(x>0?'+':'')+String(x):sign(x)
 function alternatives(r,src){
  if(!r.run)return []
  const n=node(src.key),c=conditions(n).find(item=>item.id===r.caseId)
- if(r.external)return r.candidates.filter(a=>a.run?.id&&a.run.id!==r.run.id&&a.run.node===n.id&&matchesMode(a,r.modeIndex)&&
+ if(r.external)return r.candidates.filter(a=>a.run?.id&&a.run.id!==r.run.id&&a.run.node===n.id&&matchesMode(a,r.modeIndex,r.field)&&
   a.run.caseId===c.id&&a.run.rev===n.rev&&a.run.accepted!==true).map(a=>({
-   run:a.run,x:a.value,u:a.unit,modeIndex:r.modeIndex,comparable:a.comparable===true&&same(a.run.scope,r.run.scope)&&a.run.modes===r.run.modes,id:a.run.id}))
+   run:a.run,x:a.value,u:a.unit,modeIndex:r.modeIndex,field:r.field,comparable:a.comparable===true&&same(a.run.scope,r.run.scope)&&a.run.modes===r.run.modes,id:a.run.id}))
  const alternatives=(S().runs||[]).filter(a=>a.id!==r.run.id&&a.accepted===false&&sameCase(a,n,c)).map(a=>{
   const comparable=matchesInput(a,n,c)&&!!a.input&&!!r.run.input&&a.solver===r.run.solver&&
    (!a.key||!r.run.key||a.key===r.run.key)&&same(a.input,r.run.input)
@@ -230,6 +240,7 @@ V.requirementStatus=rid=>{
 }
 function rowActions(row){
  const actions=[]
+ if(row.ledger)actions.push(btn('massLedger','质量明细','','lib-link'),btn('unlink','解绑','','lib-link'))
  if(row.run){
   actions.push(btn('evidence','查看依据','','lib-link'))
   if(row.external)actions.push(btn('source','核对结果','','lib-link'))
@@ -296,8 +307,12 @@ function caseChoices(owner){
   const binding=(index?c:n).externalBinding
   const modes=!c.historic&&binding?.analysis==='frequency'&&Number.isInteger(binding.modes)&&
    binding.modes>0&&binding.modes<=24&&binding.modes===binding.model?.modes?binding.modes:0
-  return [{id:index?n.id+'#'+c.id:n.id,src,modes,input:binding?.model?.input_sha256,value:modes?'原始频率 '+modes+' 阶':actual(current(src)),
-   name:objectLabel(n)+' · '+(c.name||c.id)+(c.historic?'（历史示例）':'')}]
+  const choice={id:index?n.id+'#'+c.id:n.id,src,modes,input:binding?.model?.input_sha256,value:modes?'原始频率 '+modes+' 阶':actual(current(src)),
+   name:objectLabel(n)+' · '+(c.name||c.id)+(c.historic?'（历史示例）':'')}
+  if(c.historic||binding?.analysis!=='static'||binding.stress!==true)return [choice]
+  const stress={...src,field:'mises'}
+  return [{...choice,name:choice.name+' · 最大位移'},
+   {...choice,id:choice.id+'#mises',name:choice.name+' · 全模型节点 Mises 峰值（MPa）',src:stress,value:actual(current(stress))}]
  }))
 }
 function renderModes(f,choices){
@@ -340,7 +355,7 @@ function bind(rid,m){
  }
  if(!src.key||!node(src.key))return '来源在当前工程中不可用';
  if(m.sources.some(s=>s.key===src.key&&caseKey(node(src.key),s.caseId)===caseKey(node(src.key),src.caseId)&&
-   (s.modeIndex??1)===(src.modeIndex??1)))return '该来源已绑定';
+   s.field===src.field&&(s.modeIndex??1)===(src.modeIndex??1)))return '该来源已绑定';
  const cur=current(src);if(cur.x!=null&&converted(cur.x,cur.u,m.unit)==null)return '请先核对数据单位，目标单位为 '+m.unit
  }else{
  if(d.x===''||!Number.isFinite(+d.x)||!d.name.trim()||!d.ref.trim())return '工况、读数与记录编号都需要填写';
@@ -422,6 +437,7 @@ V.req=(el,requested)=>{
   const related=rid==='req1'&&node('doc1')||asDoc().find(d=>d.parent===n.parent)
   if(related)V.open('docs',related.id);else newDoc(n.parent)
  }
+ if(k==='massLedger'&&src?.kind==='CAD')return V.showMassLedger(src.key)
  if(k==='source'){
   if(src.kind==='CAD')return V.open('cad',src.key)
   const n=node(src.key),cid=caseKey(n,src.caseId)
@@ -455,17 +471,24 @@ function reportRevision(parent){
  return modelNode?.rev||'未指定'
 }
 // 归档以正文实际引用的对象为边界。同一次运行即使被多个指标引用也只保留一份。
+const references=d=>Files.resolveReferences(d,key=>({doc:L().docs?.[key],name:node(key)?.name}))
 function evidenceSet(d){
  return {template:'requirement-v1',system:V.sys?.()||S().systemKey,name:node('engine')?.name,
   document:{version:d.version,parent:d.parent,design:reportRevision(d.parent),owner:objectLabel(node(d.parent))},
-  requirements:[],readings:[],runs:[],attachments:d.origin?[d.origin]:[]}
+  requirements:[],readings:[],runs:[],attachments:references(d),origin:d.origin}
 }
 function capture(set,row,metric){
  const {run,candidates=[],...data}=row
  function index(r){
   if(!r)return
   const found=set.runs.findIndex(x=>x.id===r.id&&x.node===r.node&&x.caseId===r.caseId&&x.rev===r.rev&&
-   x.ticket_id===r.ticket_id&&x.extraction_id===r.extraction_id&&same(x.scope,r.scope)&&same(x.frequencies_hz,r.frequencies_hz))
+   x.ticket_id===r.ticket_id&&x.extraction_id===r.extraction_id&&same(x.scope,r.scope)&&same(x.frequencies_hz,r.frequencies_hz)&&
+   same(x.outputs_sha256,r.outputs_sha256)&&same(x.stress,r.stress)&&x.max_displacement===r.max_displacement)
+  if(r.stress){
+   // 同份 FRD 可同时提供位移和应力。选择的量与单位只属于各条读数。
+   const {field,value,unit,quantity,...shared}=r
+   return found<0?set.runs.push(shared)-1:found
+  }
   if(r.modeIndex!==undefined){
    // 一次运行只存一张原始频率表。各读数用自己的阶次，避免首个引用的值代表所有阶。
    const {modeIndex,value,quantity,...shared}=r
@@ -496,6 +519,7 @@ function report(set){
     const value=actual(row)+(row.value!=null&&row.u!==m.unit?'（'+row.value+' '+m.unit+'）':'')
     lines.push('- '+[row.src.role,row.name,row.ref,value,row.status,
      row.delta!=null?'余量 '+displayDelta(row.delta)+' '+diffUnit(m):null].filter(Boolean).join(' · '))
+    if(row.ledger)lines.push(...massReport(row.ledger))
     for(const a of row.candidates)lines.push('- 对算候选 '+[a.id,a.modeIndex?'第 '+a.modeIndex+' 阶':'',actual(a),a.status,a.conflict?'待复核':''].filter(Boolean).join(' · '))
    }
   }
@@ -503,9 +527,11 @@ function report(set){
  lines.push('','## 本报告运行索引')
  if(!set.runs.length)lines.push('没有引用正式运行。')
  for(const r of set.runs){
-  const values=r.selectedModes?.map(i=>'第 '+i+' 阶 '+r.frequencies_hz[i-1]+' Hz').join('、')
+  const values=r.stress?'最大位移 '+r.max_displacement+' mm':r.selectedModes?.map(i=>'第 '+i+' 阶 '+r.frequencies_hz[i-1]+' Hz').join('、')
   lines.push('- '+[r.id,node(r.node)?.name||r.node,r.rev,r.vtSnap,r.caseId||r.input?.caseId,r.solver||'未附求解器',
    r.mesh||r.scope?.source_sha256||'未附网格',values??r.value??'未附读数',r.accepted?'已采信':'候选记录',r.reason].filter(Boolean).join(' · '))
+  if(r.stress)lines.push('- 全模型节点 Mises 峰值 '+r.stress.max_mises+' MPa · 原节点 '+r.stress.node_id+
+    ' · 相邻单元 '+r.stress.element_ids.join('、')+' · 由 CalculiX 外推至节点并平均的六个分量计算，非积分点峰值 · FRD '+r.stress.frd_sha256)
   if(r.scope)lines.push('- '+[r.scope.object_id,r.scope.model_id,r.scope.input_sha256,r.ticket_id,r.request_id,r.extraction_id].filter(Boolean).join(' · '))
  }
  if(set.runs.some(r=>r.selectedModes))lines.push('已列频率按求解器原始阶次读取。未区分刚体与弹性模态，未做振型配对。')
@@ -535,14 +561,15 @@ function resolveDoc(d,set){
   const c=conditions(n).find(c=>c.id===caseKey(n,cid))
   if(!c||c.historic&&n.rev!==c.rev)return '原工况已失效，暂无正式读数'
   const src={kind:c.historic?'示例工况':'CAE',caseId:c.id,key:n.id}
-  if(mode!==undefined){
+  if(mode==='mises'&&n.kind==='静力分析'&&!c.historic)src.field='mises'
+  else if(mode!==undefined){
    if(c.historic||!/^([1-9]|1\d|2[0-4])$/.test(mode))return '原始阶次无效，暂无正式读数'
    src.modeIndex=Number(mode)
   }
   const row=current(src)
   capture(set,{...row,src})
   if(key==='一阶频率')return actual(row)
-  return [objectLabel(n),c.name,n.rev,row.modeIndex?'原始第 '+row.modeIndex+' 阶':'',c.historic?'历史示例':row.run?.id,actual(row),row.x==null?row.pending:''].filter(Boolean).join(' · ')
+  return [objectLabel(n),c.name,n.rev,row.field==='mises'?'全模型节点 Mises 峰值':row.modeIndex?'原始第 '+row.modeIndex+' 阶':'',c.historic?'历史示例':row.run?.id,actual(row),row.x==null?row.pending:''].filter(Boolean).join(' · ')
  })
 }
 function snapshotDoc(n,d){
@@ -576,49 +603,119 @@ function markup(md){
  }
  return out.join('')
 }
-const externalMemo=new WeakMap();
-async function addExternal(file,prior){
- if(!file)return;
- if(file.size>650*1024)return V.toast('离线样机仅预览 650 KB 以内的外部文件');
- const ext=file.name.split('.').pop().toLowerCase(),kind=({md:'md',txt:'md',csv:'csv',png:'image',jpg:'image',jpeg:'image',pdf:'pdf'})[ext];
- if(!kind)return V.toast('请选择 Markdown、TXT、CSV、PNG、JPEG 或 PDF');
- const origin=S();
- try{
-  const bytes=await file.arrayBuffer(),hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(x=>x.toString(16).padStart(2,'0')).join('');
-  if(S()!==origin)return;
-  if(prior&&(prior.hash!==hash||prior.attachmentKind!==kind)){
-   prior.mismatch=true;externalMemo.delete(prior);refresh();return V.toast('内容已变化，原始引用保留。请选择原文件或另建引用。')
-  }
-  const data=kind==='image'||kind==='pdf'?bytes:new TextDecoder().decode(bytes),key=prior?null:addDoc(file.name,{kind:'external',attachmentKind:kind,bytes:file.size,body:'',hash});
-  const entry=prior||docData(key);
-  externalMemo.set(entry,data);entry.mismatch=false;
-  if(prior)refresh();else V.open('docs',key)
- }catch(err){V.toast('无法读取或校验所选内容，外部引用未改变。')}
+function fileSource(item){
+ if(item.missing)throw Error('引用的附件修订已失效。')
+ if(item.kind==='attachment')return item
+ const found=Files.atVersion(L().docs?.[item.id],item.version)
+ if(!found||found.kind!=='external'||found.hash!==item.hash)throw Error('原外部引用已失效。')
+ return found
 }
-function externalContent(el,d,n){
- const meta=`外部引用 · ${d.bytes} 字节 · SHA-256 ${d.hash?.slice(0,12)}…`;
- if(!externalMemo.has(d))return note(meta+'。'+(d.mismatch?'所选文件内容已变化。':'当前会话尚未关联原件。')+' 请重新选择并核对原文件。','warn');
- const data=externalMemo.get(d),kind=d.attachmentKind;
- const sub=note(meta+'。当前仅在内存中预览，重新打开页面后需重新定位。','info');
- if(kind==='md')return sub+`<div class="lib-mark">${markup(data)}</div>`;
- if(kind==='csv')return sub+csvBody(data);
- const url=URL.createObjectURL(new Blob([data],{type:kind==='pdf'?'application/pdf':'image/'+(n.name.toLowerCase().endsWith('.png')?'png':'jpeg')}));
- el._dispose=()=>URL.revokeObjectURL(url);
- return sub+(kind==='pdf'?`<iframe class="lib-pdf" title="外部 PDF 预览" src="${e(url)}"></iframe>`:`<img class="lib-preview" alt="外部图片预览" src="${e(url)}">`)
+const fileInfo=item=>[item.filename,'D'+item.version,item.bytes+' 字节','SHA-256 '+item.hash].join(' · ')
+function fileList(refs,locked){
+ if(!refs.length)return ''
+ return '<h3>引用附件</h3>'+refs.map((item,index)=>{
+  const action=(key,text)=>btn(key,text,'','lib-link','data-index="'+index+'"')
+  const source=item.missing?'修订缺失':locked?'固定副本':item.follow?'跟随最新修订':'固定修订'
+  return '<div class="lib-box" data-attachment="'+index+'">'+
+   '<div class="lib-small">'+e(source+' · '+(item.missing?item.filename:fileInfo(item)))+'</div>'+
+   '<div class="lib-row">'+(item.missing?'':action('previewFile',item.page?'查看第 '+item.page+' 页':'查看原件')+action('downloadFile','下载原件'))+
+   (!locked&&!item.origin?action('unlinkFile','解除引用'):'')+'</div></div>'
+ }).join('')
+}
+function fileView(entry,content,page=1){
+ if(entry.attachmentKind==='md')return {html:'<div class="lib-mark">'+markup(content.text)+'</div>'}
+ if(entry.attachmentKind==='csv')return {html:csvBody(content.text)}
+ const pdf=entry.attachmentKind==='pdf'
+ const url=URL.createObjectURL(new Blob([content.data],{type:pdf?'application/pdf':entry.mime}))
+ const html=pdf?'<iframe class="lib-pdf" title="PDF 预览" src="'+e(url)+'#page='+(Number.isInteger(page)&&page>0?page:1)+'"></iframe>':
+  '<img class="lib-preview" alt="'+e(entry.filename)+'" src="'+e(url)+'">'
+ return {html,release:()=>URL.revokeObjectURL(url)}
+}
+function releaseWith(el,release){
+ if(!release)return
+ const dispose=el._dispose
+ el._dispose=()=>{dispose?.();release()}
+}
+function fileHistory(d,n){
+ return (d.versions||[]).map((record,i)=>
+  '<div class="lib-box"><b>历史修订 D'+e(record.version)+'</b><p>'+e(fileInfo(record))+'</p>'+
+  btn('previewVersion','查看此版','','lib-link','data-version="'+i+'"')+btn('downloadVersion','下载此版','','lib-link','data-version="'+i+'"')+
+  (record.kind==='external'?btn('relocateVersion','重新定位此版','','lib-link','data-version="'+i+'"'):'')+'</div>').join('')
+}
+function asAttachment(d,n){
+ const title=d.kind==='external'?'外部引用':'工程副本'
+ return '<div class="lib-small lib-topgap">'+e(title+' · '+fileInfo(Files.metadata(d,n.name)))+'</div>'+
+  (d.locatedName?note('本次定位文件 · '+d.locatedName):'')+
+  '<div data-original aria-live="polite">正在核验原件…</div>'+fileHistory(d,n)
+}
+function appendRevision(n,d,changes){
+ d.changes.unshift({v:d.version,body:d.body,attachments:copy(d.attachments||[]),at:new Date().toISOString()})
+ d.version++
+ Object.assign(d,changes)
+ n.rev='D'+d.version
+ log('docs','保存 '+n.name+' '+n.rev)
+}
+function attachFile(n,d){
+ const rows=asDoc().filter(x=>Files.isFile(L().docs[x.id]))
+ if(!rows.length)return V.toast('请先导入附件或建立外部引用。')
+ const files=new Map(rows.map(x=>[x.id,[docData(x.id),...(docData(x.id).versions||[])].map(f=>Files.metadata(f,x.name))]))
+ const choices=rows.map(x=>option(x.id,objectLabel(x)+' · D'+docData(x.id).version+' · '+docData(x.id).hash.slice(0,12))).join('')
+ form('关联附件',label('文件','<select name="file">'+choices+'</select>')+
+  label('修订方式','<select name="policy"></select>')+
+  note('保存新的文档修订。锁定报告时会核对并固定所选原件。'),'确认关联',q=>{
+   const versions=files.get(q.file),follow=q.policy==='follow'
+   const chosen=follow||q.policy==='current'?versions?.[0]:versions?.slice(1).find(f=>'D'+f.version===q.policy)
+   const file=chosen&&Files.atVersion(L().docs?.[q.file],follow||q.policy==='current'?null:chosen.version)
+   if(!Files.isFile(file)||!node(q.file)||file.hash!==chosen.hash||file.version!==chosen.version)return '文件已变化，请重新选择'
+   const refs=d.attachments||[]
+   if(refs.some(x=>x.id===q.file&&(x.follow||follow||x.version===chosen.version)))return '此文档已引用该文件或正在跟随其修订'
+   appendRevision(n,d,{attachments:[...refs,Files.reference(file,q.file,node(q.file).name,follow)]})
+  },f=>{
+   const select=f.elements.file
+   const draw=()=>{
+    const [latest,...older]=files.get(select.value)
+    f.elements.policy.innerHTML=option('current','固定当前修订 D'+latest.version)+option('follow','跟随最新修订')+
+      older.map(file=>option('D'+file.version,'固定历史修订 D'+file.version+' · '+file.filename+' · '+file.hash.slice(0,12))).join('')
+   }
+   select.onchange=draw
+   draw()
+  })
 }
 function download(text,mime,name){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name.replace(/[<>:"/\\|?*]/g,'-');a.href=url;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
-function exportDoc(n,d,type){
- const text=resolveDoc(d),name=n.name+'-D'+d.version;
- if(type==='md')return download(text,'text/markdown;charset=utf-8',name+'.md');
- if(type==='csv')return download('\uFEFF'+text,'text/csv;charset=utf-8',n.name);
+const attachmentIndex=refs=>refs.length?'\n\n## 引用附件\n'+refs.map(item=>'- '+fileInfo(item)).join('\n'):''
+async function exportDoc(n,d,type,active){
+ const name=n.name+'-D'+d.version,refs=references(d),workspace=V.session.workspace
+ const text=resolveDoc(d)+(d.locked?'':attachmentIndex(refs))
+ if(type==='csv')return download('\uFEFF'+text,'text/csv;charset=utf-8',n.name)
+ for(const ref of refs){
+  await Files.readAttachment(workspace,fileSource(ref))
+  if(!active())return
+ }
+ const deliver=async(data,mime)=>{
+  const bytes=typeof data==='string'?new TextEncoder().encode(data):data
+  const hash=await fingerprint(bytes)
+  if(!active())return
+  download(data,mime,name+'.'+type)
+  ;(L().exports??=[]).push({id:n.id,version:d.version,template:d.evidence?.template||'requirement-v1',
+   format:type,at:new Date().toISOString(),hash,attachments:refs.map(r=>r.hash)})
+  log('docs','导出 '+name+' · '+type.toUpperCase())
+  save()
+ }
+ if(type==='md')return deliver(text,'text/markdown;charset=utf-8')
+ if(type==='pdf'&&V.session.hasDocumentPdf)return deliver(await exportPdf(workspace,name,text),'application/pdf')
  const html=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>${e(n.name)}</title><style>body{max-width:810px;margin:3em auto;padding:0 24px;font:15px/1.75 system-ui,sans-serif;color:#213750;overflow-wrap:anywhere}h2{font-size:26px}h3{margin-top:24px}table{border-collapse:collapse;max-width:100%}th,td{border:1px solid #d1d9e6;padding:6px 12px;overflow-wrap:anywhere}th{background:#f6f8fa}p{margin:5px 0;white-space:pre-wrap}small{color:#58718b}h2,h3{break-after:avoid}p{break-inside:avoid}@page{size:A4;margin:20mm}</style><small>Vibe Engineering　·　${e(name)}　·　${d.locked?'固定版本':'当前内容副本'}</small>${markup(text)}</html>`;
- if(type==='html')return download(html,'text/html;charset=utf-8',name+'.html');
+ if(type==='html')return deliver(html,'text/html;charset=utf-8');
  const frame=document.createElement('iframe');frame.style.cssText='width:1px;height:1px;position:fixed;left:-20px;top:0;border:0';frame.onload=()=>{const w=frame.contentWindow;w.focus();w.print();setTimeout(()=>frame.remove(),45000)};frame.srcdoc=html;document.body.append(frame)
 }
 function addDoc(name,data){
- const key=id('doc');S().nodes.push({id:key,name,parent:data.parent||'engine',rev:'D1',type:'doc'});Object.assign(docData(key),data);log('docs','新增 '+name);return key
+ const key=id('doc')
+ S().nodes.push({id:key,name,parent:data.parent||'engine',rev:'D1',type:'doc'})
+ if(Files.isFile(data))(L().docs??={})[key]=Object.assign(data,{body:'',changes:[]})
+ else Object.assign(docData(key),data)
+ log('docs','新增 '+name)
+ return key
 }
 function newDoc(parent=ownerOf(),name='',initial){
  const title=initial!=null?'从当前内容创建副本':'新建 Markdown 文档'
@@ -630,24 +727,6 @@ function newDoc(parent=ownerOf(),name='',initial){
  })
 }
 V.newDocument=newDoc
-function importFile(file){
- if(!file)return;
- const ext=file.name.split('.').pop().toLowerCase(),k=({md:'md',txt:'md',csv:'csv',png:'image',jpg:'image',jpeg:'image',pdf:'pdf'})[ext];
- if(!k)return V.toast('请选择 Markdown、TXT、CSV、PNG、JPEG 或 PDF');
- if(file.size>650*1024)return V.toast('原型为浏览器本地存储，请选小于 650 KB 的演示附件');
- const reader=new FileReader(),origin=S(),parent=ownerOf();
- reader.onerror=()=>V.toast('文件读取失败');
- reader.onload=()=>{
- if(origin!==S())return V.toast('工程已切换，请重新导入');
- let text=String(reader.result);
- if(k==='pdf'||k==='image'){
- const prefix=k==='pdf'?'application/pdf':ext==='png'?'image/png':'image/jpeg';
- text='data:'+prefix+';base64,'+text.split(',').pop()
- }
- V.open('docs',addDoc(file.name,{parent,kind:k,body:text,imported:true,bytes:file.size}))
- };
- if(k==='pdf'||k==='image')reader.readAsDataURL(file);else reader.readAsText(file,'utf-8')
-}
 function csvBody(src){
  const rows=[],row=[];let part='',q=false;
  for(let i=0;i<=src.length&&rows.length<50;i++){
@@ -658,27 +737,205 @@ function csvBody(src){
  }
  return `<div class="lib-tablewrap"><table class="lib-grid">${rows.map((r,i)=>'<tr>'+r.map(c=>i?'<td>'+e(c)+'</td>':'<th>'+e(c)+'</th>').join('')+'</tr>').join('')}</table></div>${note('只读预览，最多 50 行、18 列。不执行公式。')}`
 }
+function sourceLabel(item){
+ return (item.page?'第 '+item.page+' 页 · ':'')+'第 '+item.line+' 行 · 第 '+item.column+' 列'
+}
+function excerpt(origin){
+ if(!origin?.text)return ''
+ return '<details open><summary>取值原文 · '+e(sourceLabel(origin))+'</summary>'+
+  '<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(origin.text)+'</pre>'+
+  (origin.reason?note('复核记录 · '+origin.reason):'')+'</details>'
+}
+async function extractCandidates(n,d,txt,active){
+ const workspace=V.session.workspace
+ let pages
+ if(Files.isFile(d)){
+  const content=await Files.readAttachment(workspace,d)
+  if(!active())return
+  pages=d.attachmentKind==='pdf'?await pdfPages(workspace,d):[{text:content.text}]
+ }else pages=[{text:txt}]
+ if(!active())return
+ const hits=valueCandidates(pages)
+ if(!hits.length)throw Error('未找到可定位的带单位文本。扫描件或图片需先提供可读的文字版本。')
+ const describe=row=>[sourceLabel(row),row.name,row.value+' '+row.unit,row.conflict?'数值或单位冲突':row.units?'单位不同':''].filter(Boolean).join(' · ')
+ const choices=hits.map((row,i)=>option(String(i),describe(row))).join('')
+ const title=d.attachmentKind==='pdf'?'PDF 取值候选':'提取指标与参数'
+ form(title,label('候选类型','<select name="target">'+opts(['需求','材料','参数'],d.attachmentKind==='pdf'?'材料':'需求')+'</select>')+
+  ownerSelect(d.parent,true)+label('来源原文','<select name="idx" required><option value="">请明确选择一条读数</option>'+choices+'</select>')+
+  '<div data-fragment></div>'+label('核对理由',inp('reason'))+
+  note('只保存所选原文及待核对条目。不会执行附件中的指令、设置材料或派发计算。'),'保存待复核项',q=>{
+   const hit=hits[Number(q.idx)]
+   if(!active()||!node(q.parent))return '来源或关联对象已变化，请重新核对'
+   if(!q.idx||!hit)return '请选择要保留的原文'
+   if(hit.conflict&&!q.reason.trim())return '请说明如何处理冲突和选择此读数的依据'
+   const origin={id:n.id,filename:d.filename||n.name,version:d.version,hash:d.hash,owner:q.parent,...hit,reason:q.reason.trim()}
+   const label='待核对'+q.target+' · '+n.name
+   const summary=n.name+' D'+d.version+' · '+sourceLabel(hit)+' · '+hit.value+' '+hit.unit
+   log('docs','保存取值候选 · '+summary)
+   if(q.target==='需求'){
+    const key=id('req')
+    S().nodes.push({id:key,name:label,type:'req',parent:q.parent,rev:'V1',desc:summary,origin})
+    reqData(key)
+    return ()=>V.open('req',key)
+   }
+   const key=addDoc(label,{parent:q.parent,origin,body:'# '+label+'\n\n来源 '+summary+'\n\n请核对原文、单位和适用范围。尚未应用到工程。'})
+   return ()=>V.open('docs',key)
+  },f=>{
+   f.elements.idx.onchange=()=>{
+    const row=f.elements.idx.value!==''&&hits[Number(f.elements.idx.value)]
+    f.elements.reason.required=!!row?.conflict
+    $(f,'[data-fragment]').innerHTML=!row?'':excerpt(row)+(row.conflict||row.units?
+     note(row.conflict?'同名属性存在数值或单位冲突，请逐项对照并填写理由。':'单位不同，换算后读数一致。',row.conflict?'warn':'info')+
+      hits.filter(x=>x.name===row.name&&x!==row).map(x=>'<div class="lib-small">'+e(describe(x))+'</div>').join(''):'')
+   }
+  },620)
+}
 V.docs=(el,requested)=>{
- const l=L(),docs=asDoc();
- if(!docs.length){el.innerHTML=wrap('folder','工程资料','VibeFlow',btn('import','导入文件','upload')+btn('link','外部引用','link')+btn('new','新建文档','plus')+btn('newReport','生成报告','file-text','primary'),'<input type="file" hidden accept=".md,.csv,.txt,.png,.jpg,.jpeg,.pdf" data-import>'+note('还没有工程资料。可导入本地副本或新建 Markdown 文档。'));const file=$(el,'[data-import]');file.onchange=()=>file.dataset.mode==='link'?addExternal(file.files[0]):importFile(file.files[0]);on(el,k=>{if(k==='new')return newDoc();if(k==='newReport')return V.open('docs',addDoc('工程验证报告',{body:'{{验证报告}}',parent:'engine'}));file.dataset.mode=k;file.value='';file.click()});return}
- const n=docs.find(n=>n.id===requested)||docs[0],d=docData(n.id),edit=d.editing&&d.kind==='md'&&!d.locked,md=d.kind==='md'
- const preview=md&&!edit&&!d.locked?snapshotDoc(n,d):null,txt=preview?.body??resolveDoc(d)
- const rows=docs.map(x=>{const r=docData(x.id);return {id:x.id,label:objectLabel(x),icon:r.locked?'lock':r.kind==='image'?'image':r.kind==='csv'?'table':'file-text',sub:`D${r.version} · ${r.locked?'固定报告':r.kind==='external'?'外部引用':r.imported?'工程副本':r.body.includes('{{')?'动态引用':'工程文档'}${r.draft!=null?' · 草稿':''}`}});
- const content=d.kind==='external'?externalContent(el,d,n):edit?`<div class="lib-row lib-topgap">${btn('token','当前设计','','lib-chip')}${V.isExample()?btn('token','一阶频率','','lib-chip')+btn('token','频率门限','','lib-chip'):btn('reference','分析结果','','lib-chip')}${btn('token','验证报告','','lib-chip')}</div><textarea class="lib-editor" aria-label="Markdown 正文" maxlength="100000">${e(d.draft??d.body)}</textarea><div class="lib-small">插入动态引用后可跟随当前输入。草稿保存在本地，保存修订后更新正文。</div>`:md?`<div class="lib-mark">${markup(txt)}</div>`:d.kind==='csv'?csvBody(txt):d.kind==='image'&&/^data:image\/(png|jpeg);base64,/.test(txt)?`<img alt="${e(n.name)}" class="lib-preview" src="${e(txt)}">`:d.kind==='pdf'&&txt.startsWith('data:application/pdf;base64,')?`<iframe class="lib-pdf" title="PDF 预览" src="${e(txt)}"></iframe>`:'缺少内容';
- const tools=d.kind==='external'?btn('relink','重新定位','link','primary'):edit?btn('discard','放弃')+btn('save','保存修订','save','primary'):md?(d.locked?btn('copy','创建可编辑副本','copy'):btn('edit',d.draft!=null?'继续草稿':'编辑','pencil')+btn('lock','锁定报告','lock'))+btn('export','导出','download','primary'):btn('orig','下载副本','download');
- el.innerHTML=wrap('files','工程资料','VibeFlow / 文档与报告',btn('import','导入文件','upload')+btn('link','外部引用','link')+btn('new','新建文档','plus')+btn('newReport','生成报告','file-text','primary'),`<input type="file" hidden accept=".md,.csv,.txt,.png,.jpg,.jpeg,.pdf" data-import><div class="lib-panes">${pick(rows,n.id)}<article class="lib-paper"><div class="lib-work"><div><h2>${e(n.name)}</h2><div class="lib-small">D${d.version} · ${d.locked?'固定报告 · 只读':edit?'Markdown 草稿':d.kind==='external'?'外部引用 · 只读':d.imported?'工程副本':d.body.includes('{{')?'动态引用':'工程文档'} · ${e(objectLabel(node(d.parent)))}</div></div><div class="lib-row">${tools}</div></div>${d.locked?note(`锁定于 ${d.at}。原设计 ${d.design}，当时记录 ${d.ref||'未附'}。`,'info'):''}${content}
- <div class="lib-footer">${md&&!d.locked&&!edit?btn('extract','提取指标与参数','sparkles','lib-link'):''}${d.locked&&d.evidence?btn('evidence','查看固定证据','lock','lib-link'):''}${d.changes.length?btn('history','文档历史','history','lib-link'):''}<span class="lib-spacer"></span>${btn('req','工程需求','target','lib-link')}${!d.locked&&n.id==='doc1'?btn('cae','查看当前分析','arrow-up-right','lib-link'):''}</div></article></div>`);
- const file=$(el,'[data-import]');file.onchange=()=>file.dataset.mode==='import'?importFile(file.files[0]):addExternal(file.files[0],file.dataset.mode==='relink'?d:null);
- $(el,'[data-lib-pick]').onchange=ev=>V.open('docs',ev.target.value);
- if(edit)$(el,'textarea').oninput=ev=>{d.draft=ev.target.value;save()};
+ const docs=asDoc(),n=docs.find(n=>n.id===requested)||docs[0],d=n&&docData(n.id)
+ const state=S(),session=V.session,workspace=session?.workspace,version=d?.version
+ const active=()=>S()===state&&session===V.session&&el.isConnected!==false&&
+  (!n||node(n.id)===n&&docData(n.id)===d&&d.version===version)
+ const perform=async action=>{
+  if(!active())return
+  try{await action()}catch(error){if(active())V.toast(error.message)}
+ }
+ const md=d?.kind==='md',edit=md&&d.editing&&!d.locked,fileDoc=Files.isFile(d)
+ const preview=md&&!edit&&!d.locked?snapshotDoc(n,d):null,txt=d?(preview?.body??resolveDoc(d)):''
+ const refs=md&&!edit?references(d):[]
+ const top=btn('import','导入文件','upload')+btn('link','外部引用','link')+btn('new','新建文档','plus')+btn('newReport','生成报告','file-text','primary')
+ const input='<input type="file" hidden accept="'+Files.accept+'" data-import>'
+ if(!n)el.innerHTML=wrap('folder','工程资料','VibeFlow',top,input+note('还没有工程资料。可导入本地副本或新建 Markdown 文档。'))
+ else{
+  const rows=docs.map(x=>{
+   const r=docData(x.id)
+   const type=r.locked?'固定报告':r.kind==='external'?'外部引用':r.imported||Files.isFile(r)?'工程副本':r.body.includes('{{')?'动态引用':'工程文档'
+   return {id:x.id,label:objectLabel(x),icon:r.locked?'lock':r.attachmentKind==='image'||r.kind==='image'?'image':r.kind==='csv'?'table':'file-text',
+     sub:'D'+r.version+' · '+type+(r.draft!=null?' · 草稿':'')}
+  })
+  const content=fileDoc?asAttachment(d,n):edit?
+   '<div class="lib-row lib-topgap">'+btn('token','当前设计','','lib-chip')+
+   (V.isExample()?btn('token','一阶频率','','lib-chip')+btn('token','频率门限','','lib-chip'):btn('reference','分析结果','','lib-chip'))+
+   btn('token','验证报告','','lib-chip')+'</div><textarea class="lib-editor" aria-label="Markdown 正文" maxlength="100000">'+e(d.draft??d.body)+
+   '</textarea><div class="lib-small">插入动态引用后可跟随当前输入。草稿保存在本地，保存修订后更新正文。</div>':
+   md?'<div class="lib-mark">'+markup(txt)+'</div>'+excerpt(d.origin)+fileList(refs,d.locked):
+   d.kind==='csv'?csvBody(txt):d.kind==='image'&&/^data:image\/(png|jpeg);base64,/.test(txt)?
+    '<img alt="'+e(n.name)+'" class="lib-preview" src="'+e(txt)+'">':
+    d.kind==='pdf'&&txt.startsWith('data:application/pdf;base64,')?'<iframe class="lib-pdf" title="PDF 预览" src="'+e(txt)+'"></iframe>':'缺少内容'
+  const tools=fileDoc?(d.kind==='external'?btn('relink','重新定位','link','primary')+
+    (Files.located(d)?btn('disconnect','断开外链')+btn('collect','收存副本'):''):btn('orig','下载原件','download'))+btn('replace','导入新修订'):
+   edit?btn('discard','放弃')+btn('save','保存修订','save','primary'):
+   md?(d.locked?btn('copy','创建可编辑副本','copy'):btn('edit',d.draft!=null?'继续草稿':'编辑','pencil')+
+    btn('attach','关联附件','link')+btn('lock','锁定报告','lock'))+btn('export','导出','download','primary'):
+    btn('register','登记原件')+btn('orig','下载副本','download')
+  const extract=md&&!d.locked&&!edit||d.kind==='attachment'&&(['md','csv'].includes(d.attachmentKind)||d.attachmentKind==='pdf'&&session?.hasDocumentPdf)
+  const footer=(extract?btn('extract','提取指标与参数','sparkles','lib-link'):'')+
+   (d.locked&&d.evidence?btn('evidence','查看固定证据','lock','lib-link'):'')+
+   (d.changes?.length?btn('history','文档历史','history','lib-link'):'')+
+   '<span class="lib-spacer"></span>'+btn('req','工程需求','target','lib-link')+
+   (!d.locked&&n.id==='doc1'?btn('cae','查看当前分析','arrow-up-right','lib-link'):'')
+  const status=d.locked?'固定报告 · 只读':edit?'Markdown 草稿':d.kind==='external'?'外部引用 · 只读':d.imported||fileDoc?'工程副本':
+    d.body.includes('{{')?'动态引用':'工程文档'
+  const owner=d.locked&&d.evidence?.document?.owner||objectLabel(node(d.parent))
+  el.innerHTML=wrap('files','工程资料','VibeFlow / 文档与报告',top,input+'<div class="lib-panes">'+pick(rows,n.id)+
+    '<article class="lib-paper"><div class="lib-work"><div><h2>'+e(n.name)+'</h2><div class="lib-small">D'+e(d.version)+' · '+
+    status+' · '+e(owner)+'</div></div><div class="lib-row">'+tools+'</div></div>'+
+    (d.locked?note('锁定于 '+d.at+'。原设计 '+d.design+'，当时记录 '+(d.ref||'未附')+'。','info'):'')+
+    content+'<div class="lib-footer">'+footer+'</div></article></div>')
+  $(el,'[data-lib-pick]').onchange=ev=>V.open('docs',ev.target.value)
+  if(edit)$(el,'textarea').oninput=ev=>{d.draft=ev.target.value;save()}
+  if(fileDoc)perform(async()=>{
+   const target=$(el,'[data-original]')
+   try{
+    const value=await Files.readAttachment(workspace,d)
+    if(!active())return
+    const view=fileView(d,value)
+    releaseWith(el,view.release)
+    target.innerHTML=note('已核验原件。'+(d.kind==='external'?'重新打开工程后须再次定位文件。':''),'info')+view.html
+   }catch(error){if(active())target.innerHTML=note(error.message,'warn')}
+  })
+ }
+ const file=$(el,'[data-import]')
+ file.onchange=()=>perform(async()=>{
+  const chosen=file.files[0],mode=file.dataset.mode
+  if(!chosen)return
+  if(mode==='relink'||mode==='relocateVersion'){
+   const entry=mode==='relink'?d:d.versions[Number(file.dataset.version)]
+   try{await Files.relocate(entry,chosen,n.name)}
+   catch(error){if(active()){refresh();V.toast(error.message)}return}
+   if(active()){log('docs','重新定位 · '+n.name+' D'+entry.version);refresh()}
+   return
+  }
+  const replacing=mode==='replace',external=mode==='link'||replacing&&d.kind==='external'
+  const entry=await Files.importAttachment(workspace,chosen,external,replacing?version+1:1)
+  if(!active())return
+  if(replacing){
+   Files.replaceAttachment(d,n.name,entry)
+   n.rev='D'+d.version
+   log('docs','附件换版 · '+n.name+' '+n.rev)
+   return refresh()
+  }
+  entry.parent=d?.parent||ownerOf()
+  V.open('docs',addDoc(chosen.name,entry))
+ })
+ async function original(entry,item,downloadOnly){
+  const content=await Files.readAttachment(workspace,entry)
+  if(!active())return
+  if(downloadOnly)return download(content.data,item.mime,item.filename)
+  const view=fileView(item,content,item.page)
+  V.modal('附件原件 · D'+item.version,note(fileInfo(item))+view.html,()=>{},840)
+  if(view.release){
+   const dialog=document.querySelector('#vedlg')
+   dialog.addEventListener('close',view.release,{once:true})
+  }
+ }
  on(el,(k,b)=>{
- if(k==='select')V.open('docs',b.dataset.id);
- if(k==='new')newDoc(d.parent);
- if(k==='copy')newDoc(d.parent,n.name+' · 副本',txt);
- if(k==='evidence'&&d.locked&&d.evidence)showEvidence('固定报告 · 证据快照',d.evidence)
- if(k==='newReport')V.open('docs',addDoc('工程验证报告 '+(docs.length+1),{body:'{{验证报告}}',parent:'engine'}));
- if(['import','link','relink'].includes(k)){file.dataset.mode=k;file.value='';file.click()}
- if(k==='edit'){d.editing=true;refresh()}
+  if(k==='new')return newDoc(d?.parent)
+  if(k==='newReport')return V.open('docs',addDoc('工程验证报告'+(docs.length?' '+(docs.length+1):''),{body:'{{验证报告}}',parent:'engine'}))
+  if(['import','link','relink','replace','relocateVersion'].includes(k)){
+   file.dataset.mode=k;file.dataset.version=b.dataset.version||''
+   file.value='';file.click();return
+  }
+  if(!n)return
+  if(k==='select')return V.open('docs',b.dataset.id)
+  if(k==='copy')return newDoc(d.parent,n.name+' · 副本',txt)
+  if(k==='evidence'&&d.locked&&d.evidence)return showEvidence('固定报告 · 证据快照',d.evidence)
+  if(k==='attach'&&md&&!edit&&!d.locked)return attachFile(n,d)
+  if(k==='disconnect'&&d.kind==='external')return form('断开此处外链',note('只释放此修订在当前会话的读取权限。原文件、引用记录和已固定副本保留。'),'断开外链',()=>{
+   Files.disconnect(d);log('docs','断开外链 · '+n.name)
+  })
+  if(k==='collect'&&d.kind==='external')return perform(async()=>{
+   const {data}=await Files.readAttachment(workspace,d)
+   if(!active())return
+   const entry=await Files.importAttachment(workspace,new File([data],d.filename||n.name))
+   if(!active())return
+   entry.parent=d.parent
+   V.open('docs',addDoc(n.name+' · 工程副本',entry))
+  })
+  if(k==='register'&&d.imported&&!md)return perform(async()=>{
+   const bytes=d.kind==='csv'?new TextEncoder().encode(txt):Uint8Array.from(atob(txt.split(',')[1]),x=>x.charCodeAt(0))
+   if(bytes.length!==d.bytes)throw Error('旧附件与原始字节数不符，请重新导入原件。')
+   const entry=await Files.importAttachment(workspace,new File([bytes],n.name),false,d.version)
+   if(!active())return
+   Object.assign(d,entry,{body:''})
+   log('docs','登记工程副本 · '+n.name)
+   refresh()
+  })
+  if(k==='previewVersion'||k==='downloadVersion')return perform(()=>{
+   const entry=d.versions[Number(b.dataset.version)]
+   return original(entry,entry,k==='downloadVersion')
+  })
+  if(k==='previewFile'||k==='downloadFile')return perform(()=>{
+   const item=refs[Number(b.dataset.index)]
+   return original(fileSource(item),item,k==='downloadFile')
+  })
+  if(k==='unlinkFile'&&!d.locked){
+   const index=Number(b.dataset.index),item=refs[index]
+   return form('解除附件引用',note('仅解除当前文档对“'+item.filename+'”的引用。源文件、其他文档和已固定报告保留。'),'确认解除',()=>{
+    if(!active()||!same(item,references(d)[index]))return '引用已变化，请重新选择'
+    appendRevision(n,d,{attachments:d.attachments.filter((_,i)=>i!==index)})
+   })
+  }
+ if(k==='edit'&&md&&!d.locked){d.editing=true;refresh()}
  if(k==='token'||k==='reference'){
   const field=$(el,'textarea')
   const insert=key=>{
@@ -691,12 +948,12 @@ V.docs=(el,requested)=>{
   form('引用分析结果',label('分析与工况',`<select name="key">${choices.map(x=>option(x.id,x.name+' · '+x.value)).join('')}</select>`)+'<div data-modes></div>','插入引用',q=>{
    const src=selectedSource(d.parent,choices,q)
    if(!src)return '分析或阶次已改变，请重新选择'
-   return ()=>insert('分析结果:'+src.key+'#'+src.caseId+(src.modeIndex?'#'+src.modeIndex:''))
+   return ()=>insert('分析结果:'+src.key+'#'+src.caseId+(src.field==='mises'?'#mises':src.modeIndex?'#'+src.modeIndex:''))
   },f=>{f.elements.key.onchange=()=>renderModes(f,choices);renderModes(f,choices)})
  }
  if(k==='discard'){d.editing=false;delete d.draft;refresh()}
  if(k==='save'){
- d.changes.unshift({v:d.version,body:d.body,at:time()});d.body=$(el,'textarea').value;delete d.draft;d.version++;n.rev='D'+d.version;d.editing=false;log('docs','保存 '+n.name+' '+n.rev);refresh()
+ appendRevision(n,d,{body:$(el,'textarea').value,editing:false});delete d.draft;refresh()
  }
  if(k==='req'){
   const owner=ownerOf(d.parent)
@@ -704,39 +961,49 @@ V.docs=(el,requested)=>{
   if(related)V.open('req',related.id);else newRequirement(owner)
  }
  if(k==='cae'){S().request='result';V.open('cae','modal')}
- if(k==='orig'){
- if(d.kind==='csv')exportDoc(n,d,'csv');
- else if(/^data:(application\/pdf|image\/(jpeg|png));base64,/.test(txt)){const a=document.createElement('a');a.href=txt;a.download=n.name;a.click()}
- }
- if(k==='export')form('导出当前文档',label('格式',`<select name="format">${option('md','Markdown · .md')+option('html','自包含 HTML · .html')+option('pdf','PDF · 使用系统打印另存')}</select>`)+note('按当前显示内容生成副本。需要固定引用时，请先锁定报告。'),'导出',q=>()=>exportDoc(n,d,q.format));
- if(k==='lock'&&preview)form('固定当前报告',label('归档名称',inp('name',n.name+' · '+reportRevision(d.parent)+' · 归档','text','required'))+note('锁定正文、判据、原值和所引用的运行记录。仿真场文件仍须在原工作区保留。'),'锁定副本',q=>{
- if(!q.name.trim())return '请填写名称';
- if(node(n.id)!==n||!same(preview,snapshotDoc(n,d)))return '来源已变化，请重新打开预览';
- const {evidence}=preview,at=new Date().toISOString()
- evidence.lockedAt=at
- const ref=evidence.runs.map(r=>r.id).join('、')
- const body=txt+'\n\n## 固定报告索引\n'+evidence.template+' · '+n.name+' D'+d.version+' · '+at+
-  '\n设计 '+evidence.document.design+' · '+evidence.document.owner+'\n运行 '+(ref||'未附')
- const key=addDoc(q.name.trim(),{locked:true,body,evidence,design:evidence.document.design,parent:d.parent,at,ref});
- return ()=>V.open('docs',key)
- });
- if(k==='history')V.modal('文档修订记录',`<div class="lib-dialog">${d.changes.map(x=>`<details><summary>D${x.v} · ${e(x.at)}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${e(x.body)}</pre></details>`).join('')}</div>`,()=>{});
- if(k==='extract'){
- const hits=txt.split('\n').map((v,i)=>[i+1,v.trim()]).filter(([,v])=>/[-+]?\d+(?:\.\d+)?\s*(Hz|MPa|GPa|Pa|kg|mm|kN|N|°C|℃|%)/i.test(v)).slice(0,12);
- if(!hits.length)return V.toast('未识别到含支持单位的数值，请先补充单位');
- form('提取候选 · 离线规则示例',label('候选类型',`<select name="target">${opts(['需求','材料','参数'])}</select>`)+label('来源原文',`<select name="idx">${hits.map(([i,v],j)=>option(String(j),'第 '+i+' 行 · '+v.slice(0,55))).join('')}</select>`)+note('需求保存到待复核条目，材料和参数保存为待复核资料。此处不会改写材料库、几何或求解输入。'),'保存待复核项',q=>{
- const [i,v]=hits[+q.idx];
- if(q.target!=='需求'){
-  const title='待核对'+q.target+' · '+n.name;
-  const key=addDoc(title,{parent:d.parent,body:'# '+title+'\n\n来源 '+n.name+' D'+d.version+' · 第 '+i+' 行\n\n'+v+'\n\n请核对原文、单位、适用对象与使用条件。尚未应用到工程。',origin:{id:n.id,version:d.version,line:i}});
-  return ()=>V.open('docs',key)
- }
- const key=id('req');S().nodes.push({id:key,name:'待核对 · '+n.name,type:'req',parent:d.parent||'engine',rev:'V1',desc:`${n.name} D${d.version} · 第 ${i} 行　${v}`});reqData(key);return ()=>V.open('req',key)})
- }
+  if(k==='orig'){
+   if(fileDoc)return perform(()=>original(d,Files.metadata(d,n.name),true))
+   if(d.kind==='csv')return perform(()=>exportDoc(n,d,'csv',active))
+   if(/^data:(application\/pdf|image\/(jpeg|png));base64,/.test(txt)){
+    const a=document.createElement('a');a.href=txt;a.download=n.name;a.click()
+   }
+  }
+  if(k==='export'){
+   const format=option('md','Markdown · .md')+option('html','自包含 HTML · .html')+
+    (session?.hasDocumentPdf?option('pdf','PDF · .pdf'):'')+option('print','系统打印 · 另存为 PDF')
+   return form('导出当前文档',label('格式','<select name="format">'+format+'</select>')+
+    note('按已显示的正文和引用清单导出。附件将逐份核验，下载件不包含原件。'),'导出',q=>{
+     if(preview&&!same(preview,snapshotDoc(n,d)))return '来源已变化，请重新打开预览'
+     return ()=>perform(()=>exportDoc(n,d,q.format,active))
+    })
+  }
+  if(k==='lock'&&preview){
+   const linked=refs.filter(r=>r.kind==='external').length
+   const info=note('锁定正文、判据、原值和所引用的运行记录。仿真场文件仍须在原工作区保留。')+
+    (linked?note('确认锁定将把 '+linked+' 份外部引用复制到本机工程，作为此报告的固定附件。','warn'):'')
+   const unchanged=()=>active()&&same(preview,snapshotDoc(n,d))
+   return form('固定当前报告',label('归档名称',inp('name',n.name+' · '+reportRevision(d.parent)+' · 归档','text','required'))+info,'锁定副本',q=>{
+    if(!q.name.trim())return '请填写名称'
+    if(!unchanged())return '来源已变化，请重新打开预览'
+    return ()=>perform(async()=>{
+     const evidence=copy(preview.evidence)
+     evidence.attachments=await Files.freezeFiles(workspace,evidence.attachments,fileSource,unchanged)
+     if(!unchanged())throw Error('来源已变化，请重新打开预览。')
+     const at=evidence.lockedAt=new Date().toISOString()
+     const ref=evidence.runs.map(r=>r.id).join('、')
+     const body=txt+'\n\n## 固定报告索引\n'+evidence.template+' · '+n.name+' D'+d.version+' · '+at+
+      '\n设计 '+evidence.document.design+' · '+evidence.document.owner+'\n运行 '+(ref||'未附')+attachmentIndex(evidence.attachments)
+     const key=addDoc(q.name.trim(),{locked:true,body,evidence,design:evidence.document.design,parent:d.parent,at,ref})
+     V.open('docs',key)
+    })
+   })
+  }
+  if(k==='history')V.modal('文档修订记录','<div class="lib-dialog">'+d.changes.map(x=>
+    '<details><summary>D'+e(x.v)+' · '+e(x.at)+'</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+e(x.body)+'</pre>'+
+    (x.attachments?.length?note('附件引用 · '+x.attachments.map(a=>a.filename||a.id).join('、')):'')+'</details>').join('')+'</div>',()=>{})
+  if(k==='extract'&&!d.locked)return perform(()=>extractCandidates(n,d,txt,active))
  })
-};
-
-
+}
 // 复用 VibeWorks v2.7 的插件与集成目录、图标、状态筛选和右侧详情抽屉。
 // 界面中的连接状态属于当前工程，离线样机不启动第三方程序。
 const plugCats={all:'全部类别',office:'办公文档',cad:'设计 CAD',cae:'仿真 CAE',team:'协作与数据',tools:'AI 与扩展'}

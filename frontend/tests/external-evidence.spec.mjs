@@ -180,6 +180,15 @@ test('分析页核验正式工况，原始频率参与判定，复核后才替�
   await expect(box).toContainText('已采信 · 第一阶频率 499.9999999 Hz')
   expect(await state()).toMatchObject({x:499.9999999,raw:499.9999999,selected:jobs[1].run_id,primary:null,
     status:'未达标',decisions:2,jobs:0,runs:0})
+  const exported=await page.evaluate(async id=>{
+    const state=VE.exportState(VE.s)
+    const result=await fetch('/api/personal/portable/export',{method:'POST',
+      headers:{'X-VE-Workspace':VE.session.workspace,'Content-Type':'application/json'},body:JSON.stringify({state})})
+    return {error:result.ok?'':await result.text(),report:state.lib.docs[id].evidence}
+  },locked.id)
+  expect(exported.error).toBe('')
+  expect(exported.report.runs.map(r=>r.id)).toEqual(locked.report.evidence.runs.map(r=>r.id))
+  expect(JSON.stringify(exported.report)).not.toMatch(/"(?:ticket_id|job_id|request_id)":/)
   expect(dispatches).toEqual([])
   expect(errors).toEqual([])
 })

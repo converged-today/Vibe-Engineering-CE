@@ -62,7 +62,28 @@ def _check_geometry(edges: list[Data], part: Data, scope: Data) -> None:
             raise Changed("请复核几何端口、单位与来源。")
 
 
-def _binding(state: Data, scope: Data, readonly: bool) -> str:
+def _group_values(s: Data, group_id: str, n: Data, case: Data) -> Data:
+    groups = [g for g in s["graph"]["groups"] if g["id"] == group_id]
+    if len(groups) != 1 or groups[0].get("trials") is not True:
+        raise Changed("工况组已变化。")
+    group = groups[0]
+    members = group["members"]
+    identities = {(m["id"], m["caseId"], m["strategyId"]) for m in members}
+    strategy = case.get("strategyId") or n.get("strategyId") or n["id"]
+    if (
+        len(identities) != len(members)
+        or len(members) < 2
+        or set(group["ids"]) != {m["id"] for m in members}
+        or (n["id"], case["id"], strategy) not in identities
+        or not isinstance(case.get("trialValues"), dict)
+    ):
+        raise Changed("模拟工况、方案或保存的参数与分组不符。")
+    return dict(case["trialValues"])
+
+
+def _binding(
+    state: Data, scope: Data, readonly: bool, group_id: str | None
+) -> tuple[str, Data | None]:
     system = scope["system_id"]
     row = next((row for row in state["systems"] if row[0] == system), None)
     if not row or len(row) < 7 or row[6] != "user" or state["index"] != system:
@@ -83,11 +104,18 @@ def _binding(state: Data, scope: Data, readonly: bool) -> str:
     ):
         raise Changed("系统、分析类型或来源对象不符。")
     cases = n.get("cases") or [{"id": "default"}]
-    case = cases[0]
+    case: Data = next(
+        (item for item in cases if item.get("id") == scope["case_id"]), {}
+    )
+    saved = None
     if (
         case.get("id") != scope["case_id"]
         or sum(item.get("id") == scope["case_id"] for item in cases) != 1
-        or s.get("activeCase", {}).get(n["id"], case["id"]) != case["id"]
+        or (case is not cases[0] and case.get("trialCase") is not True)
+        or (
+            not group_id
+            and s.get("activeCase", {}).get(n["id"], cases[0]["id"]) != case["id"]
+        )
         or (n.get("rev") or "") != scope["revision"]
         or (n.get("vtSnap") or "") != scope["snapshot_id"]
     ):
@@ -95,9 +123,12 @@ def _binding(state: Data, scope: Data, readonly: bool) -> str:
     tab: Data = next(
         (t for t in s.get("tabs", []) if t.get("key") == s.get("active")), {}
     )
+    if group_id:
+        if tab.get("k") != "flow" or tab.get("vtLook") or tab.get("readOnly"):
+            raise Changed("请在当前工程的关系图中重新核对分组。")
+        saved = _group_values(s, group_id, n, case)
     if not readonly and (
-        tab.get("k") != "cae"
-        or tab.get("id") != n["id"]
+        (not group_id and (tab.get("k") != "cae" or tab.get("id") != n["id"]))
         or tab.get("vtLook")
         or case.get("rev", scope["revision"]) != scope["revision"]
         or any(
@@ -117,10 +148,11 @@ def _binding(state: Data, scope: Data, readonly: bool) -> str:
         e for e in s.get("edges", []) if e.get("kind") == "data" and e["b"] == n["id"]
     ]
     if not readonly:
-        _check_geometry(edges, part, scope)
+        # 工况副本共享同一几何绑定，独立冻结输入。禁止将组内其他来源当成当前几何。
+        _check_geometry(edges, part, {**scope, "case_id": cases[0]["id"]})
     key = n.get("vtCaeKey") or s.get("cae", {}).get(n["id"], {}).get("key")
     version = s.get("ceData", {}).get("configs", {}).get(key, {}).get("version")
-    return models.digest(
+    fingerprint = models.digest(
         [
             row[1],
             part.get("rev"),
@@ -149,8 +181,10 @@ def _binding(state: Data, scope: Data, readonly: bool) -> str:
             key,
             version,
             edges,
+            *([case["trialValues"]] if "trialValues" in case else []),
         ]
     )
+    return fingerprint, saved
 
 
 class AnalysisTrials:
@@ -180,12 +214,16 @@ class AnalysisTrials:
         if not isinstance(state, dict):
             raise Changed("工程快照不可用。")
         try:
-            fingerprint = _binding(state, scope, op in ("history", "extract"))
+            fingerprint, saved = _binding(
+                state, scope, op in ("history", "extract"), body.get("group_id")
+            )
         except (KeyError, TypeError, IndexError, AttributeError) as error:
             raise Changed("保存点缺少有效的工况信息。") from error
         if op in ("preflight", "freeze"):
             if not isinstance(body["params"], dict):
                 raise ValueError("请核对模拟参数。")
+            if saved is not None and body["params"] != saved:
+                raise Changed("工况参数已修改，请重新预览。")
             prepared = models.prepare(scope, body["params"], fingerprint)
             if op == "preflight":
                 return prepared
@@ -198,6 +236,7 @@ class AnalysisTrials:
             frozen = self.store.get(body["freeze_id"])
             if (
                 frozen["scope"] != scope
+                or (saved is not None and frozen["params"]["values"] != saved)
                 or frozen["input_sha256"] != body["input_sha256"]
                 or frozen["params"]["binding_sha256"] != fingerprint
             ):

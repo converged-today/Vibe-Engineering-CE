@@ -141,6 +141,7 @@ def _materials(
         == _COMMON
         | (keys if legacy else {"materials"})
         | ({"modes"} if modal else {"load", "force_n"})
+        | ({"stress"} if not modal and data.get("stress") is True else set())
     )
     rows = [{k: data[k] for k in keys}] if legacy else data["materials"]
     _check(isinstance(rows, list) and 1 <= len(rows) <= 64)
@@ -237,7 +238,10 @@ def _deck(data: Row, mesh: Mesh, digest: str, unit: str) -> str:
                     value = float(f) * (weight / total)
                     _check(value)
                     lines.append(f"{n},{i}," + _number(value))
-    lines.extend(["*NODE FILE", "U", "*END STEP", ""])
+    lines.extend(["*NODE FILE", "U"])
+    if data.get("stress") is True:
+        lines.extend(["*EL FILE", "S"])
+    lines.extend(["*END STEP", ""])
     content = "\n".join(lines)
     _check(len(lines) <= 50000 and len(content) <= 2 * 1024 * 1024)
     return content

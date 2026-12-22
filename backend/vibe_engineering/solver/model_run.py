@@ -8,10 +8,15 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from . import job_stop, r05
+from . import job_stop, model_frd, r05
 from .model_input import Deck, Vector
 
 TIMEOUT = 180
+
+# 保留现有接触、连接器等读取器使用的原有入口。
+_vector = model_frd.vector
+_check_mesh = model_frd.check_mesh
+_fields = model_frd.displacement_fields
 
 
 def solve(
@@ -62,6 +67,7 @@ class Result:
     reaction: list[float]
     digests: dict[str, str]
     message: str
+    stress: model_frd.StressPeak | None = None
 
 
 def _frequencies(dat: bytes, count: int) -> list[float]:
@@ -93,80 +99,6 @@ def _frequencies(dat: bytes, count: int) -> list[float]:
     return values
 
 
-def _vector(row: bytes, node: int) -> Vector:
-    if len(row) != 49 or row[:3] != b" -1" or int(row[3:13]) != node:
-        raise ValueError
-    xyz = float(row[13:25]), float(row[25:37]), float(row[37:49])
-    if not all(map(math.isfinite, xyz)):
-        raise ValueError
-    return xyz
-
-
-def _check_mesh(mesh: bytes, deck: Deck) -> None:
-    # FRD 的网格和位移场统一使用生成后的连续编号。
-    header, _, rest = mesh.partition(b"    2C")
-    points, _, cells = rest.partition(b"    3C")
-    if b"1UVE personal solid" not in header or b"Version 2.24" not in header:
-        raise ValueError
-    lines = points.splitlines()
-    if int(lines[0].split()[0]) != len(deck.points) or lines[-1].strip() != b"-3":
-        raise ValueError
-    for i, (row, point) in enumerate(zip(lines[1:-1], deck.points, strict=True), 1):
-        for x, expected in zip(_vector(row, i), point, strict=True):
-            if not math.isclose(x, expected, rel_tol=6e-6):
-                raise ValueError
-    lines = cells.splitlines()
-    if (
-        int(lines[0].split()[0]) != len(deck.cells)
-        or len(lines) != 2 * len(deck.cells) + 2
-        or lines[-1].strip() != b"-3"
-    ):
-        raise ValueError
-    codes = {"C3D8": 1, "C3D4": 3, "C3D10": 6}
-    for i, (kind, conn) in enumerate(deck.cells, 1):
-        if list(map(int, lines[2 * i - 1].split()))[:3] != [-1, i, codes[kind]] or list(
-            map(int, lines[2 * i].split())
-        ) != [-2, *conn]:
-            raise ValueError
-
-
-def _fields(frd: bytes, deck: Deck, frequencies: list[float]) -> list[Vector]:
-    if not frd.rstrip().endswith(b" 9999"):
-        raise ValueError
-    mesh, *frames = frd.rstrip().removesuffix(b" 9999").split(b"    1PSTEP")
-    _check_mesh(mesh, deck)
-    vectors: list[Vector] = []
-    for i, (frame, value) in enumerate(
-        zip(frames, frequencies or [1.0], strict=True), 1
-    ):
-        lines = frame.splitlines()
-        label = str(i).encode()
-        index = 6 if frequencies else 1
-        if (
-            len(lines) != len(deck.points) + index + 7
-            or lines[0].split() != [label, b"1", b"1"]
-            or (frequencies and lines[5].split() != [b"1PMODE", label])
-            or lines[index + 1].split() != [b"-4", b"DISP", b"4", b"1"]
-            or lines[-1].strip() != b"-3"
-        ):
-            raise ValueError
-        info = lines[index]
-        tail = [b"2", label + b"MODAL", b"1"] if frequencies else [b"0", b"1", b"1"]
-        if (
-            info[:12].split() != [b"100CL", str(100 + i).encode()]
-            or not math.isclose(float(info[12:24]), value, rel_tol=6e-6)
-            or int(info[24:36]) != len(deck.points)
-            or info[36:].split() != tail
-        ):
-            raise ValueError
-        vectors = [_vector(row, n) for n, row in enumerate(lines[index + 6 : -1], 1)]
-        if not any(any(v) for v in vectors) or any(
-            vectors[n - 1][d - 1] for n, d in deck.fixed
-        ):
-            raise ValueError
-    return vectors
-
-
 def _static(dat: bytes, deck: Deck, vectors: list[Vector]) -> tuple[float, list[float]]:
     # 同一运行 DAT 提取位移和支承反力，逐节点对照 FRD，检查三方向合力。
     start = b"displacements (vx,vy,vz) for set ALL and time"
@@ -183,6 +115,7 @@ def _static(dat: bytes, deck: Deck, vectors: list[Vector]) -> tuple[float, list[
     disp, force = tables
     peak = 0.0
     reaction = [0.0, 0.0, 0.0]
+    scale = sum(map(abs, deck.loads.values()))
     for node, vector in enumerate(vectors, 1):
         k = 4 * node - 3
         if int(disp[k]) != node or int(force[k]) != node:
@@ -194,8 +127,11 @@ def _static(dat: bytes, deck: Deck, vectors: list[Vector]) -> tuple[float, list[
                 raise ValueError
             if (node, axis) in deck.fixed:
                 reaction[axis - 1] += f
+            elif deck.stress_labels is not None and (
+                abs(f - deck.loads.get((node, axis), 0.0)) > scale * 1e-5
+            ):
+                raise ValueError
         peak = max(peak, math.hypot(*xyz))
-    scale = sum(map(abs, deck.loads.values()))
     for axis in range(1, 4):
         applied = sum(f for (_, d), f in deck.loads.items() if d == axis)
         if abs(applied + reaction[axis - 1]) > scale * 0.001:
@@ -242,9 +178,16 @@ def extract(folder: Path, deck: Deck) -> Result:
         values = _frequencies(dat, deck.modes) if deck.modes else []
     except (ValueError, ArithmeticError, LookupError) as exc:
         raise ExtractionError("DAT 频率表或模态阶次校验失败。") from exc
+    stress = None
     try:
-        vectors = _fields(outputs["mod.frd"], deck, values)
+        if deck.stress_labels is not None:
+            vectors, tensors = model_frd.static_fields(outputs["mod.frd"], deck)
+            stress = model_frd.peak_stress(deck, tensors, hashes["mod.frd"])
+        else:
+            vectors = _fields(outputs["mod.frd"], deck, values)
     except (ValueError, ArithmeticError, LookupError) as exc:
+        if deck.stress_labels is not None:
+            raise ExtractionError("FRD 网格、位移、应力或误差场校验失败。") from exc
         raise ExtractionError("FRD 网格、位移场或振型校验失败。") from exc
     if values:
         message = f"已核对 {len(values)} 阶频率与位移场，未采信。"
@@ -255,4 +198,7 @@ def extract(folder: Path, deck: Deck) -> Result:
         peak, reaction = _static(dat, deck, vectors)
     except (ValueError, ArithmeticError, LookupError) as exc:
         raise ExtractionError("DAT 与 FRD 位移或支承反力平衡校验失败。") from exc
-    return Result([], peak, reaction, hashes, "位移场和反力平衡已核对，未采信。")
+    message = "位移场和反力平衡已核对，未采信。"
+    if stress:
+        message = "位移场、节点应力与反力平衡已核对，未采信。"
+    return Result([], peak, reaction, hashes, message, stress)

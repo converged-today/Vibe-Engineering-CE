@@ -429,3 +429,60 @@ def test_full_trial_catalog(tmp_path: Path, kind: str) -> None:
             assert result["prior"] is False
         assert len(t.post("history")["tickets"]) == 2
         assert t.client.get(SESSION).json()["revision"] == 1
+
+
+def test_group_requires_live_membership_and_saved_params(trial: Workbench) -> None:
+    t = trial
+    t.system["tabs"].append({"k": "flow", "id": "", "key": "flow:"})
+    t.system["active"] = "flow:"
+    case = {"id": "copy", "rev": "", "trialCase": True, "trialValues": t.params}
+    t.system["nodes"][1]["cases"] = [{"id": "default", "trialValues": t.params}, case]
+    members = [
+        {"id": "ana", "caseId": cid, "strategyId": "ana"} for cid in ("default", "copy")
+    ]
+    group = {
+        "id": "group",
+        "ids": ["ana"],
+        "trials": True,
+        "members": members,
+        "fold": True,
+    }
+    t.system["graph"] = {"groups": [group]}
+    t.scope["case_id"] = "copy"
+    t.save()
+    params = {"group_id": "group", "params": t.params}
+    t.post("preflight", {"params": t.params}, 409)
+    t.post("preflight", params | {"group_id": "outside"}, 409)
+    t.post("preflight", params | {"params": {}}, 409)
+    ok = t.post("preflight", params)
+    digest = ok["input_sha256"]
+    frozen = t.post("freeze", params | {"input_sha256": digest})
+    submit = {
+        "group_id": "group",
+        "input_sha256": digest,
+        "freeze_id": frozen["freeze_id"],
+        "confirmed": True,
+        "request_id": "group-copy",
+    }
+    t.post("submit", submit | {"confirmed": False}, 422)
+    group["members"] = members[:1]
+    t.save()
+    t.post("submit", submit, 409)
+    group["members"] = members
+    group["fold"] = False
+    t.save()
+    ticket = t.post("submit", submit)
+    assert ticket["scope"]["case_id"] == "copy"
+    assert t.post("submit", submit) == ticket
+    assert (
+        t.post(
+            "history", {"group_id": "group", "scope": t.scope | {"case_id": "default"}}
+        )["tickets"]
+        == []
+    )
+    case["trialValues"] = t.params | (
+        {"mass_kg": 2} if t.kind == "harmonic" else {"left_k": 400}
+    )
+    t.save()
+    t.post("submit", submit | {"request_id": "stale"}, 409)
+    t.post("preflight", params, 409)

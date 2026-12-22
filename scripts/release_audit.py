@@ -1,0 +1,568 @@
+"""AC-074。仅读取 Git 索引中的对象，输出离线清单和待复核项，不生成发行包。"""
+
+import argparse
+import json
+import os
+import re
+import stat
+import subprocess
+import sysconfig
+import tomllib
+import zipfile
+import zlib
+from collections import Counter
+from email.parser import BytesHeaderParser
+from hashlib import sha256
+from importlib import metadata
+from io import BytesIO
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+type Data = dict[str, Any]
+type Entries = dict[str, tuple[str, bytes]]
+ROOT = Path(__file__).resolve().parents[1]
+_REQUIRED = {
+    "LICENSE",
+    "README.md",
+    "pyproject.toml",
+    "uv.lock",
+    "frontend/package.json",
+    "frontend/package-lock.json",
+    "frontend/public/Lucide-LICENSE.txt",
+}
+_NATIVE = "frontend/src/v1/native-revision-A.json"
+_ICON = "frontend/public/favicon.ico"
+# 文件集指纹仅锁定复核范围，不证明材料的授权或准确性。
+_MODELS = "b9fc5bce6346d6a8ee3fe9883b260889907a5063eba0c301064898fba715a2c3"
+_ICON_SHA = "043f4d9fd0f4e27ee52dcd7254cf816d6b3f5fc33b0bdf6c452f60bca6733626"
+# 已知脱敏和路径拦截测试中的虚构输入。文件发生任何变化都必须重新复核。
+_FIXTURES = {
+    "assistant-panel.mjs": "bd391d2fbb6617c03a32d5d471546abaefb72c64fbd579244a4b359f0a0c9611",
+    "test_m0_probe.py": "9ae37fc5444324b705b894669094a6f4d0cbfb3fdf8c85b8ece2e55236d2db37",
+    "test_acceptance_kit.py": "02168f5a8bd2fd3d3a431d58fbe5a6a4dbd25c90ba7e45972fccb6a392377f1f",
+    "test_agent_runtime.py": "ebc2400d0ba930b1b58c4bf5bb4e6f6b6bf4c02ae0f455294df7317b02fdaa38",
+    "test_job_live_log.py": "07c7556cffc427967007d6806debfe3c0650e83abd929eb18956ea9768687565",
+    "test_job_log_export.py": "a1dc62f627f89c549211ea66b274b5984d97c62a3a5c178fa88688b7e20d4406",
+    "test_job_log_parser.py": "454f57b967299c33a6bd828acc3f78db0b59f2bc2ad41b3e5689c1b53c4c1601",
+    "test_portable.py": "204a6f3874d513cdd950f26408613f29eb722b82ba2d3f2410e1dc79e56c1f8c",
+}
+_USER = re.compile(r"(?i)(?:/(?:users|home)/|[a-z]:[\\/]+users[\\/]+)[\w.@-]+")
+_SECRET = re.compile(
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\bAKIA[A-Z0-9]{16}\b|"
+    r"\b(?:gh[pousr]_|github_pat_|sk-|npm_)[\w-]{20,}|"
+    r"(?i:bearer\s+[a-z0-9_+.=-]{8,}|https?://[^/\s:@]+:[^/\s@]+@|"
+    r"""\b(?:password|passwd|secret|api[_-]?key|(?:access[_-]?)?token)['"]?\s*[:=]\s*(?:['"][a-z0-9_+.=-]{5,}|(?=[a-z0-9_-]*[0-9])[a-z0-9_-]{12,}))"""
+)
+_BAD_PARTS = {
+    "node_modules",
+    ".venv",
+    ".env",
+    ".npmrc",
+    ".pypirc",
+    ".ssh",
+    ".aws",
+    "dist",
+    "build",
+    "solidcraft",
+    "原型源码",
+    "预览",
+    "test-results",
+    "playwright-report",
+    "logs",
+    "credentials",
+    "project.vibe",
+    "secret",
+    "secrets",
+    "workspace-data",
+    "__pycache__",
+    "artifacts",
+    "archive",
+    "runs",
+    "staging",
+}
+_EXT = {
+    ".py",
+    ".js",
+    ".mjs",
+    ".cjs",
+    ".tsx",
+    ".ts",
+    ".md",
+    ".css",
+    ".json",
+    ".toml",
+    ".lock",
+    ".txt",
+    ".html",
+}
+_ROOTS = {"backend", "frontend", "scripts", "examples", "tests", "docs"}
+
+
+def _git(*args: str, stdin: bytes = b"") -> bytes:
+    # 禁止部分克隆自动取回缺失对象或写索引；不要 checkout、执行过滤器或扫描工作树。
+    env = {
+        **os.environ,
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_OPTIONAL_LOCKS": "0",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    return subprocess.run(
+        [
+            "git",
+            "--no-pager",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            *args,
+        ],
+        cwd=ROOT,
+        input=stdin,
+        capture_output=True,
+        check=True,
+        timeout=60,
+        env=env,
+    ).stdout
+
+
+def index() -> Entries:
+    raw = _git("ls-files", "--cached", "--stage", "--full-name", "-z")
+    refs = []
+    for entry in raw.split(b"\0")[:-1]:
+        spec, path = entry.split(b"\t", 1)
+        mode, oid, stage = spec.split()
+        if (
+            stage != b"0"
+            or mode not in (b"100644", b"100755")
+            or not re.fullmatch(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?", oid)
+        ):
+            raise ValueError("索引含未合并内容、链接或子模块")
+        refs.append((path.decode(), mode.decode(), oid))
+    ids = b"".join(oid + b"\n" for _, _, oid in refs)
+    sizes = _git("cat-file", "--batch-check", stdin=ids).splitlines()
+    total = 0
+    for (_, _, oid), line in zip(refs, sizes, strict=True):
+        name, kind, n = line.split()
+        total += int(n)
+        if (
+            name != oid
+            or kind != b"blob"
+            or int(n) > 16 * 1024**2
+            or total > 128 * 1024**2
+        ):
+            raise ValueError("索引对象异常或超出单文件 16 MiB、总计 128 MiB 核验范围")
+    stream = _git("cat-file", "--batch", stdin=ids)
+    files = {}
+    pos = 0
+    for (key, filemode, _), line in zip(refs, sizes, strict=True):
+        start = pos + len(line) + 1
+        end = start + int(line.split()[-1])
+        if stream[pos:start] != line + b"\n" or stream[end : end + 1] != b"\n":
+            raise ValueError("读取对象不完整")
+        files[key] = (filemode, stream[start:end])
+        pos = end + 1
+    if len(files) != len(refs) or len(stream) != pos or not files:
+        raise ValueError("索引为空或不一致")
+    return files
+
+
+def _installed(name: str, version: str) -> Data:
+    paths = sorted({sysconfig.get_path(key) for key in ("purelib", "platlib")})
+    matches = list(metadata.Distribution.discover(name=name, path=paths))
+    if len(matches) != 1 or matches[0].version != version:
+        return {"installation": "missing" if not matches else "ambiguous-or-different"}
+    return {
+        "installation": "matched",
+        **_license(matches[0].metadata, "importlib.metadata"),
+    }
+
+
+def _license(info: Any, source: str) -> Data:
+    fields = [
+        ("License-Expression", info.get("License-Expression")),
+        ("License", info.get("License")),
+    ]
+    fields += [
+        ("Classifier", row.rsplit(" :: ", 1)[-1])
+        for row in info.get_all("Classifier", [])
+        if row.startswith("License :: ")
+    ]
+    result: Data = {
+        "notice_count": len(info.get_all("License-File", [])),
+    }
+    for key, value in fields:
+        if (
+            value
+            and value != "UNKNOWN"
+            and re.fullmatch(r"[A-Za-z0-9 .()+-]{1,96}", value)
+        ):
+            result.update(license=value, license_source=source + "/" + key)
+            break
+    return result
+
+
+def _normalized(name: str) -> str:
+    return re.sub("[-_.]+", "-", name).lower()
+
+
+def _wheel(body: bytes, filename: str, row: Data) -> Data:
+    # 只解压唯一对应的元数据，不展开文件到磁盘，不执行包内任何代码。
+    name, version, *_ = filename.split("-")
+    if _normalized(name) != _normalized(row["name"]) or version != row["version"]:
+        raise ValueError("wheel 文件名与锁不符")
+    with zipfile.ZipFile(BytesIO(body)) as archive:
+        entries = [
+            i for i in archive.infolist() if i.filename.endswith(".dist-info/METADATA")
+        ]
+        if len(entries) != 1:
+            raise ValueError("wheel 元数据缺失或重复")
+        member = entries[0]
+        if (
+            member.orig_filename != f"{name}-{version}.dist-info/METADATA"
+            or member.compress_type not in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED)
+            or not 0 < member.file_size <= 1024**2
+            or stat.S_ISLNK(member.external_attr >> 16)
+        ):
+            raise ValueError("wheel 元数据不合规")
+        content = archive.read(member)
+    info = BytesHeaderParser().parsebytes(content)
+    if (
+        len(content) != member.file_size
+        or info.defects
+        or len(info.get_all("Name", [])) != 1
+        or _normalized(info["Name"]) != _normalized(row["name"])
+        or info.get_all("Version") != [version]
+        or sum(
+            len(info.get_all(field, [])) for field in ("License", "License-Expression")
+        )
+        > 1
+    ):
+        raise ValueError("wheel 元数据与锁不符")
+    return _license(info, "wheel/METADATA")
+
+
+def _wheels(folder: Path, uv: Data, rows: list[Data]) -> None:
+    if not stat.S_ISDIR(folder.lstat().st_mode):
+        raise ValueError("请指定普通目录")
+    locked = {(p["name"], p["version"]): p.get("wheels", []) for p in uv["package"]}
+    remaining = 128 * 1024**2
+    for row in rows:
+        if row["source"] != "uv.lock":
+            continue
+        for spec in locked[(row["name"], row["version"])]:
+            filename = spec["url"].rsplit("/", 1)[-1]
+            if not re.fullmatch(r"[\w.+-]+\.whl", filename, re.ASCII):
+                raise ValueError("wheel 文件名异常")
+            path = folder / filename
+            try:
+                details = path.lstat()
+            except FileNotFoundError:
+                continue
+            size = details.st_size
+            remaining -= size
+            if (
+                not stat.S_ISREG(details.st_mode)
+                or details.st_nlink != 1
+                or not 0 < size <= 32 * 1024**2
+                or remaining < 0
+                or size != spec.get("size", size)
+            ):
+                raise ValueError("wheel 类型或大小异常")
+            with path.open("rb") as stream:
+                body = stream.read(size + 1)
+            if (
+                len(body) != size
+                or "sha256:" + sha256(body).hexdigest() != spec["hash"]
+            ):
+                raise ValueError("wheel 摘要与锁不符")
+            result = _wheel(body, filename, row)
+            if row.get("license") and row["license"] != result.get("license"):
+                raise ValueError("包许可声明不一致")
+            row.update(result)
+            row.setdefault("wheels", []).append(
+                {"name": filename, "hash": spec["hash"]}
+            )
+
+
+def _deps(files: Entries, installed: bool, wheels: Path | None) -> list[Data]:
+    py = tomllib.loads(files["pyproject.toml"][1].decode())
+    uv = tomllib.loads(files["uv.lock"][1].decode())
+    npm = json.loads(files["frontend/package.json"][1])
+    lock = json.loads(files["frontend/package-lock.json"][1])["packages"]
+    if not (
+        py["project"]["license"]
+        == npm["license"]
+        == lock[""]["license"]
+        == "AGPL-3.0-only"
+        and b"GNU AFFERO GENERAL PUBLIC LICENSE" in files["LICENSE"][1]
+        and b"ISC License" in files["frontend/public/Lucide-LICENSE.txt"][1]
+    ):
+        raise ValueError("项目许可或 Lucide 声明缺失")
+    rows = []
+    for pkg in uv["package"]:
+        name, version = pkg["name"], pkg["version"]
+        if name == py["project"]["name"] and pkg["source"] == {"editable": "."}:
+            continue
+        artifacts = pkg.get("wheels", []) + ([pkg["sdist"]] if "sdist" in pkg else [])
+        if (
+            pkg["source"] != {"registry": "https://pypi.org/simple"}
+            or not artifacts
+            or any(
+                not f["url"].startswith("https://files.pythonhosted.org/")
+                or not re.fullmatch("sha256:[0-9a-f]{64}", f["hash"])
+                for f in artifacts
+            )
+        ):
+            raise ValueError("Python 下载来源或内容摘要异常")
+        rows.append(
+            {
+                "source": "uv.lock",
+                "name": name,
+                "version": version,
+                "registry": "pypi.org",
+            }
+        )
+    names = {row["name"] for row in rows}
+    for spec in py["project"]["dependencies"] + py["dependency-groups"]["dev"]:
+        if re.split("[<>=!~ ]", spec, maxsplit=1)[0] not in names:
+            raise ValueError("缺少 Python 直接依赖")
+    for build in py["build-system"]["requires"]:
+        name, version = build.split("==")
+        match = [row for row in rows if _normalized(row["name"]) == _normalized(name)]
+        if match:
+            if len(match) != 1 or match[0]["version"] != version:
+                raise ValueError("构建依赖和锁定版本不符")
+            match[0]["build_requirement"] = True
+            continue
+        rows.append({"source": "pyproject.toml", "name": name, "version": version})
+    for row in rows:
+        if not re.fullmatch(r"[\w.-]+", row["name"]) or not re.fullmatch(
+            r"[0-9][a-zA-Z0-9_.+-]*", row["version"]
+        ):
+            raise ValueError("Python 包名或版本异常")
+        if row["source"] == "pyproject.toml":
+            row["installation"] = "unlocked-build-requirement"
+        elif installed:
+            row.update(_installed(row["name"], row["version"]))
+    if wheels is not None:
+        try:
+            _wheels(wheels, uv, rows)
+        except (
+            ValueError,
+            OSError,
+            EOFError,
+            RuntimeError,
+            zipfile.BadZipFile,
+            zlib.error,
+        ) as exc:
+            raise InvalidWheel from exc
+    for group in ("dependencies", "devDependencies"):
+        if npm[group] != lock[""][group] or any(
+            "node_modules/" + name not in lock for name in npm[group]
+        ):
+            raise ValueError("缺少前端直接依赖")
+    for path, pkg in lock.items():
+        if not path:
+            continue
+        if (
+            not re.fullmatch(
+                r"node_modules/(?:@[\w.-]+/)?[\w.-]+(?:/node_modules/(?:@[\w.-]+/)?[\w.-]+)*",
+                path,
+            )
+            or not pkg["resolved"].startswith("https://registry.npmjs.org/")
+            or not re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", pkg["integrity"])
+            or not re.fullmatch(r"[0-9][a-zA-Z0-9_.+-]*", pkg["version"])
+            or (
+                "license" in pkg
+                and not re.fullmatch(r"[\w .()+-]{1,96}", pkg["license"])
+            )
+        ):
+            raise ValueError("npm 下载来源或内容摘要异常")
+        row = {
+            "source": "frontend/package-lock.json",
+            "name": path.split("node_modules/")[-1],
+            "version": pkg["version"],
+            "registry": "registry.npmjs.org",
+        }
+        if pkg.get("license"):
+            row.update(
+                license=pkg["license"], license_source="frontend/package-lock.json"
+            )
+        rows.append(row)
+    return rows
+
+
+def _permitted(key: str) -> bool:
+    p = PurePosixPath(key)
+    if (
+        not re.fullmatch(r"[\w./-]+", key)
+        or _USER.search(key)
+        or _SECRET.search(key)
+        or p.is_absolute()
+        or ".." in p.parts
+        or any(
+            v.casefold() in _BAD_PARTS or v.casefold().startswith(".env.")
+            for v in p.parts
+        )
+    ):
+        return False
+    if len(p.parts) == 1:
+        return key in _REQUIRED | {"AGENTS.md", ".gitignore", ".python-version"}
+    if p.parts[0] not in _ROOTS:
+        return False
+    if "workspace" in key.casefold().split("/") and not key.startswith(
+        "backend/vibe_engineering/workspace/"
+    ):
+        return False
+    if key == _ICON or key.startswith("examples/personal-v1/"):
+        return True
+    if p.suffix in {".json", ".txt", ".lock"}:
+        return key in _REQUIRED | {_NATIVE, "frontend/tsconfig.json"} or (
+            key.startswith("examples/agent/")
+            and p.name in {"manifest.json", "complete.json", "missing-h04.json"}
+        )
+    if p.suffix == ".html":
+        return key in {
+            "frontend/index.html",
+            "frontend/tests/verification/index.html",
+            "scripts/m0_view.html",
+        }
+    return p.suffix in _EXT and not re.search(
+        r"(?i)(?:credential|secret|token|prototype|交互原型|界面核对)", p.stem
+    )
+
+
+class InvalidWheel(Exception):
+    pass
+
+
+def audit(
+    files: Entries,
+    *,
+    installed: bool = False,
+    summary: bool = False,
+    wheels: Path | None = None,
+) -> Data:
+    blocked = []
+    fixtures = []
+    manifest = []
+    samples = []
+    for key, (mode, data) in sorted(files.items()):
+        digest = sha256(data).hexdigest()
+        reasons = []
+        if not _permitted(key):
+            reasons.append("unexpected-path")
+        elif key == _ICON:
+            if digest != _ICON_SHA:
+                reasons.append("unreviewed-icon")
+        else:
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                text = "\0"
+            if "\0" in text or text.startswith(
+                "version https://git-lfs.github.com/spec/v1"
+            ):
+                reasons.append("binary-or-lfs")
+            if _USER.search(text):
+                reasons.append("user-path")
+            if _SECRET.search(text):
+                reasons.append("credential-pattern")
+            if (
+                key.startswith(("tests/unit/", "frontend/tests/"))
+                and _FIXTURES.get(PurePosixPath(key).name) == digest
+                and reasons
+            ):
+                fixtures.append(key)
+                reasons = []
+        if key == _NATIVE or key.startswith("examples/personal-v1/"):
+            samples.append(f"{key}:{digest}\n")
+        if reasons:
+            blocked.append(
+                {
+                    "file": key
+                    if _permitted(key)
+                    else "sha256:" + sha256(key.encode()).hexdigest(),
+                    "reasons": reasons,
+                }
+            )
+        else:
+            manifest.append(
+                {"file": key, "bytes": len(data), "sha256": digest, "mode": mode}
+            )
+    review = []
+    model_hash = sha256("".join(samples).encode()).hexdigest()
+    if model_hash != _MODELS:
+        blocked.append({"reasons": ["sample-inventory-changed"]})
+    if samples:
+        review.append("confirm-sample-redistribution")
+    deps = []
+    if not _REQUIRED <= files.keys():
+        blocked.append(
+            {
+                "reasons": ["missing-release-files"],
+                "missing": sorted(_REQUIRED - files.keys()),
+            }
+        )
+    elif not blocked:
+        try:
+            deps = _deps(files, installed, wheels)
+        except InvalidWheel:
+            blocked.append({"reasons": ["invalid-wheel"]})
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            blocked.append({"reasons": ["invalid-lock-or-notice"]})
+    missing = [r["name"] for r in deps if not r.get("license")]
+    if missing:
+        review.append("missing-license-metadata")
+    report: Data = {
+        "snapshot": "git-index",
+        "ok": not blocked,
+        "review": review,
+        "blocked": blocked,
+        "tracked": len(files),
+        "bytes": sum(len(body) for _, body in files.values()),
+        "manifest_sha256": sha256(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest(),
+        "sample_count": len(samples),
+        "sample_sha256": model_hash,
+        "redaction_tests": fixtures,
+        "dependencies_by_source": dict(Counter(r["source"] for r in deps)),
+        "licenses": dict(Counter(r.get("license", "unknown") for r in deps)),
+        "license_sources": dict(
+            Counter(r.get("license_source", "unknown") for r in deps)
+        ),
+        "missing_licenses": missing,
+    }
+    if not summary:
+        report.update(files=manifest, dependencies=deps)
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--installed",
+        action="store_true",
+        help="只补充本机 Python 中锁定版本完全相符的包声明",
+    )
+    parser.add_argument("--summary", action="store_true", help="省略逐文件与逐依赖明细")
+    parser.add_argument(
+        "--wheels", type=Path, help="仅从指定目录核对 uv.lock 中的原始 wheel 许可"
+    )
+    parser.add_argument("--strict", action="store_true", help="有待复核项时也退出失败")
+    args = parser.parse_args()
+    try:
+        result = audit(
+            index(), installed=args.installed, summary=args.summary, wheels=args.wheels
+        )
+        if args.strict and result["review"]:
+            result["ok"] = False
+    except (OSError, ValueError, subprocess.SubprocessError):
+        result = {"ok": False, "blocked": [{"reasons": ["git-index-unavailable"]}]}
+    print(json.dumps(result, sort_keys=True, ensure_ascii=False, indent=2))
+    return 0 if result["ok"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

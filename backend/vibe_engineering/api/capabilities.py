@@ -51,12 +51,12 @@ def capabilities(
             features[name] = Feature(available=not missing, missing=missing)
 
     register(
-        "assistant analysis-bench analysis-trials object-transactions object-history object-patch session-patch session-events session-receipts recovery material-library"
+        "assistant analysis-bench analysis-trials document-pdf cleanup object-transactions object-history object-patch session-patch session-events session-receipts recovery material-library"
     )
     register("kit", "personal-kit")
     register("archive", "modal-archive")
     register(
-        "models model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-stop job-logs job-live-logs job-log-export",
+        "models model-stress model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-stop job-logs job-live-logs job-log-export",
         "calculix",
     )
     register("deck-summaries deck-extraction", "calculix", "modal-deck")

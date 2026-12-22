@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
 
-from vibe_engineering.workspace import project_transactions
+from vibe_engineering.workspace import project_domain, project_transactions
 from vibe_engineering.workspace.project_objects import ObjectDelta, prepare_objects
 from vibe_engineering.workspace.project_state import (
     SessionPatch,
@@ -27,6 +27,7 @@ class SessionChanges:
     objects: list[ObjectDelta]
     relations: list[dict[str, Any]]
     movements: list[dict[str, Any]]
+    domain_changes: list[dict[str, Any]]
 
     def encode(self, changes: list[dict[str, object]]) -> str:
         return _canonical(
@@ -37,12 +38,17 @@ class SessionChanges:
                 "object_changes": changes,
                 "relation_changes": self.relations,
                 "movements": self.movements,
+                "domain_changes": self.domain_changes,
             }
         ).decode()
 
 
 def changed_scope(
-    before: bytes | None, after: bytes | SessionPatch, *, initial: bool
+    before: bytes | None,
+    after: bytes | SessionPatch,
+    *,
+    initial: bool,
+    project_id: str | None = None,
 ) -> SessionChanges:
     old = decode(before) if before else {}
     if not isinstance(old, dict):
@@ -67,12 +73,16 @@ def changed_scope(
     )
     relations = []
     movements = []
+    domain: list[dict[str, Any]] = []
     for key in systems:
         links, moves = project_transactions.changes(
             key, previous.get(key), current.get(key)
         )
         relations.extend(links)
         movements.extend(moves)
+        domain.extend(
+            project_domain.changes(key, previous.get(key), current.get(key), project_id)
+        )
     return SessionChanges(
         systems,
         metadata is not None and _canonical(_metadata(old)) != _canonical(metadata),
@@ -86,6 +96,7 @@ def changed_scope(
         ),
         relations,
         movements,
+        domain,
     )
 
 
@@ -183,6 +194,7 @@ class EventLog:
                     "object_changes": details.get("object_changes", []),
                     "relation_changes": details.get("relation_changes", []),
                     "movements": details.get("movements", []),
+                    "domain_changes": details.get("domain_changes", []),
                 }
             )
         return events

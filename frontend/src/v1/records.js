@@ -60,15 +60,5 @@ V.systemHistory=(el)=>{
 const s=V.s,parts=s.nodes.filter(n=>n.type==='part'&&!n.standalone)
 el.innerHTML=`<div class="ve-scroll"><div class="ve-page"><div class="ve-row"><h1>版本历史 · ${E(N('engine').name)}</h1><div class="ve-fill"></div>${B('snapshot','保存工程快照','camera','btn primary')}</div><h3>运行历史</h3>${s.runs.map(r=>B('record:'+r.id,E(`${r.id} · ${N(r.node)?.name} · ${r.rev} · ${r.value}`),'history','ve-q')).join('')||note('暂无已完成的运行')}<h3>工程快照</h3>${s.snaps.map(x=>B('snapview:'+x.id,E(x.name+'　'+x.time),'camera','ve-q')).join('')||note('尚无工程快照')}<h3>当前零件与修订</h3>${parts.map(n=>B('cad:'+n.id,E(n.name+' · '+n.rev),'box','ve-q')).join('')||note('尚无零件')}</div></div>`
 }
-V.actions.mass=id=>{
-let s=V.s,scope=N(id),sum=0,missing=0
-function descendants(x,seen=[]){return s.nodes.filter(t=>!t.standalone&&['assembly','part'].includes(t.type)&&t.parent===x&&!seen.includes(t.id)).flatMap(n=>n.type==='assembly'?descendants(n.id,seen.concat(n.id)):[n])}
-let list=descendants(id)
-let rows=list.map(n=>{
-let v=V.vt?.part(n.id),kg=v?V.vt.adoptedMass(n.id):n.mass
-if(kg==null)missing++;else sum+=kg
-return `<tr><td>${E(N(n.parent)?.name)}</td><td>${E(n.name)}</td><td>${E(v?.adopted||n.rev)}</td><td>${kg==null?'待补充':Number(kg).toFixed(3)}</td></tr>`
-}).join('')
-M('质量明细 · '+scope.name,`<h3>${list.length} 个装配位置　${list.length&&!missing?sum.toFixed(3)+' kg':'数据不全'}</h3>${note('按当前装配实际引用的零件设计质量汇总。备选方案、工况和求解器不重复计重。表中质量为示例。')}<table class="ve-table"><thead><tr><th>机构</th><th>零件</th><th>采用版</th><th>质量 / kg</th></tr></thead><tbody>${rows}</tbody></table>`,null,710)
-}
+V.actions.mass=id=>V.showMassLedger(id)
 })();

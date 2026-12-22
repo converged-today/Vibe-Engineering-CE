@@ -40,6 +40,7 @@ function formHtml(view,mesh,source,button,summary) {
       </fieldset></div>
       <hr>
       <div data-static>
+        ${view.session.hasModelStress?'<label><input type="checkbox" name="stress"> 提取全模型节点 Mises 峰值（MPa）</label>':''}
         ${field('合力作用范围',select('load'))}
         <div class="ve-row">${['X','Y','Z'].map(x=>numeric('F'+x+' · N','f'+x.toLowerCase())).join('')}</div>
         <p>节点集均分合力。表面集按外表面积分配合力。${types.map(t=>distribution[t]).join('。')}。</p>
@@ -63,6 +64,7 @@ function conditions(view,spec,prepared) {
   return bindingMaterials(spec).map((m,i)=>row('ELSET · 材料 '+(i+1),materialText(m))).join('')+
     row('固定支承 · XYZ',region(support)+' · '+prepared.dofs+' 自由度')+
     (applied?row('合力 · X / Y / Z',spec.force_n.join(' / ')+' N')+row('作用范围',region(applied))+
+      (spec.stress?row('应力输出','全模型 · FRD 节点平均分量计算 Mises · MPa'):'')+
       (loaded!==applied.weights.size?row('实际受力节点',loaded+' 个 · 二次三角面仅边中点受力'):''):
       row('有支承模态',spec.modes+' 阶'))+
     `<details><summary>原始编号与求解输入 · ${spec.unit} → mm</summary>
@@ -244,7 +246,7 @@ export function openExternalBinding(view,{target,analysisNode,mesh,previous,save
         const legacy=mesh.report.element_type==='C3D4' && materials.length===1
         return {source_sha256:source.source.blob_sha256,unit:source.unit,analysis,fixed:get('fixed').value,
           ...(legacy?{schema:1,...materials[0]}:{schema:2,materials}),
-          ...(analysis==='static'?{load:get('load').value,force_n:['fx','fy','fz'].map(value)}:{modes:value('modes')})}
+          ...(analysis==='static'?{...(get('stress')?.checked?{stress:true}:{}),load:get('load').value,force_n:['fx','fy','fz'].map(value)}:{modes:value('modes')})}
       }
       function invalidate() {
         serial++
@@ -435,7 +437,9 @@ export async function openCaseReview(view,node) {
     const box=body.querySelector('[data-review-case]')
     const active=()=>box.isConnected&&view.active()===activeTab&&view.node(node.id)===node
     const progress=message=>{box.textContent=message}
-    const frequencies=proof=>proof.frequencies_hz?
+    const frequencies=proof=>proof.stress?
+      '<p>全模型节点 Mises 峰值 '+E(proof.stress.max_mises)+' MPa · 节点 '+E(proof.stress.node_id)+
+      ' · 相邻单元 '+E(proof.stress.element_ids.join('、'))+' · FRD 节点平均分量计算，非积分点峰值</p>':proof.frequencies_hz?
       '<div data-mode-list>'+proof.frequencies_hz.map((value,i)=>
         '<span data-mode="'+(i+1)+'">第 '+(i+1)+' 阶 · '+E(value)+' Hz</span>').join('　')+'</div>':''
     async function load(ref,binding,guard){

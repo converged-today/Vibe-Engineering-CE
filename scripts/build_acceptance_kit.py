@@ -328,6 +328,8 @@ def dependencies(files: dict[str, bytes]) -> dict[str, dict[str, str]]:
 
 
 def application(root: Path, dist: Path) -> dict[str, bytes]:
+    from frontend_build import checked_assets
+
     files = {name: read(root / name) for name in SOURCE}
     for pattern in (
         "backend/vibe_engineering/**/*.py",
@@ -335,6 +337,7 @@ def application(root: Path, dist: Path) -> dict[str, bytes]:
         "frontend/src/v1/*.ts",
         "frontend/src/v1/*.tsx",
         "frontend/src/v1/*.css",
+        "frontend/src/v1/native-revision-A.json",
         *(f"scripts/{name}*.py" for name in ENTRIES),
     ):
         for path in root.glob(pattern):
@@ -343,17 +346,18 @@ def application(root: Path, dist: Path) -> dict[str, bytes]:
                 p.startswith(".") or p == "__pycache__" for p in name.split("/")
             ):
                 files[name] = read(path)
-    # 只带入口确实引用的 Vite 主产物，不复制旧 dist、source map 或其它本机文件。
+    # 保留本次构建的动态分块、预览图和手册，不复制旧 dist 或其它本机文件。
     index = read(dist / "index.html")
-    assets = re.findall(
-        r'(?:src|href)="/(assets/index-[\w-]+\.(?:js|css))"', index.decode()
-    )
+    assets = checked_assets(index, lambda name: read(dist / name))
     require(
-        {PurePosixPath(n).suffix for n in assets} == {".js", ".css"},
+        {PurePosixPath(n).suffix for n in assets if n.startswith("assets/index-")}
+        == {".js", ".css"},
         "请先构建 V1 工作台",
     )
     files["frontend/dist/index.html"] = index
-    for name in [*assets, "frontend-licenses.md", "Lucide-LICENSE.txt"]:
+    for name, data in assets.items():
+        files["frontend/dist/" + name] = data
+    for name in ["frontend-licenses.md", "Lucide-LICENSE.txt"]:
         files["frontend/dist/" + name] = read(dist / name)
     for key, content in files.items():
         require(
@@ -445,6 +449,16 @@ def verify(
                 require(
                     describe(archive.read(name)) == item, f"文件摘要或长度异常 {name}"
                 )
+            index = archive.read("frontend/dist/index.html")
+            if b'name="ve-build"' in index:
+                from frontend_build import checked_assets
+
+                def read_web(name: str) -> bytes:
+                    key = "frontend/dist/" + name
+                    require(key in inventory, f"验收包缺少前端资源 {name}")
+                    return archive.read(key)
+
+                checked_assets(index, read_web)
             if extract is not None:
                 # 所有成员完整核验后才创建新目录，绝不覆盖现有工作区。
                 extract.mkdir()

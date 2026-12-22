@@ -1,4 +1,5 @@
 // Flow · object references, display groups, typed links and execution previews.
+import {availableTrials,runTrials} from './trial-groups.js'
 import {previewBinding,commitBinding,undoBinding,flowInputIssue,groupMembers,groupPlan} from './flow-bindings.js'
 (function(){
 'use strict';
@@ -91,7 +92,7 @@ function state(){
   }
   const g=s.graph;
   if(g.preUpgrade?.pos===g.pos)g.preUpgrade=copy(g.preUpgrade);
-  g.groups.forEach(c=>c.ids=[...new Set(c.ids)].filter(by)); g.groups=g.groups.filter(c=>c.ids.length>1);
+  g.groups.forEach(c=>c.ids=[...new Set(c.ids)].filter(by)); g.groups=g.groups.filter(c=>c.ids.length>1||c.trials&&c.ids.length&&c.members?.length>=2);
   g.pick=g.pick.filter(by);
   for(const n of membersOfFlow())if(!Object.hasOwn(g.pos,n.id))g.pos[n.id]=xy(0,0);
   return g;
@@ -272,6 +273,7 @@ function runGroup(c,retry){
   const s=W.s;
   try{
     editable();
+    if(c.trials)return runTrials(W,c,retry?'missing':'all')
     const plan=groupPlan(W,s,c,retry);
     const rows=plan.rows.map(row=>'<li><div><b>'+esc(row.name)+'</b><small>'+esc([row.rev,row.condition,row.solver,row.strategyId].filter(Boolean).join(' · '))+'</small></div><span>'+esc(row.reason||'待提交')+'</span></li>');
     fitPanel('运行组内任务 · '+c.name,'<ul class="fl-listlinks">'+rows.join('')+'</ul><p class="fl-note">仅提交组内 '+plan.ids.length+' 项。组外依赖只读取已有结果。</p>',(el,fail)=>{
@@ -532,8 +534,8 @@ W.flow=(el,id)=>{
    const ids=c.ids.filter(id=>by(id)?.type==='analysis'),busy=ids.filter(live).length,done=ids.filter(id=>by(id).value&&!live(id)).length;
    return '<div data-box="'+esc(c.id)+'" class="fl-gbox '+(c.fold?'fl-closed ':'')+(c.id===pickGroup?'fl-mark':'')+'" style="'+posAttr(groupBox(c))+'">' +
      '<div class="fl-ghead" data-group="'+esc(c.id)+'">'+btn('fold','',c.fold?'chevron-right':'chevron-down','',c.id,c.fold?'展开分组':'折叠分组')+
-     '<b title="'+esc(c.name)+'">'+esc(c.name)+'</b><span>'+c.ids.length+'</span>'+btn('gmenu','','ellipsis','',c.id,'分组操作')+'</div>'+
-     (c.fold?'<div class="fl-gstat">'+esc(ids.length?done+' 完成 · '+busy+' 进行中 · '+(ids.length-done-busy)+' 待处理':'包含 '+c.ids.length+' 个工程对象')+'</div>':'')+'</div>'
+     '<b title="'+esc(c.name)+'">'+esc(c.name)+'</b><span>'+(c.trials?c.members.length:c.ids.length)+'</span>'+btn('gmenu','','ellipsis','',c.id,'分组操作')+'</div>'+
+     (c.fold?'<div class="fl-gstat">'+esc(c.trials?c.members.length+' 个模拟工况':ids.length?done+' 完成 · '+busy+' 进行中 · '+(ids.length-done-busy)+' 待处理':'包含 '+c.ids.length+' 个工程对象')+'</div>':'')+'</div>'
  }
  function path(a,b){
    const ax=a.x+a.w,ay=a.y+a.h/2,bx=b.x,by=b.y+b.h/2;
@@ -773,9 +775,50 @@ W.flow=(el,id)=>{
    const p=rect(get(key)),z=Math.max(cam?.k||1,.85);g.cam={x:p.x+p.w/2,y:p.y+p.h/2,k:z};draw();W.save()
  }
  mounts.add(locate);
+ function locateWire(i){
+   const edge=s.edges[i],from=get(edge.a),to=get(edge.b);
+   if(!from||!to)return W.toast('连接端点已失效，请核对关联对象');
+   clear();selectRef(to);pickedEdge=i;g.hide=false;
+   // 同时还原两个端点所在的路径，保留其他分支的折叠和手工布局。
+   for(const key of [edge.a,edge.b])uncover(key,'branchFold');
+   repaintTree();layout();
+   const b=bounds([rect(from),rect(to)]);
+   const k=Math.max(.08,Math.min(1.24,(view.clientWidth-64)/b.w,(view.clientHeight-136)/b.h));
+   g.cam={x:b.x+b.w/2,y:b.y+b.h/2,k};
+   draw();W.save();
+ }
  function wireList(){
-   const rows=s.edges.map((e,i)=>'<li><div><b>'+esc(by(e.a)?.name+' → '+by(e.b)?.name)+'</b><small>'+esc((e.kind==='data'?'数据连接':'普通关联')+' · '+e.label)+'</small></div>'+btn('edit','编辑','pencil','',String(i))+btn('unlink','','unlink','',String(i),'断开')+'</li>');
-   W.modal('连接与数据传递','<ul class="fl-listlinks">'+(rows.join('')||'<li>暂无手动连接。从节点右侧的 ＋ 拖到目标建立。</li>')+'</ul><p class="fl-note">蓝色为受保护的归属线，虚线表示普通关联，绿色箭头表示数据连接。切换显示不会删除关联。</p>',box=>{box.onclick=e=>{const b=e.target.closest('[data-fl]');if(!b)return;const i=Number(b.dataset.fi),edge=s.edges[i];if(!edge)return;W.close();if(b.dataset.fl==='unlink')unlink(i);else link(edge.a,edge.b,i)}})
+   const edges=s.edges.slice();
+   const endpoint=id=>{
+     const n=by(id);
+     return n?[W.objectLabel(n),n.code||n.id,n.rev].filter(Boolean).join(' · '):'端点缺失 · '+id;
+   };
+   const rows=edges.map((edge,i)=>{
+     const ends=endpoint(edge.a)+' → '+endpoint(edge.b);
+     const detail='#'+(i+1)+' · '+(edge.kind==='data'?'数据连接':'普通关联')+' · '+edge.label;
+     return {search:W.flowSearch([ends,detail,edge.a,edge.b].join(' ')),
+       html:'<li><div><b>'+esc(ends)+'</b><small>'+esc(detail)+'</small></div>'+
+         btn('wireFind','定位','locate','',String(i))+btn('edit','编辑','pencil','',String(i))+
+         btn('unlink','','unlink','',String(i),'断开')+'</li>'};
+   });
+   const filter='<label class="ve-field">查找连接<input type="search" data-wire-search placeholder="输入端点名称、编号、版本或关系说明"></label>';
+   W.modal('连接与数据传递',filter+'<ul class="fl-listlinks"></ul><p class="fl-note">定位会显示连线并展开两端所在路径。隐藏连线不会删除关联。</p>',box=>{
+     const input=box.querySelector('[data-wire-search]'),list=box.querySelector('ul');
+     const show=()=>{
+       const query=W.flowSearch(input.value);
+       list.innerHTML=rows.filter(row=>row.search.includes(query)).map(row=>row.html).join('')||
+         (rows.length?'<li>未找到匹配的连接。</li>':'<li>暂无手动连接。从节点右侧的 ＋ 拖到目标建立。</li>');
+     };
+     input.oninput=show;show();input.focus();
+     box.onclick=e=>{
+       const b=e.target.closest('[data-fl]');if(!b)return;
+       const i=Number(b.dataset.fi),edge=edges[i];if(!edge)return;
+       W.close();
+       if(!el.isConnected||W.s!==s||s.edges[i]!==edge)return W.toast('连接已变化，请重新打开列表');
+       if(b.dataset.fl==='wireFind')return locateWire(i);
+       if(b.dataset.fl==='unlink')unlink(i);else link(edge.a,edge.b,i)
+     }
+   },650)
  }
  function menu(n,e,c,port=false){
    $('.fl-menu')?.remove();
@@ -786,6 +829,7 @@ W.flow=(el,id)=>{
    else if(n){
      if(!port){
        push('detail','查看详情','panel-top');
+       if(!currentGroup(n.id)&&availableTrials(W,[n.id]).length>1)push('trialgroup','按工况打组','group');
        if(design(n)){
          push('vtPick','切换设计','chevron-down');
          if(g.m==='graph')push('vtExpand',ui.open===n.id?'收起方案':'展开方案','layers');
@@ -805,12 +849,31 @@ W.flow=(el,id)=>{
    p.style.left=Math.max(4,Math.min(e.clientX-r.x,r.width-p.offsetWidth-6))+'px';p.style.top=Math.max(4,Math.min(e.clientY-r.y,r.height-p.offsetHeight-6))+'px'
  }
  function summary(c){
+   if(c.trials){
+     try{return runTrials(W,c,'summary')}catch(error){return W.toast(error.message)}
+   }
    const rows=c.ids.map(by).filter(Boolean).map(n=>'<li><div><b>'+esc(n.name)+'</b><small>'+esc([n.rev,n.solver,status(n)].filter(Boolean).join(' · '))+'</small></div><span>'+esc(n.value||'—')+'</span>'+btn('go','打开','arrow-up-right','',n.id)+'</li>');
    W.modal('组内结果 · '+c.name,'<ul class="fl-listlinks">'+rows.join('')+'</ul><p class="fl-note">当前值按各自版本显示。仅在指标、工况和单位可比时比较。</p>',box=>{box.onclick=e=>{const b=e.target.closest('[data-fl]');if(b){W.close();target(b.dataset.fi)}}})
+ }
+ function makeTrials(ids){
+   const list=availableTrials(W,ids)
+   const fields=list.map((item,i)=>'<label><input data-member="'+i+'" type="checkbox" checked> '+esc(item.label)+'</label>').join('')
+   fitPanel('按工况打组','<label>分组名称<input id="fl-group" maxlength="32" value="模拟工况组"></label>'+fields+
+     '<p>选择已保存的工况。打组不派发任务。</p>',(el,fail)=>{
+       const name=el.querySelector('#fl-group').value.trim()
+       const chosen=[...el.querySelectorAll('[data-member]:checked')].map(b=>list[Number(b.dataset.member)])
+       if(!name||chosen.length<2)return fail('请填写组名并至少选两个工况')
+       if(W.s!==s||ids.some(currentGroup)||JSON.stringify(availableTrials(W,ids))!==stamp)return fail('工况已变化，请重新打组')
+       const members=chosen.map(({id,caseId,strategyId})=>({id,caseId,strategyId}))
+       const c={id:uid(),name,ids:[...new Set(members.map(m=>m.id))],members,fold:false,trials:true}
+       remember();g.groups.push(c);clear();pickGroup=c.id;W.close();W.sidebar?.();draw();W.save()
+     },'打组')
+   const stamp=JSON.stringify(list)
  }
  function makeGroup(){
    if(g.pick.length<2)return W.toast('按住 Shift 加选，或从空白处拖框选中多个节点');
    if(g.pick.some(i=>currentGroup(i)))return W.toast('已有分组的节点请先解组。');
+   if(g.pick.every(id=>availableTrials(W,[id]).length))return makeTrials([...g.pick])
    const ids=[...g.pick],x=Math.min(...ids.map(i=>g.pos[i].x)),y=Math.min(...ids.map(i=>g.pos[i].y));
    fitPanel('新建画布分组','<label>分组名称<input id="fl-group" maxlength="32" value="工况组 '+(g.groups.length+1)+'"></label><p>'+ids.map(i=>esc(by(i).name)).join('、')+'</p><p class="fl-note">分组可折叠或整组运行，成员的归属与输入保持原样。</p>',(box,fail)=>{
     const name=box.querySelector('#fl-group').value.trim();if(!name)return fail('请填写名称');
@@ -951,6 +1014,7 @@ W.flow=(el,id)=>{
     case 'link':return linkOther(n);
     case 'oncanvas':clear();connect=k;break;
     case 'pair':return link(g.pick[0],g.pick[1]);
+    case 'trialgroup':return makeTrials([k]);
     case 'group':return makeGroup();
     case 'rename':return groupEdit(c);
     case 'fold':if(c&&g.m==='table')return tableAction('twist','grp_'+k);if(c){const source=connect;g.cam={...cam};c.fold=!c.fold;clear();connect=source}break;
