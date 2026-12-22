@@ -1,4 +1,5 @@
 import {same} from './mechanics-state.js'
+import {hostHint} from './host-guard.js'
 import {accepted,enabled,selectedCase,inputVersion,planDemo,sameSubmission,missingDependency,cancellation,
  demoSystem,demoJob,demoNode,preparationInput,attachPreparation,demoRetry,appendRetry,waitingForRetry,rawMatches} from './demo-job-paths.js'
 import {pending} from './job-path-plan.js'
@@ -219,6 +220,12 @@ if(refresh&&!$('vedlg').open&&!document.activeElement.matches('input,textarea,[c
 else{jobRender();V.views().forEach(el=>el._tick?.())}
 if(done.length&&config.notify)T('演示作业 · '+done.length+' 项结束'+(done.some(j=>j.status==='failed')?'，含失败项':'，可查看输出'))
 }
+if(typeof document!=='undefined')$('jlayer')?.addEventListener?.('dblclick',event=>{
+ if(event.target.closest('button, input, select, a, [data-ve]'))return
+ const row=event.target.closest('[data-real-job],[data-demo-job]')
+ if(row?.dataset.realJob)V.tickets?.original(row.dataset.realJob)
+ else if(row?.dataset.demoJob&&locate(row.dataset.demoJob))V.actions.monitor(row.dataset.demoJob)
+})
 function jobs(){C();V.jobsShown=!V.jobsShown;jobRender();if(V.jobsShown)V.tickets?.refresh()}
 function jobAction(s,j){
  if(!runnable(s,j))return ''
@@ -233,11 +240,17 @@ const layer=$('jlayer'),s=S(),arr=all(),run=arr.filter(x=>x.j.status==='running'
 const real=V.tickets,dispatch=V.scheduler?.status
 const count=key=>real?.count(key)||0
 const failures=arr.filter(x=>x.j.status==='failed'&&!x.s.jobs.some(y=>y.retryOf===x.j.id)).length+count('failed')+count('interrupted')+count('incomplete')
-if($('vejobstatus'))$('vejobstatus').textContent=`${run+count('running')+count('starting')} 运行 · ${wait+count('queued')} 排队`+
- (s.paused?(real?' · 演示暂停派发':' · 暂停派发'):'')+(V.scheduler?(!dispatch?' · 调度待核实':dispatch.paused?' · 实算暂停派发':''):'')+(failures?' · '+failures+' 异常':'')+(real?.unavailable?' · 实机状态待核实':'')
+const footer=$('vejobstatus'),host=real?.host||V.scheduler?.host
+if(footer){
+ footer.title=host?.hint||''
+ footer.textContent=(real?'实算 '+(count('running')+count('starting'))+' 运行 · '+count('queued')+' 排队'+
+   (run+wait?' · 演示 '+run+' 运行 · '+wait+' 排队':''):`${run} 运行 · ${wait} 排队`)+
+ (host?.active?' · 请保持本机服务运行':'')+(count('unknown')?' · '+count('unknown')+' 待核实':'')+
+ (s.paused?(real?' · 演示暂停派发':' · 暂停派发'):'')+(V.scheduler?(!dispatch?' · 调度待核实':dispatch.paused?' · 实算暂停派发':''):'')+(failures?' · '+failures+' 异常':'')+(real?.unavailable?' · 实机状态待核实':'')+(dispatch?.startup_hold?' · 旧票据待核实':'')
+}
 if(!V.jobsShown){layer.innerHTML='';return}
 let cfg=s.jobsConfig
-layer.innerHTML=`<div class="ve-job ve-job-head"><b>本机作业</b><span class="ve-sub">${real?'实算 '+(count('running')+count('starting'))+' / '+(V.scheduler?dispatch?.max_running??'—':1)+' · 演示 '+run+' / '+cfg.max:`${run} / ${cfg.max} 并发　${cfg.cpu} 核　${cfg.mem} GB · 演示`}</span><span class="ve-fill"></span>${real?.launch()||''}${B('pause',real?(s.paused?'继续演示派发':'暂停演示派发'):(s.paused?'继续派发':'暂停派发'),s.paused?'play':'pause')}${V.scheduler?B('dispatchPrefs','实算调度','settings-2'):''}${B('prefs',V.scheduler?'演示资源':'资源','settings-2')}${B('jobs','','x')}</div>`+(real?.rows()||'')+(arr.sort((a,b)=>Number(enabled(b.j))-Number(enabled(a.j))||(b.j.priority||0)-(a.j.priority||0)).map(({j,s:t})=>`<div class="ve-job"><div class="ve-job-name ve-ellipsis"><b>${j.demo?'演示 · ':''}${E(j.name)}</b><br><small class="ve-sub" title="${E(t.nodes[0].name)} · ${E(spec(j))}">${E(j.kind?spec(j):t.nodes[0].name)}</small></div><span class="${j.status==='done'?'ve-chip':j.status==='blocked'||j.status==='failed'?'ve-red':'ve-tag'}">${fmt(j)}</span><progress max="100" value="${j.progress}"></progress><span class="ve-sub">${E(j.stage)} ${j.progress}%</span><div class="ve-fill"></div>${B('monitor:'+j.id,'监控','chart-line')}${j.status==='queued'?B('priority:'+j.id,'置顶','arrow-up'):''}${jobAction(t,j)}${t===s?B('goto:'+j.node,'定位','locate'):''}</div>`).join('')||(real?.hasRows?'':`<div class="ve-note">尚无任务。${N('modal')?btn('trial','运行自由模态演示','play'):btn('new','新建分析','plus')}</div>`))
+layer.innerHTML=`<div class="ve-job ve-job-head"><b>本机作业</b><span class="ve-sub">${real?'实算 '+(count('running')+count('starting'))+' / '+(V.scheduler?dispatch?.max_running??'—':1)+' · 演示 '+run+' / '+cfg.max:`${run} / ${cfg.max} 并发　${cfg.cpu} 核　${cfg.mem} GB · 演示`}</span><span class="ve-fill"></span>${real?.launch()||''}${B('pause',real?(s.paused?'继续演示派发':'暂停演示派发'):(s.paused?'继续派发':'暂停派发'),s.paused?'play':'pause')}${V.scheduler?B('dispatchPrefs','实算调度','settings-2'):''}${B('prefs',V.scheduler?'演示资源':'资源','settings-2')}${B('jobs','','x')}</div>`+(real?.rows()||'')+(arr.sort((a,b)=>Number(enabled(b.j))-Number(enabled(a.j))||(b.j.priority||0)-(a.j.priority||0)).map(({j,s:t})=>`<div class="ve-job" data-demo-job="${E(j.id)}"><div class="ve-job-name ve-ellipsis"><b>${j.demo?'演示 · ':''}${E(j.name)}</b><br><small class="ve-sub" title="${E(t.nodes[0].name)} · ${E(spec(j))}">${E(j.kind?spec(j):t.nodes[0].name)}</small></div><span class="${j.status==='done'?'ve-chip':j.status==='blocked'||j.status==='failed'?'ve-red':'ve-tag'}">${fmt(j)}</span><progress max="100" value="${j.progress}"></progress><span class="ve-sub">${E(j.stage)} ${j.progress}%</span><div class="ve-fill"></div>${B('monitor:'+j.id,'监控','chart-line')}${j.status==='queued'?B('priority:'+j.id,'置顶','arrow-up'):''}${jobAction(t,j)}${t===s?B('goto:'+j.node,'定位','locate'):''}</div>`).join('')||(real?.hasRows?'':`<div class="ve-note">尚无任务。${N('modal')?btn('trial','运行自由模态演示','play'):btn('new','新建分析','plus')}</div>`))
 if($('livejob'))monitorData($('livejob').dataset.id)
 }
 function monitorData(id){
@@ -275,7 +288,7 @@ function injectFailure(id,solve){
 }
 function prefs(){
 let c=S().jobsConfig
-M('本机运行偏好',`<div class="ve-note">所有工程共享演示资源上限。按每项至少 1 核、2 GB 控制派发，不中断在运行的任务。</div>`+[['max','同时运行上限',8],['cpu','CPU 核数上限',128],['mem','内存上限 / GB',512]].map(([k,t,m])=>`<label class="ve-field">${t}<input type="number" min="${k==='mem'?2:1}" max="${m}" id="p${k}" value="${c[k]}"></label>`).join('')+`<p><label><input type="checkbox" id="pnotify" ${c.notify?'checked':''}> 合并通知</label></p><p><label><input type="checkbox" id="ptray" ${c.tray?'checked':''}> 正式版关闭窗口后转入托盘</label></p><div class="ve-sub">演示任务会在浏览器关闭时暂停。本机实算由服务独立执行，关闭工作页不会停止求解。</div><div class="ve-act"><button class="primary" id="saveprefs">保存偏好</button></div>`,()=>{$('saveprefs').onclick=()=>{let x={notify:$('pnotify').checked,tray:$('ptray').checked}
+M('本机运行偏好',`<div class="ve-note">所有工程共享演示资源上限。按每项至少 1 核、2 GB 控制派发，不中断在运行的任务。</div>`+[['max','同时运行上限',8],['cpu','CPU 核数上限',128],['mem','内存上限 / GB',512]].map(([k,t,m])=>`<label class="ve-field">${t}<input type="number" min="${k==='mem'?2:1}" max="${m}" id="p${k}" value="${c[k]}"></label>`).join('')+`<p><label><input type="checkbox" id="pnotify" ${c.notify?'checked':''}> 合并通知</label></p><div class="ve-sub">演示任务会在浏览器关闭时暂停。${hostHint}</div><div class="ve-act"><button class="primary" id="saveprefs">保存偏好</button></div>`,()=>{$('saveprefs').onclick=()=>{let x={notify:$('pnotify').checked,tray:c.tray}
 for(let k of ['max','cpu','mem']){let e=$('p'+k);if(!e.reportValidity()||!e.value)return;x[k]=+e.value}
 V.db().config=x;for(let s of Object.values(V.all()))s.jobsConfig=x;C();jobRender();V.save()}})
 }

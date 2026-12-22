@@ -12,7 +12,7 @@ const save=(name,data)=>writeFileSync(join(work,name),JSON.stringify(data,null,2
 const sample=name=>join(__dirname,'../../examples/personal-v1',name+'.step')
 
 async function scenario(label,test,expectedSubmits=1) {
-  const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']})
+  const browser=await chromium.launch({args:['--enable-unsafe-swiftshader'],...(process.env.V1_CHROME==='1'?{channel:'chrome'}:{})})
   const page=await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900}})
   const errors=[],submits=[]
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})

@@ -277,6 +277,20 @@ class LocalScheduler:
                     return self._state()
             raise ValueError("未找到匹配的等待票据，作业可能已领取。")
 
+    def withdraw_batch(self, keys: set[DispatchKey]) -> bool:
+        """只撤销仍完整排在当前调度器里的指定一组任务。领取和撤销不能交错。"""
+        with self._lock:
+            selected = [t for t in self._pending if t.key in keys]
+            if (
+                not keys
+                or len(selected) != len(keys)
+                or {t.key for t in selected} != keys
+            ):
+                return False
+            self._pending = deque(t for t in self._pending if t.key not in keys)
+            self._dispatch()
+            return True
+
     def withdraw(self, key: DispatchKey) -> Literal["withdrawn", "claimed", "unknown"]:
         """与领取共用一把锁。仅调用方可将撤销写回已锁定的原票据。"""
         with self._lock:

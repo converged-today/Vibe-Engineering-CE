@@ -49,6 +49,8 @@ def test_features_require_all_dependencies(gmsh: bool, solver: bool) -> None:
     assert catalog.features["step-edit"].available is gmsh
     for name in (
         "models",
+        "model-batches",
+        "job-browser",
         "model-summaries",
         "model-reports",
         "model-extraction",

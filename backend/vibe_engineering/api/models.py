@@ -11,6 +11,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
+from vibe_engineering.application.model_batches import BatchService
+from vibe_engineering.solver import model_batches as batches
 from vibe_engineering.solver import model_paths
 from vibe_engineering.solver.job_summary import ModelJobSummary
 from vibe_engineering.solver.model_input import MAX_INPUT, InvalidModel
@@ -121,6 +123,30 @@ def model_router(
     queue = ModelQueue(workspace, solver)
     queue.scheduler = scheduler
     register_cancel(router, "/model-jobs", queue.cancel, ModelTicket)
+
+    service = BatchService(workspace, queue)
+
+    @router.post("/model-batches/{operation}")
+    def batch(operation: str, request: Request, data: _Payload) -> dict[str, object]:
+        projects = request.headers.getlist("x-ve-project-id")
+        if len(projects) != 1 or not projects[0].strip():
+            raise HTTPException(422, "请携带当前工程标识。")
+        project = projects[0]
+        with _storage():
+            if operation == "plan":
+                return service.preview(project, _parse(batches.Preview, data))
+            if operation == "submit":
+                return service.submit(project, _parse(batches.Confirm, data))
+            if operation == "read":
+                try:
+                    return service.history(project, _parse(batches.Read, data))
+                except LookupError as exc:
+                    raise HTTPException(404, "当前系统没有登记这个批次。") from exc
+            if operation == "cancel":
+                return service.cancel(project, _parse(batches.Withdraw, data))
+            if operation == "history":
+                return service.history(project, _parse(batches.History, data))
+            raise HTTPException(404, "未知批次操作。")
 
     @router.post("/models", response_model_exclude_none=True)
     def freeze(upload: Annotated[tuple[str, str], Depends(_upload)]) -> ModelReview:

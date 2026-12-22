@@ -1,4 +1,5 @@
 // 调度预算属于当前服务。恢复工程、演示时钟与查看历史都不能修改预算或排序。
+import {hostGuard,hostHint,startupHint} from './host-guard.js'
 const endpoint = '/api/personal/scheduler'
 const fields = [
   ['max_running','同时运行上限',1,8],
@@ -28,9 +29,11 @@ function validResources(data) {
 export function connectScheduler(view) {
   const {workspace, hasScheduler, hasSchedulerResources} = view.session
   if (!hasScheduler) return null
+  const host=hostGuard(view)
   let status = null, generation = 0, saving = false
 
   async function request(command, priority=false) {
+    if (!host.current())throw Error('工作区已切换，请重新打开工作台。')
     const headers = {'X-VE-Workspace': workspace}
     const options = {cache:'no-store', headers}
     if (command) {
@@ -42,7 +45,9 @@ export function connectScheduler(view) {
     if (response.status === 409) throw Error('调度设置或排队状态已变化，请重新核对。')
     if (!response.ok) throw Error('无法核对实算调度，请检查本机服务。')
     const data = await response.json()
+    if (!host.current())throw Error('工作区已切换，请重新打开工作台。')
     if (!data || !integer(data.max_running,1,8) || typeof data.paused !== 'boolean' ||
+        (data.startup_hold!=null&&!['unverified','unreadable'].includes(data.startup_hold)) ||
         !/^[a-f0-9]{32}$/.test(data.token) || !integer(data.running) || !integer(data.queued) ||
         (hasSchedulerResources && !validResources(data))) throw Error('实算调度状态无效。')
     return data
@@ -51,13 +56,15 @@ export function connectScheduler(view) {
   function publish(data) {
     const changed = JSON.stringify(data)!==JSON.stringify(status)
     status = data
+    host.scheduling(data)
     if (view.s && changed) view.jobRender()
   }
   async function refresh() {
     if (saving) return
     const seq = ++generation
     const data = await request().catch(() => null)
-    if (seq === generation) publish(data)
+    if (seq!==generation||!host.current())return null
+    publish(data)
     return data
   }
   async function apply(settings, priority=false) {
@@ -67,7 +74,7 @@ export function connectScheduler(view) {
     try {
       publish(await request(settings,priority))
     } catch (error) {
-      publish(null)
+      if (host.current())publish(null)
       throw error
     } finally {
       saving = false
@@ -92,6 +99,8 @@ export function connectScheduler(view) {
       }
       const inputs = hasSchedulerResources?fields:fields.slice(0,1)
       body.innerHTML = '<p>本机服务 · ' + current.running + ' 运行 · ' + current.queued + ' 排队</p>' +
+        (current.startup_hold?'<div class="ve-note" data-startup-hold>'+startupHint(current)+'</div>':'') +
+        '<p class="ve-sub">'+hostHint+'</p>' +
         (hasSchedulerResources?'<p class="ve-sub">已领取任务申请了 '+current.used_cpu_threads+' 个线程、'+
           current.used_memory_mib+' MiB 内存。预算用于派发，实际占用由外部程序决定。</p>':'') +
         inputs.map(([key,label,min,max])=>'<label class="ve-field">'+label+
@@ -121,5 +130,5 @@ export function connectScheduler(view) {
       }
     })
   }
-  return {refresh, apply, prioritize, open, get status() { return status }}
+  return {refresh, apply, prioritize, open, host, get status() { return host.current()?status:null }}
 }

@@ -1,11 +1,15 @@
 // 本机作业只读服务端票据。演示队列的计时器、工程备份和 Agent 均不接触这些记录。
-import {checkReceipt} from './external-analysis.js'
+import {openExternalHistory} from './external-mesh-binding.js'
+import {belongsToAnalysis,checkReceipt} from './external-analysis.js'
 import {comparisonScope} from './step-cases.js'
 import {showConvergence} from './convergence.js'
 import {selectModel,describeModel,analysisName} from './models.js'
 import {mountExtraction} from './model-extraction.js'
 import {logIdentity,mountJobLog} from './job-log.js'
+import {jobBrowser} from './job-browser.js'
+import {modelBatches} from './model-batches.js'
 import {jobInbox} from './job-inbox.js'
+import {hostGuard,hostHint,isolatedHint,live} from './host-guard.js'
 import {liveLogIdentity,mountLiveLog} from './job-live-log.js'
 import {mountJobStop,stopped,stopRequested} from './job-stop.js'
 import {prepareReport,showReport} from './model-reports.js'
@@ -23,7 +27,8 @@ const labels = {
   incomplete: '输出不完整', interrupted: '已中断', canceled: '已取消',
   starting: '正在启动', unknown: '待核实',
 }
-const live = job => ['queued','starting','running'].includes(job.status)
+const finished = job => ['completed','failed','incomplete','interrupted'].includes(job.status) ||
+  job.status==='canceled'&&(!job.run_id&&!job.stop_requested_at||stopped(job))
 const pendingCheck = job => job.summary && job.status==='completed'
 const validModes = job => job.status === 'completed' && !!job.run_id &&
   (job.model_id ? job.frequencies_hz?.length > 0 && job.frequencies_hz.length === job.modes :
@@ -57,6 +62,7 @@ function modelSummary(j) {
 export function connectTickets(view) {
   const {deck,workspace,hasModels,hasContact,hasJobSummaries,hasDeckSummaries,hasModelSummaries} = view.session
   if (!deck && !hasModels) return null
+  const host=hostGuard(view)
   const available=kinds.filter(k=>availableKind(view.session,k))
   const {esc,button} = view
   const key = 've.ccx.' + workspace + '.' + deck
@@ -74,12 +80,14 @@ export function connectTickets(view) {
     } catch {}
   }
   let jobs = [], sending = false, unavailable = false, generation = 0, timeout
-  const notices=new WeakMap()
+  const notices=new WeakMap(),contexts=new WeakMap()
+  const browser=jobBrowser(view,item=>monitor(item.job_id,item))
+  const batches=modelBatches(view,item=>monitor(item.job_id,item),refresh,describe)
   const inbox=jobInbox(view,()=>jobs,describe,item=>monitor(item.job_id,item))
   const busy = () => sending || jobs.some(live)
   const blocked = previous => {
     if (sending) return true
-    if (!view.session.hasScheduler) return !previous && busy()
+    if (!view.session.hasScheduler) return !previous && (busy()||host.active)
     if (previous && (previous===retry?.requestId || previous===pending)) return false
     return !!(retry || pending)
   }
@@ -93,6 +101,7 @@ export function connectTickets(view) {
   }
 
   async function request(suffix, json, timeoutMs=15000) {
+    if (!host.current())throw Error('工作区已切换，请重新打开。')
     const response = await fetch(endpoint+suffix, {
       cache:'no-store', signal:AbortSignal.timeout(timeoutMs),
       ...(json ? {method:'POST', body:JSON.stringify(json)} : {}),
@@ -100,7 +109,7 @@ export function connectTickets(view) {
     })
     const data = await response.json()
     if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : '本机作业请求失败，请核对输入和求解程序。')
-    if (response.headers.get('X-VE-Workspace') !== workspace) throw Error('工作区已切换，请重新打开。')
+    if (!host.current() || response.headers.get('X-VE-Workspace') !== workspace) throw Error('工作区已切换，请重新打开。')
     return data
   }
 
@@ -124,6 +133,7 @@ export function connectTickets(view) {
 
   async function refresh() {
     clearTimeout(timeout)
+    if (!host.current())return
     const sequence = ++generation
     if (view.scheduler) void Promise.resolve(view.scheduler.refresh()).catch(()=>{})
     try {
@@ -133,11 +143,12 @@ export function connectTickets(view) {
         ...available.map(summaries),
         hasContact ? summaries('contact'):null,
       ])
-      const missing=lists.some(r=>r.status==='rejected')
-      const updated=lists.flatMap(r=>r.status==='fulfilled'?r.value?.jobs||[]:[])
-        .sort((a,b)=>String(b.submitted_at).localeCompare(String(a.submitted_at)))
-      if (sequence !== generation) return
-      const changed = unavailable!==missing || JSON.stringify(updated) !== JSON.stringify(jobs)
+      if (sequence !== generation||!host.current()) return
+      const prior=host.hint
+      const {jobs:updated,missing:unverified}=host.reconcile(lists.flatMap(r=>r.status==='fulfilled'?r.value?.jobs||[]:[]))
+      updated.sort((a,b)=>String(b.submitted_at).localeCompare(String(a.submitted_at)))
+      const missing=unverified||lists.some(r=>r.status==='rejected')
+      const changed = prior!==host.hint || unavailable!==missing || JSON.stringify(updated) !== JSON.stringify(jobs)
       jobs = updated
       unavailable = missing
       inbox.update(updated)
@@ -148,13 +159,14 @@ export function connectTickets(view) {
       const monitor = document.getElementById('ticket-monitor')
       if (monitor && (changed || monitor.dataset.live === 'true')) await inspect(monitor)
     } catch {
-      if (sequence === generation) {
+      if (sequence === generation&&host.current()) {
+        host.reconcile([])
         unavailable = true
         jobs = []
         view.jobRender()
       }
     } finally {
-      if (sequence === generation) timeout = setTimeout(refresh, busy()?800:view.jobsShown?3500:10000)
+      if (sequence === generation&&host.current()) timeout = setTimeout(refresh, busy()?800:view.jobsShown?3500:10000)
     }
   }
 
@@ -174,21 +186,21 @@ export function connectTickets(view) {
     const position=j=>j.status==='queued' && queue.get(j.ticket_id)?.job_id===j.job_id ? queue.get(j.ticket_id):null
     const rank=j=>position(j)?.index ?? (live(j)?-1:queue.size)
     const ordered=queue.size?[...jobs].sort((a,b)=>rank(a)-rank(b)):jobs
-    return warning + (ordered.map(j=>{
+    return (host.hint?'<div class="ve-note" role="status" data-host-notice>'+esc(host.hint)+'</div>':'') + warning + (ordered.map(j=>{
       const item=position(j)
       const resources=item?'排队第 '+(item.index+1)+' 项 · 申请 '+item.cpu_threads+' 线程 · 内存 '+item.memory_mib+
         ' MiB · 磁盘 '+item.disk_mib+' MiB'+(item.reason?' · '+esc(item.reason):''):''
       const name = j.model_id ? esc(j.name) : '前端盖 · 八孔固定'
       const id = esc(j.job_id)
       const state = validOutput(j)?'ve-chip':live(j)||pendingCheck(j)?'ve-tag':'ve-red'
-      return `<div class="ve-job" data-real-job="${id}" data-status="${esc(j.status)}">
+      return `<div class="ve-job" data-real-job="${id}" title="双击核对原作业" data-status="${esc(j.status)}">
         <div class="ve-job-name ve-ellipsis"><b>${name}</b><br><small class="ve-sub" title="${esc(j.ticket_id)}">${j.model_id ? analysisName(j) : 'R05'} · CalculiX · 本机实算</small></div>
         <span class="${state}">${describe(j)}</span>
         ${item?'<small class="ve-sub" data-resources>'+resources+'</small>':live(j)?'<progress aria-label="求解进度"></progress>':''}
         <small class="ve-sub ve-ellipsis">${esc(j.run_id || j.ticket_id)}</small>
         <div class="ve-fill"></div>
         ${item?.index>0?button('ccxOrder:up:'+id+':'+j.ticket_id,'上移','arrow-up')+button('ccxOrder:top:'+id+':'+j.ticket_id,'置顶','arrow-up-to-line'):''}
-        ${j.report_plan_sha256?view.session.hasModelReports?button('ccxReport:'+id,'报告项','file-text'):''
+        ${j.report_plan_sha256?view.session.hasModelReports&&j.status!=='unknown'?button('ccxReport:'+id,'报告项','file-text'):''
           :view.session.hasJobCancel && j.status==='queued'?button('ccxCancel:'+j.job_id,'撤销排队','square'):''}
         ${button('ccxMonitor:'+j.job_id,'监控','chart-line')}
         ${validOutput(j)||pendingCheck(j)?button('ccxResult:'+j.job_id,'查看输出','arrow-right','ve-blue'):''}
@@ -234,13 +246,14 @@ export function connectTickets(view) {
   async function inspect(target) {
     const id=target.dataset.id,token=Symbol()
     inspections.set(target,token)
-    const active=()=>target.isConnected&&target.dataset.id===id&&inspections.get(target)===token
+    const active=()=>target.isConnected&&contexts.get(target)?.()&&target.dataset.id===id&&inspections.get(target)===token
     try {
       const notice=notices.get(target)
       const expected = notice||jobs.find(j=>j.job_id === id)
       if (!expected) throw Error('未找到本机票据。')
       const job=await readTicket(expected)
-      if(notice&&(job.run_id!==notice.run_id||job.status!==notice.status))throw Error('原通知与运行状态不匹配。')
+      if(expected.status==='unknown'&&job.status!=='unknown')throw Error('原作业状态已变化，请刷新列表后核对原票据。')
+      if(notice&&(job.run_id!==notice.run_id||job.status!==notice.status))throw Error('作业状态已变化，请刷新列表后核对原票据。')
       if (!active()) return
       target.dataset.live = String(live(job))
       const paged=view.session.hasJobLogs
@@ -282,9 +295,10 @@ export function connectTickets(view) {
         ].filter(([,value])=>value!=null).map(([k,value])=>esc(k)+'　'+esc(value)).join('\n')}</pre></details>`
       const actions = `${paged&&!showLog&&job.run_id&&(['completed','failed','incomplete'].includes(job.status)||stopped(job))?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
         ${stopRequested(job)?'<p class="ve-sub" data-stop-time>停止请求已登记　'+esc(job.stop_requested_at)+(job.status==='running'?' · 等待进程退出':'')+'</p>':''}
+        ${live(job)||job.status==='unknown'?'<p class="ve-note" data-host-notice>'+esc(live(job)?hostHint:isolatedHint)+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
-        ${!live(job) && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+        ${finished(job) && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
       if (retain) {
         target.querySelector('[data-running-info]').innerHTML=info
         target.querySelector('[data-running-actions]').innerHTML=actions
@@ -347,6 +361,7 @@ export function connectTickets(view) {
         }
         target.querySelector('.ve-act').prepend(compare)
       }
+      if (job.status==='unknown')return
       mountExtraction({view,target,job,request,refresh,monitor})
       const path=routeFor(job)+encodeURIComponent(id)
       const current=()=>{
@@ -409,10 +424,10 @@ export function connectTickets(view) {
 
   function openReport(id) {
     const job=jobs.find(j=>j.job_id===id)
-    if (view.session.hasModelReports&&job?.report_plan_sha256) showReport(view,job,readTicket,request,refresh)
+    if (view.session.hasModelReports&&job?.report_plan_sha256&&job.status!=='unknown') showReport(view,job,readTicket,request,refresh)
   }
 
-  function cancelQueued(id) {
+  function cancelQueued(id,canCancel=null) {
     const queued = jobs.find(j=>j.job_id===id)
     if (!view.session.hasJobCancel || queued?.status!=='queued'||queued.report_plan_sha256) return
     view.modal('撤销排队',`<p>${esc(queued.name || '前端盖 · 八孔固定')}</p>
@@ -425,6 +440,7 @@ export function connectTickets(view) {
         if (confirm.disabled || !body.isConnected) return
         confirm.disabled=true
         try {
+          if(typeof canCancel==='function'&&!canCancel())throw Error('请返回原可编辑工作页核对。')
           const current=jobs.find(j=>j.job_id===id)
           if (current?.status!=='queued' || !same(queued,current)) throw Error('排队状态已变化，请重新核对。')
           const {ticket_id,request_id,input_sha256}=queued
@@ -441,11 +457,13 @@ export function connectTickets(view) {
     })
   }
   function monitor(id,notice=null) {
-    const item = jobs.find(j=>j.job_id===id)
+    const {session,s}=view,{projectId}=session,system=view.sys?.()
+    const item = notice||jobs.find(j=>j.job_id===id)
     view.modal('作业监控 · '+(item?.model_id?analysisName(item):'安装模态分析'),
       `<div id="ticket-monitor" data-id="${esc(id)}">正在核对本机票据…</div>`,
       body=>{
         const target=body.querySelector('#ticket-monitor')
+        contexts.set(target,()=>view.session===session&&session.workspace===workspace&&session.projectId===projectId&&view.s===s&&view.sys?.()===system)
         if(notice)notices.set(target,notice)
         return inspect(target)
       },560)
@@ -464,10 +482,12 @@ export function connectTickets(view) {
   async function rerun(id) {
     const expected = jobs.find(j=>j.job_id===id && j.model_id)
     if (!expected) return view.toast('未找到本机票据。')
+    if (!finished(expected))return view.toast('原作业尚未确认结束，请先核对原票据。')
     if (associated(expected)) return view.toast('请回到原分析重新核对绑定与冻结输入。')
     if (retry) return view.toast('请先核对上次 INP 请求的回执。')
     try {
       const item=expected.summary||contactJob(expected)?await readTicket(expected):expected
+      if (!finished(item))return view.toast('原作业尚未确认结束，请先核对原票据。')
       if(contactJob(item)){
         const fields=isMechanics(item)?mechanicsFields(item.model):[
           ['主面 / 从面',item.master_face+' / '+item.slave_face],
@@ -520,6 +540,7 @@ export function connectTickets(view) {
         if (blocked(requestId))return view.toast('请先到本机作业核对当前请求。')
         try {checkMesh(model,source)} catch (error) {body.querySelector('[role=alert]').textContent=error.message;return}
         sending = go.disabled = true
+        host.submitting(true)
         try {
           const plan=selectPlan?.()
           if (link) {
@@ -543,7 +564,7 @@ export function connectTickets(view) {
           if (link) await link.receipt(job)
           else if (model) rememberModel(null)
           else remember('')
-          jobs = [job, ...jobs.filter(j=>j.job_id!==job.job_id)]
+          jobs = host.reconcile([job, ...jobs.filter(j=>j.job_id!==job.job_id)]).jobs
           if (body.isConnected && (!link?.visible||link.visible())) {view.close();view.jobsShown=true}
         } catch (error) {
           body.querySelector('[role=alert]').textContent = error.message
@@ -551,6 +572,7 @@ export function connectTickets(view) {
           go.disabled = false
         } finally {
           sending = false
+          host.submitting(false)
           view.jobRender()
           void refresh()
         }
@@ -558,11 +580,26 @@ export function connectTickets(view) {
     })
   }
 
+  function original(id) {
+    const ticket=jobs.find(j=>j.job_id===id)
+    if(!ticket)return view.toast('未找到原票据。')
+    if(!ticket.request_id.startsWith('inp.'))return monitor(id,ticket)
+    const {session,s}=view,{projectId}=session,system=view.sys()
+    const nodes=s.nodes.filter(n=>n.externalSubmissions?.some(r=>
+      r.request_id===ticket.request_id&&belongsToAnalysis(view,n,r)))
+    if(nodes.length!==1)return view.toast('请回到原系统核对分析与票据，当前没有唯一的原请求。')
+    const current=()=>session===view.session&&session.workspace===workspace&&session.projectId===projectId&&
+      s===view.s&&system===view.sys()&&view.node(nodes[0].id)===nodes[0]
+    try{openExternalHistory(view,nodes[0],current,ticket)}
+    catch(e){view.toast(e.message)}
+  }
+
   Object.assign(view.actions,{jobInbox:inbox.show,modelOpen:input,modelRerun:rerun,ccxReport:openReport,ccxOrder:orderQueued,ccxCancel:cancelQueued,ccxMonitor:id=>monitor(id),ccxResult:id=>monitor(id),ccxSubmit:confirm})
   window.addEventListener('focus', refresh)
+  window.addEventListener('pageshow',event=>{if(event.persisted)void refresh()})
   void refresh()
   return {
-    deck, confirm, rows, refresh,
+    deck, confirm, rows, refresh, original, host,
     async freezeModel(name,content) {
       if (!hasModels) throw Error('请用 --ccx 配置 CalculiX。')
       if (retry || blocked()) throw Error('请先到本机作业核对当前请求。')
@@ -648,7 +685,7 @@ export function connectTickets(view) {
     confirmMechanics:(kind,frozen,source,link)=>submit(mechanicsItem(kind,frozen),null,source,link),
     confirmContact:(frozen,source,link)=>submit(contactItem(frozen),null,source,link),
     confirmModel:(model,source,link)=>submit(model,null,source,link),
-    launch:()=>button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
+    launch:()=>browser.launch()+batches.launch()+button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
       (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',blocked(pending)?'disabled':''):''),
     count:status=>jobs.filter(j=>j.status===status).length,
     get unavailable(){return unavailable},

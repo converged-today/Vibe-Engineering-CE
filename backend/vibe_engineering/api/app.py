@@ -118,12 +118,16 @@ def create_app(
         raise ValueError("八孔输入需要同时指定 CalculiX。")
     deck_sha = ""
     if solver is not None:
+        from vibe_engineering.api.job_browser import job_browser_router
         from vibe_engineering.api.models import model_router
         from vibe_engineering.solver import r05
+        from vibe_engineering.solver.job_catalog import startup_hold
 
         r05.check_solver(solver)
         assert scheduler is not None
-        app.include_router(scheduler_router(scheduler))
+        hold = startup_hold(workspace, solver, deck=deck, mesh=gmsh is not None)
+        app.include_router(scheduler_router(scheduler, hold))
+        app.include_router(job_browser_router(workspace, solver, deck=deck, gmsh=gmsh))
         app.include_router(model_router(workspace, solver, scheduler=scheduler))
         if gmsh is not None:
             from vibe_engineering.api.contact import contact_router

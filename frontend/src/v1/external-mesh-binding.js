@@ -378,8 +378,10 @@ export function openExternalBinding(view,{target,analysisNode,mesh,previous,save
 }
 
 // 跨方案回看只读原件和本次票据。当前选中的工况和 CAD 版本不提供任何输入。
-export function openExternalHistory(view,node,current) {
-  const refs=(node.externalSubmissions||[]).filter(r=>belongsToAnalysis(view,node,r)).reverse()
+export function openExternalHistory(view,node,current,selected=null) {
+  const refs=(node.externalSubmissions||[]).filter(r=>belongsToAnalysis(view,node,r)&&
+    (!selected||r.request_id===selected.request_id)).reverse()
+  if(selected&&refs.length!==1)throw Error('当前系统缺少唯一的原分析请求。')
   view.modal('实算记录 · 只读','<section class="ce-modal ce-aux" data-external-history></section>',body=>{
     const container=body.querySelector('[data-external-history]')
     if (!refs.length)container.textContent='本分析暂无已确认的实算请求。'
@@ -412,6 +414,12 @@ export function openExternalHistory(view,node,current) {
           if (!job)throw Error('未找到原票据。')
           checkReceipt(snapshot,job)
           checkReceipt(ref,job)
+          if(selected) {
+            checkReceipt(ref,selected)
+            for(const k of ['job_id','ticket_id','submitted_at','normalized_sha256','name','request_id','input_sha256','model_id'])
+              if(selected[k]!==job[k])throw Error('作业行与本次票据不符。')
+            if(selected.run_id&&selected.run_id!==job.run_id)throw Error('运行身份已变化。')
+          }
           if (!same(snapshot.scope,ref.scope))throw Error('请求范围已变化。')
           const panel=document.createElement('div')
           panel.innerHTML='<h4>'+view.esc(name)+'</h4>'+conditions(view,binding,prepared)
@@ -423,6 +431,7 @@ export function openExternalHistory(view,node,current) {
           button.disabled=false
         }
       }
+      if(selected)button.click()
     }
   },660)
 }

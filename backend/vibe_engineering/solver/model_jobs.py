@@ -474,19 +474,23 @@ class ModelQueue:
                     raise ValueError("该请求号已用于其他计划，请核对原票据。")
             # 先提交数据库，只有插入者能投递。重开只查原票据。
             if not row:
-                jobs._schedule(
-                    self.scheduler,
-                    _active,
-                    _lock,
-                    self.root / ticket.job_id,
-                    self._execute,
-                    ticket.model_copy(),
-                    # 原始 INP 上限和 model_run.extract 的 DAT、FRD、日志上限。
-                    input_mib=MAX_INPUT // 1024**2,
-                    outputs_mib=8 + 32 + 4,
-                )
+                self.schedule_registered(ticket)
                 return ticket
         return self.with_targets(self._checked(ticket))
+
+    def schedule_registered(self, ticket: ModelTicket) -> None:
+        """仅供持有队列锁、已提交新票据的事务调用。"""
+        jobs._schedule(
+            self.scheduler,
+            _active,
+            _lock,
+            self.root / ticket.job_id,
+            self._execute,
+            ticket.model_copy(),
+            # 原始 INP 上限和 model_run.extract 的 DAT、FRD、日志上限。
+            input_mib=MAX_INPUT // 1024**2,
+            outputs_mib=8 + 32 + 4,
+        )
 
     def _save(self, ticket: ModelTicket, previous: bytes) -> bytes:
         raw = ticket.model_dump_json().encode()
