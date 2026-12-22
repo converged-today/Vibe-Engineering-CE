@@ -4,7 +4,7 @@ const assert=require('node:assert/strict')
 const {join}=require('node:path')
 const {scenario,api,read,save,sha}=require('./v1-geometry.cjs')
 const label='analysis-external'
-const file=join(__dirname,'../../examples/personal-v1/external-bar.inp')
+const file=process.env.V1_ANALYSIS_MOCK==='1'?require('./synthetic-block.cjs'):join(__dirname,'../../examples/personal-v1/external-bar.inp')
 
 // 仅显式的合成入口使用浏览器路由。服务没有配置 ccx，工程读写、文件摘要和重启走真实隔离服务。
 async function syntheticModel(page,restart){
@@ -34,11 +34,12 @@ async function syntheticModel(page,restart){
     if(job&&path==='model-jobs/'+job.job_id)return reply(job)
     if(!restart&&path==='models'&&request.method()==='POST'){
       const {name,content}=request.postDataJSON()
-      assert.match(content,/^\*\* VE EXTERNAL 1 [a-f0-9]{64} mm/)
+      assert.equal(content.split('\n',1)[0],'** VE EXTERNAL 2 '+sha(file.buffer)+' mm')
+      assert.ok(content.includes('*ELEMENT,TYPE=C3D8,ELSET=BODY1\n101,1,2,3,4,5,6,7,8\n'))
       assert.ok(content.includes('*STATIC'))
       model={name,model_id:'model-'+String(++serial).padStart(32,'0'),analysis:'static',modes:0,
         input_sha256:sha(content),normalized_sha256:sha('synthetic:'+content),
-        nodes:88,elements:300,constrained_dofs:24,element_types:['C3D4']}
+        nodes:8,elements:1,constrained_dofs:12,element_types:['C3D8']}
       return reply(model)
     }
     if(!restart&&model&&path==='models/'+model.model_id+'/jobs'&&request.method()==='POST'){
@@ -181,6 +182,7 @@ scenario(label,async({page,act,flush,submits,restart,shot})=>{
   }
   await open()
   await dialog.getByLabel('选择 INP 网格').setInputFiles(file)
+  if(mock)await field('unit').selectOption('mm')
   await button('register').click()
   await dialog.waitFor({state:'hidden'})
   async function freeze(){

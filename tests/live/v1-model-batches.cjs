@@ -3,13 +3,7 @@
 const assert=require('node:assert/strict')
 const {scenario,api,work,sha}=require('./v1-geometry.cjs')
 assert.equal(process.env.V1_BATCH_SYNTHETIC,'1')
-// 直接构造一个长方体单元。公开包和完整仓都可复现，不读取待核权的工程样件。
-const vertices=[[0,0],[1,0],[1,1],[0,1]]
-const nodes=[0,1].flatMap(z=>vertices.map(([x,y],i)=>[4*z+i+1,x*11,y*7,z*5].join(',')))
-const file={name:'synthetic-block.inp',mimeType:'text/plain',buffer:Buffer.from([
-  '*NODE',...nodes,'*ELEMENT,TYPE=C3D8,ELSET=BODY','101,1,2,3,4,5,6,7,8',
-  '*NSET,NSET=FIXED','1,4,5,8','*SURFACE,NAME=TIP,TYPE=ELEMENT','BODY,S4','',
-].join('\n'))}
+const file=require('./synthetic-block.cjs')
 
 scenario('model-batches',async({page,act,flush})=>{
   const dialog=page.locator('#vedlg')

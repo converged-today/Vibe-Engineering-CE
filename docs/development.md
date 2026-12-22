@@ -193,7 +193,7 @@ uv sync --locked --group release
 .venv/bin/python -I -B scripts/release_audit.py --installed --history --summary --strict
 ```
 
-单独构建精简包。校验时使用可信渠道另行取得的整包摘要。解压后按 README 启动，已缓存全部依赖时可给 `uv sync` 和 `npm ci` 加 `--offline`。仅需已剔除样件的测试会注明缺件，手册与原型图核对保留在完整仓。
+单独构建精简包。校验时使用可信渠道另行取得的整包摘要。解压后按 README 启动，已缓存全部依赖时可给 `uv sync` 和 `npm ci` 加 `--offline`。依赖剔除样件的单测会注明缺件。精简包的手册演练核对缺件提示，外部网格模拟和批次演练共用自建单元。手册正文和原型图在完整仓核对。
 
 ```sh
 .venv/bin/python -I -B scripts/export_source.py build ../CE-source.zip
