@@ -118,6 +118,47 @@ with socket.socket() as sock:
     assert.deepEqual(result.other,before)
     assert.equal(result.activity.filter(x=>x.action==='apply').length,1)
     assert.doesNotMatch(JSON.stringify(result.messages),/"(token|grant)":/)
+    await page.unroute('**/agent/apply')
+    // 通过设置页创建单频草稿，历史运行不作为当前读数，助手授权只写一项。
+    await page.evaluate(()=>VE.newAnalysis('block',[2]))
+    await page.locator('#anname').fill('单频核对')
+    await page.locator('#amake').click()
+    await page.locator('[data-s="open:control"]').click()
+    await page.locator('select[data-f=scope]').selectOption('单频')
+    await page.locator('input[data-f=frequency]').fill('10')
+    await page.locator('.s-eh [data-s=apply]').click()
+    const target=await page.evaluate(async()=>{
+      const n=VE.s.nodes.find(x=>x.name==='单频核对')
+      VE.s.selected=n.id
+      VE.refreshAgent()
+      await VE.session.flush()
+      return {id:n.id,version:VE.s.ceData.configs[n.vtCaeKey].version}
+    })
+    await ve('cliServices')
+    await page.locator('#cliList button').first().click()
+    async function frequency(){
+      await page.locator('#vask').fill('激励频率改为 12.5 Hz')
+      await ve('send')
+      await dialog.filter({hasText:'单频激励 10 Hz'}).waitFor()
+      await page.locator('#cliConfirm').click()
+      await page.locator('#veagent').filter({hasText:'单频激励 10 → 12.5 Hz'}).waitFor()
+      await page.locator('[data-ve=cliGrant]').waitFor()
+    }
+    await frequency()
+    const rejected=page.waitForResponse(r=>r.url().endsWith('/agent/reject'))
+    await ve('cliRevoke')
+    assert.equal((await rejected).status(),200)
+    await frequency()
+    await ve('cliGrant')
+    await Promise.all([page.waitForEvent('load'),ve('cliApply')])
+    await page.locator('#vask').waitFor()
+    const updated=await page.evaluate(({id})=>{
+      const n=VE.node(id), config=VE.s.ceData.configs[n.vtCaeKey]
+      const control=config.nodes.find(x=>x.uid==='control').v
+      return {value:n.value,frequency:control.frequency,scope:control.scope,version:config.version,
+        other:[VE.node('stress').value, VE.s.assembly, VE.s.runs.length, VE.s.jobs.length]}
+    },target)
+    assert.deepEqual(updated,{value:'',frequency:12.5,scope:'单频',version:target.version+1,other:before})
     await ve('memory')
     await page.locator('#cliAdd').click()
     for(const [name,value] of Object.entries({title:'模态验证',content:'检查支承',evidence:'M5'}))
@@ -140,7 +181,7 @@ with socket.socket() as sock:
     await page.locator('#nconfirm').click()
     assert.equal(await page.evaluate(async()=>await VE.session.flush() && VE.s.nodes.some(n=>n.name==='手动零件')),true)
     assert.deepEqual(errors,[])
-    console.log('AC-018、063–069 合成协议通过。Skill、MCP、缺孔 7/8、CLI 目录安装、测试和启用，连续授权暂停撤回，逐步修改 6 → 8 阶，重开回读、记忆停用、断开后手工创建零件。静强度与总成不变。')
+    console.log('AC-018、063–069 合成协议通过。Skill、MCP、缺孔 7/8、CLI 目录安装、测试和启用，连续授权暂停撤回，逐步修改 6 → 8 阶，拒绝单频建议后重新授权 10 → 12.5 Hz，重开回读、记忆停用、断开后手工创建零件。静强度与总成不变。')
   }catch(error){
     if(page&&!page.isClosed())console.error(await page.evaluate(()=>[
       document.querySelector('#toast')?.innerText,document.querySelector('#vedlg')?.innerText?.slice(-450),

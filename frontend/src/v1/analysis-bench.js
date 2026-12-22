@@ -61,7 +61,8 @@ export function preview(result,label,escape) {
     r.cycles.map((row,i)=>'<div class="ce-row"><span>第 '+(i+1)+' 段 · 幅值 '+number(row.amplitude_pa)+' Pa · '+
       number(row.count)+' 次 / 允许 '+number(row.allowed_cycles)+' 次</span><b>损伤 '+number(row.damage)+'</b></div>').join('')+
     '<p>'+escape(r.safety_status)+'</p>':''
-  return '<h4>'+title+' · '+escape(r.model)+'</h4>'+(xs.length?'<p>'+caption+'</p>'+svg:'')+cycles+
+  return '<h4>'+title+' · '+escape(r.model)+'</h4>'+
+    (result.observed?'<section data-curves></section>':xs.length?'<p>'+caption+'</p>'+svg:'')+cycles+
     values.map(([k,v])=>'<div class="ce-row"><span>'+label(k)+'</span><b>'+number(v)+'</b></div>').join('')+
     '<details><summary>冻结输入与全部'+title+'</summary><p>SHA-256　'+escape(result.input_sha256)+'</p>'+
     '<pre style="max-height:240px;overflow:auto">'+escape(JSON.stringify(r,null,2))+'</pre></details>'

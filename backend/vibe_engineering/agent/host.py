@@ -14,7 +14,7 @@ from typing import Any
 from ..application.session import MissingReceipt, SessionCommand, SessionService
 from ..workspace.project import MissingCheckpoint, ProjectStore
 from ..workspace.project_files import entry
-from .actions import apply_modes, propose
+from .actions import apply_setting, propose, valid_frequency
 from .coverage import inspect_coverage
 from .journal import Journal, Memory
 from .registry import PluginRegistry
@@ -142,19 +142,22 @@ class Plan:
 def _verified(
     sessions: SessionService, system: str, revision: int, stored: Data
 ) -> bool:
-    # 原回执只含模态提取阶数的预览及来源。以实际写入前后的两个保存点回读，
+    # 旧回执没有 field，固定为模态阶数。以实际写入前后的两个保存点回读，
     # 不再执行授权动作，也不让活动摘要或后续版本充当成功依据。
     if revision < 2 or not re.fullmatch(
         r"[a-zA-Z0-9_.:-]{1,128}", stored["message_id"]
     ):
         return False
-    node, case, modes = stored["node_id"], stored["case_id"], stored["after"]
+    field = stored.get("field", "modes")
+    node, case, value = stored["node_id"], stored["case_id"], stored["after"]
 
     def read(point: int) -> Data:
         state = sessions.snapshot(point).state
         if not isinstance(state, dict):
             raise TypeError
-        return propose({**state, "index": system}, system, node, case, modes)
+        return propose(
+            {**state, "index": system}, system, node, case, value, field=field
+        )
 
     before = read(revision - 1)
     after = read(revision)
@@ -170,7 +173,7 @@ def _verified(
         expected["applied_version"] = after["version"]
     return (
         fingerprint(stored) == fingerprint(expected)
-        and before["before"] != modes == after["before"]
+        and before["before"] != value == after["before"]
         and after["version"] == before["version"] + 1
         and after["mesh"] == before["mesh"]
     )
@@ -399,7 +402,7 @@ class Host:
             raise ValueError("请选择 CLI。")
         node_id, case_id = data["node_id"], data["case_id"]
         node = ctx.target(node_id, case_id)
-        summary: dict[str, str] = {}
+        summary: Data = {}
         for field in ("rev", "type", "kind"):
             value = node.get(field, "")
             if not isinstance(value, str) or len(value) > 100:
@@ -420,17 +423,33 @@ class Host:
                 ]
                 if len(meshes) == 1:
                     summary["mesh_digest"] = fingerprint(meshes[0])
-        if node.get("kind") == "模态分析":
-            count = next(
-                (
-                    v.get("v", {}).get("modes")
-                    for v in cfg.get("nodes", [])
-                    if v.get("uid") == "control"
-                ),
-                None,
+        if node.get("kind") in ("模态分析", "谐响应分析"):
+            control: Data = next(
+                (row for row in cfg.get("nodes", []) if row.get("uid") == "control"), {}
             )
-            if type(count) is int:
-                summary["modes"] = str(count)
+            values = control.get("v", {})
+            if node["kind"] == "模态分析" and type(values.get("modes")) is int:
+                summary["modes"] = str(values["modes"])
+            if (
+                node["kind"] == "谐响应分析"
+                and not control.get("disabled")
+                and values.get("scope") == "单频"
+                and valid_frequency(values.get("frequency"))
+            ):
+                try:
+                    # 当前工况未挂载时，不能向 CLI 发送另一工况缓存的单频值。
+                    propose(
+                        ctx.state,
+                        ctx.system,
+                        node_id,
+                        case_id,
+                        values["frequency"],
+                        field="frequency_hz",
+                    )
+                except ValueError:
+                    pass
+                else:
+                    summary["frequency_hz"] = values["frequency"]
         summary["evidence"] = fingerprint([node, case_id, cfg, summary])
         payload = {
             "question": data["question"],
@@ -455,9 +474,17 @@ class Host:
             if (suggestion["node_id"], suggestion["case_id"]) != (node_id, case_id):
                 raise ValueError("助手建议超出当前对象或工况。")
             try:
+                field = "frequency_hz" if "frequency_hz" in suggestion else "modes"
                 preview = propose(
-                    ctx.state, ctx.system, node_id, case_id, suggestion["modes"]
+                    ctx.state,
+                    ctx.system,
+                    node_id,
+                    case_id,
+                    suggestion[field],
+                    field=field,
                 )
+                if preview["before"] == preview["after"]:
+                    raise ValueError("设置未发生变化。")
             except ValueError as err:
                 result["text"] += "\n未生成操作建议。" + str(err)
                 return result
@@ -550,12 +577,15 @@ class Host:
                 if old and old["revision"] == receipt.revision:
                     return old
                 return {"revision": receipt.revision, "recovered": True}
-        store = self.plans if op == "grant" else self.grants
-        key = data["token" if op == "grant" else "grant"]
+        suggestion = op in ("grant", "reject")
+        store = self.plans if suggestion else self.grants
+        key = data["token" if suggestion else "grant"]
         plan = store.get(key)
         if not plan or plan.key != ctx.key:
             raise ValueError("授权已失效或与当前系统不匹配。")
         del store[key]
+        if op == "reject":
+            return {"rejected": True}
         if op == "revoke":
             return {"revoked": True}
         self.registry.require(*plan.plugin)
@@ -564,13 +594,14 @@ class Host:
             raise ValueError("选区映射待人工复核，旧建议已失效。")
         preview = plan.preview
         args = (ctx.state, ctx.system, plan.node, plan.case, preview["after"])
+        field = preview.get("field", "modes")
         if op == "grant":
-            if propose(*args)["evidence"] != preview["evidence"]:
+            if propose(*args, field=field)["evidence"] != preview["evidence"]:
                 raise ValueError("建议所依据的输入已变更。")
             grant = secrets.token_urlsafe()
             self.grants[grant] = plan
             return {"grant": grant}
-        updated = apply_modes(*args, preview["evidence"])
+        updated = apply_setting(*args, preview["evidence"], field=field)
         patch = {
             "expected_revision": ctx.revision,
             "states": {ctx.system: updated["states"][ctx.system]},
@@ -613,11 +644,12 @@ class Host:
                 with self.lock:
                     result = self.registry.install(data["source"], data["digest"])
                     name = result["id"]
-            elif op in ("grant", "revoke", "apply"):
+            elif op in ("grant", "reject", "revoke", "apply"):
                 with self.lock:
                     result = self._action(ctx, op, data)
                     if op == "apply" and "before" in result:
-                        detail = f"{detail} · {result['node_id']} / {result['case_id']} · {result['before']} → {result['after']} 阶 · 保存点 {result['revision']}"
+                        unit = result.get("unit", "阶")
+                        detail = f"{detail} · {result['node_id']} / {result['case_id']} · {result['before']} → {result['after']} {unit} · 保存点 {result['revision']}"
             elif op in ("invoke", "ask"):
                 result = self._call(ctx, op, data)
             elif op == "cancel":

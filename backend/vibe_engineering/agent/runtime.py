@@ -9,6 +9,7 @@ from pathlib import Path
 from threading import Event, Lock
 from uuid import uuid4
 
+from .actions import valid_frequency
 from .process import AdapterError, Channel, Data, decode, run
 
 _PROTOCOL = "2025-06-18"
@@ -66,10 +67,16 @@ def _cli(channel: Channel, request: Data, version: str) -> Data:
         proposal = result["proposal"]
         if (
             not isinstance(proposal, dict)
-            or proposal.keys() != {"tool", "node_id", "case_id", "modes"}
-            or proposal["tool"] != "setup.apply"
-            or type(proposal["modes"]) is not int
-            or not 1 <= proposal["modes"] <= 24
+            or proposal.get("tool") != "setup.apply"
+            or not (
+                proposal.keys() == {"tool", "node_id", "case_id", "modes"}
+                and type(proposal["modes"]) is int
+                and 1 <= proposal["modes"] <= 24
+                or proposal.keys() == {"tool", "node_id", "case_id", "frequency_hz"}
+                and valid_frequency(proposal["frequency_hz"])
+                and request["payload"]["context"].get("kind") == "谐响应分析"
+                and "frequency_hz" in request["payload"]["context"]
+            )
         ):
             raise AdapterError("CLI 提议超出支持范围。")
         for key in ("node_id", "case_id"):
@@ -312,6 +319,7 @@ class Runtime:
                 "rev",
                 "evidence",
                 "modes",
+                "frequency_hz",
                 "mapping",
                 "mapping_source",
                 "mapping_position",
@@ -344,6 +352,10 @@ class Runtime:
         ):
             raise AdapterError("网格与映射摘要无效。")
         for key, value in context.items():
+            if key == "frequency_hz":
+                if context.get("kind") != "谐响应分析" or not valid_frequency(value):
+                    raise AdapterError("激励频率或适用工况无效。")
+                continue
             if key == "modes" and type(value) is int and 1 <= value <= 24:
                 continue
             if value != "":

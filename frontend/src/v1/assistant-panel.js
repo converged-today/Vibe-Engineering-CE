@@ -1,5 +1,5 @@
 // 会话只保存展示内容。服务选择、待处理请求、建议凭据和执行授权都留在当前窗口。
-import {confirmedReceipt, pendingReceipts} from './assistant-receipts.js'
+import {confirmedReceipt, pendingReceipts, validHz} from './assistant-receipts.js'
 
 function display(value) {
   if (typeof value === 'string') return value
@@ -21,6 +21,8 @@ function source(V, n) {
   const position = issue?.[1].mappingIssue
   const control = cfg?.nodes?.find(row => row.id === 'control' && !row.disabled)?.v
   const readOnly = row => row?.historic || row?.readOnly || row?.frozen
+  const harmonic = n.kind === '谐响应分析'
+  const frequency = harmonic && control?.scope === '单频' ? control.frequency : undefined
   return {
     node_id: n.id, name: n.name, type: n.type, kind: n.kind, revision: n.rev, snapshot: n.vtSnap,
     case_id: current || 'default', caseName: c?.name, solver: c?.solver || n.solver,
@@ -28,8 +30,9 @@ function source(V, n) {
     mesh: cfg?.mesh ?? mesh?.mesh_id ?? n.mesh, meshDigest: mesh?.mesh?.blob_sha256, meshId:mesh?.mesh_id,
     topologyDigest:mesh?.topology?.blob_sha256, stepDigest:step?.source?.blob_sha256,
     externalDigest:owner.externalMesh?.source?.blob_sha256,
-    nodeMesh: n.mesh, caseMesh:c?.mesh, inputVersion: n.inputVersion, configVersion: cfg?.version, modes: control?.modes,
-    blocked: !!(issue || readOnly(n) || readOnly(c) || cfg?.remesh || current && !c ||
+    nodeMesh: n.mesh, caseMesh:c?.mesh, inputVersion: n.inputVersion, configVersion: cfg?.version, modes: harmonic ? undefined : control?.modes,
+    frequency,
+    blocked: !!(issue || readOnly(n) || readOnly(c) || readOnly(cfg) || cfg?.vendor || cfg?.remesh || harmonic && !validHz(frequency) || current && !c ||
       c && c !== n.cases[0] && !c.externalCase || control?.scope === '频率区间')
   }
 }
@@ -47,7 +50,7 @@ function sameOrigin(origin, current) {
 
 function summary(x) {
   const config = [x.solver, x.configVersion != null && 'D' + x.configVersion,
-    x.inputVersion != null && '输入版本 ' + x.inputVersion, x.modes && x.modes + ' 阶'].filter(Boolean)
+    x.inputVersion != null && '输入版本 ' + x.inputVersion, x.modes && x.modes + ' 阶', validHz(x.frequency) && '单频激励 ' + x.frequency + ' Hz'].filter(Boolean)
   return [
     [x.name, x.node_id, x.type, x.kind].filter(Boolean).join(' · '),
     '修订 ' + (x.revision || '未附') + (x.snapshot ? ' · ' + x.snapshot : ''),
@@ -72,7 +75,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   const selected = () => source(V, V.node(V.s.selected))
   const matches = x => same(x) && sameOrigin(x.origin, selected()) && meshRecord(V,x.origin)===x.meshRecord
   const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
-  const local = () => visible() && !V.active()?.vtLook && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
+  const local = () => visible() && !V.active()?.vtLook && !V.active()?.readOnly && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
   let service, pending, plan, checking
   const receipts = pendingReceipts(V)
   const online = () => same(service)
@@ -146,6 +149,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       x.messages.push({user:true, text:question, ctx, origin, request_id})
       if (!V.s.chatDraft || V.s.chatDraft.trim() === question) V.s.chatDraft = ''
       save()
+      // 从发出咨询开始计时，避免在服务的 300 秒期限后登记一个无法执行的写入请求。
+      const deadline = Date.now() + 300000
       const {text, reference, proposal} = await request('ask', {
         id, digest, request_id, question, node_id, case_id, confirmed:true
       }, () => pending === x && !x.detached && local() && matches(x))
@@ -174,20 +179,30 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
           ' · ' + node_id + ' · ' + case_id + '。请逐项核对原网格与目标网格的选面、单元侧、节点集及自由度。计算须另行确认。'
       }
       if (proposal) {
-        const {token, before, after, evidence} = proposal
+        const {token, before, after, evidence, field, unit} = proposal
+        const frequency = field === 'frequency_hz'
+        const supported = frequency ?
+          unit === 'Hz' && origin.kind === '谐响应分析' && reference.kind === origin.kind &&
+          reference.frequency_hz === before && origin.frequency === before && validHz(before) && validHz(after) &&
+          reference.node_id === node_id && reference.case_id === case_id && reference.rev === origin.revision &&
+          typeof origin.revision === 'string' && origin.revision && proposal.revision === origin.revision && Number.isSafeInteger(proposal.version) && proposal.version > 0 &&
+          proposal.mesh === origin.mesh && typeof proposal.mesh === 'string' && /^[a-f0-9]{64}$/.test(evidence) :
+          field === undefined && unit === undefined && origin.kind === '模态分析' &&
+          Number.isSafeInteger(before) && before > 0 && Number.isSafeInteger(after) && after > 0 && after <= 24 &&
+          (origin.modes == null || Number(origin.modes) === before)
         const valid = matches(x) && online() && local() && !x.detached && !origin.blocked && !reference.mapping &&
-          origin.type === 'analysis' && origin.kind === '模态分析' && proposal.node_id === node_id &&
-          proposal.case_id === case_id && token && Number.isSafeInteger(before) && before > 0 &&
-          Number.isSafeInteger(after) && after > 0 && after <= 24 && after !== before && display(evidence) &&
+          origin.type === 'analysis' && supported && proposal.node_id === node_id &&
+          proposal.case_id === case_id && token && after !== before && display(evidence) &&
           (proposal.revision == null || proposal.revision === origin.revision) &&
           (proposal.version == null || proposal.version === origin.configVersion) &&
-          (proposal.mesh == null || proposal.mesh === (origin.mesh || '')) &&
-          (origin.modes == null || Number(origin.modes) === before)
+          (proposal.mesh == null || proposal.mesh === (origin.mesh || ''))
         message.evidence = display(evidence)
-        if (valid) {
-          message.text += '\n提取阶数 ' + before + ' → ' + after + ' 阶。原运行保留，新设置待验证。'
-          plan = {...x, token, before, after, phase:'review'}
-        } else message.text += '\n建议已阻断。请人工核对模态目标、工况、映射与版本后再提问。'
+        if (valid && !V.hasCaeEdits?.()) {
+          const diff = frequency ? '单频激励 ' + before + ' → ' + after + ' Hz' : '提取阶数 ' + before + ' → ' + after + ' 阶'
+          message.text += '\n' + diff + '。原运行保留，新设置待验证。计算须另行确认。'
+          plan = {...x, token, before, after, field, diff, deadline, phase:'review'}
+        } else message.text += V.hasCaeEdits?.() ? '\n建议已阻断。请先处理 VibeCAE 未应用的表单与网格任务。' :
+          '\n建议已阻断。请人工核对分析目标、工况、映射与版本后再提问。'
       }
       x.messages.push(message)
       V.save()
@@ -236,9 +251,11 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   // 切焦点时先在本地封住后续步骤。即使 grant 的回执晚到，也不再执行 apply。
   async function release(x) {
-    if (!x?.grant || V.session !== x.session || V.assist?.scope() !== x.scope) return
-    try { await request('revoke', {grant:x.grant}) }
-    catch { if (same(x)) toast('本地授权已清除，服务撤回回执待核对。作业不受影响。') }
+    if (!x || V.session !== x.session || V.assist?.scope() !== x.scope) return
+    try {
+      if (x.grant) await request('revoke', {grant:x.grant})
+      else if (x.phase === 'review' && x.field) await request('reject', {token:x.token})
+    } catch { if (same(x)) toast('本地建议已清除，服务撤回回执待核对。作业不受影响。') }
   }
 
   function deauthorize() {
@@ -257,10 +274,17 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   function check(x) {
     if (!x || x !== plan) return false
-    if (available() && local() && matches(x)) return true
+    if (x.deadline <= Date.now()) {
+      clearTimeout(x.timer)
+      plan = undefined
+      render()
+      toast('建议或授权已过期，未发送下一步。请重新核对并提问。')
+      return false
+    }
+    if (available() && local() && matches(x) && !V.hasCaeEdits?.()) return true
     void deauthorize()
     render()
-    toast('对象、工况、映射、网格或配置已变化。旧建议失效，请重新核对。')
+    toast(V.hasCaeEdits?.() ? '请先处理 VibeCAE 未应用的表单与网格任务。' : '对象、工况、映射、网格或配置已变化。旧建议失效，请重新核对。')
     return false
   }
 
@@ -270,7 +294,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     x.phase = 'granting'
     render()
     try {
-      const {grant} = await request('grant', {token:x.token})
+      const {grant} = await request('grant', {token:x.token}, () => x === plan && x.deadline > Date.now() && local() && matches(x) && !V.hasCaeEdits?.())
       if (!grant) throw Error('未获得有效授权。')
       x.grant = grant
       if (x !== plan) return release(x)
@@ -291,7 +315,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     receipts.clear(row)
     if (x && plan === x) plan = undefined
     // 服务端已推进保存点。查询不会把旧状态送回服务，也不覆盖撤权后或其他页面的编辑。
-    if (x && matches(x) && local() && !V.s.chatDraft) window.location.reload()
+    if (x && matches(x) && local() && !V.s.chatDraft && !V.hasCaeEdits?.()) window.location.reload()
     else {
       render()
       toast('原请求已应用于保存点 ' + receipt.revision + '。请保留当前编辑，重新打开工程核对。')
@@ -337,7 +361,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       x.command ??= crypto.randomUUID()
       const row = receipts.remember(x)
       render()
-      const receipt = await request('apply', {grant:x.grant, request_id:x.command})
+      const receipt = await request('apply', {grant:x.grant, request_id:x.command}, () => x === plan && x.deadline > Date.now() && local() && matches(x) && !V.hasCaeEdits?.())
       if (!same(x)) return
       complete(x === plan ? x : null,row,receipt)
     } catch (error) {
@@ -359,24 +383,25 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     }
     if (!plan || !same(plan)) return online() && local() && selected()?.mappingSource ?
       B('cliMapping','解释映射歧义','search','ve-q') : ''
-    const {phase, timer, command, origin, before, after} = plan
+    const {phase, timer, command, origin, diff, field} = plan
     if (!matches(plan) && phase !== 'applying') {
       void deauthorize()
       return note('来源已变化，旧建议失效。请核对工况、网格与设置后重新提问。')
     }
     const target = [origin.name, origin.node_id, origin.case_id, origin.revision].filter(Boolean).join(' · ')
     const status = {
-      review:'仅修改本工况的模态阶数，不求解，不改其他工况或总成。',
+      review:field ? '5 分钟内仅修改本工况草稿的单频激励，不改扫频、其他工况或独立试算。请重新预检，计算须另行确认。' :
+        '仅修改本工况的模态阶数，不求解，不改其他工况或总成。',
       granting:'正在请求授权…', ready:timer ? '3 秒后自动应用本次建议。' : '已授权，等待应用。',
       saving:'正在保存工程…', applying:'正在应用并回读…',
       unknown:'本机服务无法核对回执，请保留请求号并核对工程 · ' + command,
       retry:'原请求未登记 · ' + command + '。重送复用原请求号。'
     }
-    return note(target + '\n提取阶数 ' + before + ' → ' + after + ' 阶\n' + status[phase]) +
+    return note(target + '\n' + diff + '\n' + status[phase]) +
       (phase === 'review' ? B('cliGrant','逐步授权','shield-check','ve-q') +
         B('cliContinuous','授权并连续应用','arrow-up-right','ve-q') : '') +
       (phase === 'ready' && timer ? B('cliPause','暂停后续操作','pause','ve-q') : '') +
-      (phase === 'ready' && !timer || phase === 'retry' ? B('cliApply',phase === 'retry' ? '重送原请求' : '应用阶数设置','check','ve-q') : '') +
+      (phase === 'ready' && !timer || phase === 'retry' ? B('cliApply',phase === 'retry' ? '重送原请求' : field ? '应用单频设置' : '应用阶数设置','check','ve-q') : '') +
       B('cliRevoke',phase === 'review' ? '放弃建议' : '撤回授权 · 不影响作业','x','ve-q')
   }
 

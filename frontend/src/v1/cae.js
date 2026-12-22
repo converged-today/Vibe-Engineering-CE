@@ -2233,11 +2233,16 @@ const fmt=x=>typeof x==='number'&&Number.isFinite(x)?String(+x.toPrecision(12)):
 const kv=(k,v)=>'<div class="s-kv"><span>'+H(k)+'</span><b>'+H(v)+'</b></div>'
 const note=(text,style='')=>'<div class="s-note '+style+'">'+H(text)+'</div>'
 const projectEditors=new WeakMap()
+// 助手应用后会回读保存点。任一当前或暂存的未应用表单都不能被刷新丢弃。
+VE.hasCaeEdits=()=>{
+ const editors=projectEditors.get(VE.s)
+ return !!editors&&(editors.drafts.size>0||[...editors.editing].some(check=>check()))
+}
 function mount(host,opt){
  const {a,part,rev,kind,pid,head,legacy,open,locate,cad,branch,modelRib}=opt
  const d=VE.s,db=d.ceData??={configs:{},meshes:[],next:1},state=d.cae[a.id]??={},node=VE.node(a.id)
- if(!projectEditors.has(d))projectEditors.set(d,{drafts:new Map(),tabs:new Map()})
- const {drafts,tabs}=projectEditors.get(d)
+ if(!projectEditors.has(d))projectEditors.set(d,{drafts:new Map(),tabs:new Map(),editing:new Set()})
+ const {drafts,tabs,editing}=projectEditors.get(d)
  // A trial can revisit an earlier dimension without reusing that snapshot's work.
  // Keep formal keys compatible with older projects when migrating V8 etc.
  const vtSnap=node.vtSnap
@@ -3027,6 +3032,8 @@ let nested=[],lastMsg=''
  const watch=new ResizeObserver(()=>{if(disposed)return;layout()})
  watch.observe(host)
  prepare(get(prior.panel)||['run','meshes'].includes(prior.panel)?prior.panel:'root')
+ const editingDraft=()=>dirty()||nested.length>0||meshBusy
+ editing.add(editingDraft)
  let old=drafts.get(key)
  if(old){({draft,base,newNode,panel,pick,selection,entity,nested}=old);drafts.delete(key)}
  if(!wide())drawer=old?'editor':'tree'
@@ -3041,6 +3048,7 @@ let nested=[],lastMsg=''
  }
  function dispose(){
   if(disposed)return
+  editing.delete(editingDraft)
   if((dirty()||nested.length)&&!meshBusy)drafts.set(key,clone({draft,base,newNode,panel,pick,selection,entity,nested}))
   tabs.set(key,{panel,folded:[...folded],groups:[...openGroups]})
   disposed=true;clearTimeout(jobTimer);clearTimeout(feedbackTimer);watch.disconnect();document.removeEventListener('keydown',press,true);scene?.dispose()
@@ -3380,7 +3388,7 @@ VE.cae=(el,id,snapshot=false)=>{
  if(n.cases?.length>1){
   const active=s.activeCase??={},idx=Math.max(0,n.cases.findIndex(x=>x.id===active[id]))
   active[id]=n.cases[idx].id
-  top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend','<select aria-label="切换工况" class="ce-case">'+n.cases.map((x,i)=>'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+html(x.name)+(!i?' · 主工况':selfManaged&&x.externalCase&&!x.historic?'':' · 只读')+'</option>').join('')+'</select>')
+  top.querySelector('[data-ce=new]').insertAdjacentHTML('afterend','<select aria-label="切换工况" class="ce-case">'+n.cases.map((x,i)=>'<option value="'+i+'" '+(i===idx?'selected':'')+'>'+html(x.name)+(!i?' · 主工况':selfManaged&&x.externalCase&&!x.historic?'':x.trialCase&&!x.historic&&VE.canSimulate?.(n)?' · 模拟工况':' · 只读')+'</option>').join('')+'</select>')
   const cases=top.querySelector('.ce-case')
   cases.onchange=()=>{
    const next=n.cases[+cases.value];cases.value=String(idx)
@@ -3391,9 +3399,9 @@ VE.cae=(el,id,snapshot=false)=>{
    const item=n.cases[idx]
    top.querySelectorAll('button').forEach(b=>b.hidden=true)
    top.querySelector('select').onchange=e=>VE.open('cae',siblings[+e.target.value].id)
-   if(item.trialCase===true&&VE.canSimulate?.(n)){
+   if(item.trialCase===true&&!item.historic&&!item.readOnly&&VE.canSimulate?.(n)){
     $('.ce-tabs').hidden=true
-    body.innerHTML='<section class="ce-caseview"><div><h2>'+html(item.name)+'</h2><p>独立工况模拟 · 只读回看须按原票据提取。模拟记录不参与采信。</p>'+tap('simulate','工况模拟','flask-conical')+'</div></section>'
+    body.innerHTML='<section class="ce-caseview"><div><h2>'+html(item.name)+'</h2><p>当前未附工程结果场。独立工况模拟按原票据提取，模拟记录不参与采信。</p>'+tap('simulate','工况模拟','flask-conical')+'</div></section>'
     body.querySelector('button').onclick=()=>VE.openSimulation(n)
     return
    }
@@ -3791,6 +3799,18 @@ VE.cae=(el,id,snapshot=false)=>{
 
  function post(){
   disposePost()
+  const preset=VE.benchKind?.(n.kind)
+  if(unmapped&&preset){
+   const missing={harmonic:'复位移频响与相位',transient:'位移、速度与能量时程',plastic:'应力、应变与收敛增量',
+    buckling:'预应力场、载荷因子与屈曲振型',fatigue:'应力历程、损伤与寿命场',steady_heat:'温度场与两端热流积分',
+    transient_heat:'温度时程与能量收支',thermal_stress:'温度场映射、应力与位移'}
+   result.innerHTML='<div class="ce-empty" data-missing-field>'+ic('chart-column',32)+'<h3>当前未附工程结果场</h3>'+
+    '<p>'+html(n.kind)+' · 缺少可核验的'+missing[preset]+'。</p><p>独立小模型用于核对计算方法，不能替代工程结果或参与采信。</p>'+
+    '<div class="ce-row">'+tap('solve','查看预检','arrow-left','btn')+
+    (VE.canSimulate?.(n)?tap('readSimulation','按票据查看模拟','history','primary'):'')+
+    tap('trialHistory','回看历史','history','btn')+'</div></div>'
+   return
+  }
   const rootId=n.counterpart||id
   const related=s.runs.filter(r=>(VE.node(r.node)?.counterpart||r.node)===rootId&&forCase(r)&&sameGeometry(r,n))
   const primary=related.filter(r=>r.node===id)
@@ -3924,7 +3944,7 @@ VE.cae=(el,id,snapshot=false)=>{
   inst.guard(()=>{
    if(k==='caseReview')import('./external-mesh-binding.js').then(m=>m.openCaseReview(VE,n))
    else if(k==='bench')VE.openBench(n)
-   else if(k==='simulate')VE.openSimulation(n)
+   else if(k==='simulate'||k==='readSimulation')VE.openSimulation(n)
    else if(['addCase','copyCase','externalHistory'].includes(k))caseAction(k)
    else if(k==='new')VE.newAnalysis(n.parent)
    else if(k==='join')VE.actions.join(id)

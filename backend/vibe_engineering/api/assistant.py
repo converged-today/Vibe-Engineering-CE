@@ -38,6 +38,7 @@ _FIELDS = {
     "ask": _CALL | {"question", "node_id", "case_id"},
     "cancel": {"request_id"},
     "grant": {"token"},
+    "reject": {"token"},
     "apply": {"grant", "request_id"},
     "revoke": {"grant"},
 }

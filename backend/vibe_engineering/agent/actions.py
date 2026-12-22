@@ -1,4 +1,4 @@
-"""第 07 章。对已保存的 VibeCAE 草稿预览及应用提取阶数，授权与提交由宿主负责。"""
+"""第 07 章。对已保存的 VibeCAE 草稿预览及应用模态阶数或谐响应单频设置，授权与提交由宿主负责。"""
 
 import json
 import re
@@ -15,7 +15,7 @@ type Record = dict[str, Any]
 def _record(value: object) -> Record:
     if isinstance(value, dict):
         return value
-    raise ValueError("模态设置不完整，请打开目标工况核对并保存。")
+    raise ValueError("分析设置不完整，请打开目标工况核对并保存。")
 
 
 def _rows(value: object) -> list[Record]:
@@ -41,7 +41,7 @@ def _index(value: object) -> list[Any]:
                 return parts
         except (ValueError, RecursionError):
             pass
-    raise ValueError("设置索引无效，请重新打开模态分析并核对版本。")
+    raise ValueError("设置索引无效，请重新打开分析并核对版本。")
 
 
 def _condition(system: Record, node: Record, case_id: str) -> Record | None:
@@ -75,14 +75,14 @@ def _condition(system: Record, node: Record, case_id: str) -> Record | None:
 
 
 def _configuration(
-    system: Record, node: Record, source: Record, target: Record
+    system: Record, node: Record, source: Record, target: Record, kind: str
 ) -> tuple[Record, Record, Record | None]:
     # 对应 cae.js 的 Struct27.mount。次工况独立配置，共享几何范围。
     views = _record(system.get("cae"))
     view = _record(views.get(node["id"]))
     key = view.get("key")
     if not isinstance(key, str) or not key:
-        raise ValueError("未保存模态设置，请先打开目标工况。")
+        raise ValueError("未保存分析设置，请先打开目标工况。")
     if any(
         other is not node and other.get("vtCaeKey") == key for other in system["nodes"]
     ) or any(
@@ -105,7 +105,7 @@ def _configuration(
     member = node.get("member") or ""
     slot = target["id"] if target is not node else member
     if (
-        parts != [branch, node["id"], pid, "frequency", rev, slot, rib, *suffix]
+        parts != [branch, node["id"], pid, kind, rev, slot, rib, *suffix]
         or node.get("vtCaeKey", key) != key
         or view.get("pid") != pid
         or view.get("rev") != rev
@@ -113,12 +113,16 @@ def _configuration(
         or (pid == "block" and rib is not None and system.get("rib", rib) != rib)
         or (rib is not None and type(rib) not in (int, float))
     ):
-        raise ValueError("模态配置与当前对象、工况或设计版本不符，请重新核对。")
+        raise ValueError("分析配置与当前对象、工况或设计版本不符，请重新核对。")
     db = _record(system.get("ceData"))
     config = _record(_record(db.get("configs")).get(key))
+    if any(config.get(k) for k in ("historic", "readOnly", "frozen")) or config.get(
+        "vendor"
+    ):
+        raise ValueError("历史、冻结或外部专用配置不可修改。")
     version = config.get("version")
     if type(version) is not int or not 1 <= version < 2**53 - 1:
-        raise ValueError("模态配置版本无效。")
+        raise ValueError("分析配置版本无效。")
     mesh = config.get("mesh")
     if (
         not isinstance(mesh, str)
@@ -138,7 +142,16 @@ def _configuration(
     return view, config, record
 
 
-def _control(config: Record, modes: int) -> Record:
+def valid_frequency(value: object) -> bool:
+    """Hz 数值须能随工作台 JSON 安全往返。"""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0 < value <= 2**53 - 1
+    )
+
+
+def _control(config: Record, field: str, modes: float) -> Record:
     rows = _rows(config.get("nodes"))
     control = _one(rows, "control", "仿真控制")
     if (
@@ -147,7 +160,21 @@ def _control(config: Record, modes: int) -> Record:
     ):
         raise ValueError("仿真控制标识有歧义，请人工复核。")
     values = _record(control.get("v"))
-    if control.get("disabled") or values.get("scope") not in ("最低阶次", "中心频率"):
+    if any(control.get(k) for k in ("historic", "readOnly", "frozen", "disabled")):
+        raise ValueError("仿真控制只读或已停用。")
+    if field == "frequency_hz":
+        # CAE 草稿以 Hz 保存，kHz 仅是表单显示单位。
+        if _record(control.get("units", {})).get("frequency", "Hz") not in (
+            "Hz",
+            "kHz",
+        ):
+            raise ValueError("激励频率单位不符，请先检查 Hz 设置。")
+        if values.get("scope") != "单频" or not valid_frequency(
+            values.get("frequency")
+        ):
+            raise ValueError("仅支持谐响应单频工况，请先手动设置有效的激励频率（Hz）。")
+        return values
+    if values.get("scope") not in ("最低阶次", "中心频率"):
         raise ValueError("当前仿真控制未启用提取阶数。")
     before = values.get("modes")
     if type(before) is not int or before < 1:
@@ -175,20 +202,35 @@ class _Change:
 
 
 def _resolve(
-    state: Record, system_id: str, node_id: str, case_id: str, modes: int
+    state: Record,
+    system_id: str,
+    node_id: str,
+    case_id: str,
+    value: float,
+    field: str,
 ) -> _Change:
-    if type(modes) is not int or not 1 <= modes <= MAX_MODES:
-        raise ValueError(f"提取阶数须为 1 至 {MAX_MODES} 的整数。")
+    if field == "frequency_hz":
+        if not valid_frequency(value):
+            raise ValueError("激励频率须为有效正数，单位 Hz。")
+        kind, title, key = "harmonic", "谐响应分析", "frequency"
+    elif field == "modes":
+        if type(value) is not int or not 1 <= value <= MAX_MODES:
+            raise ValueError(f"提取阶数须为 1 至 {MAX_MODES} 的整数。")
+        kind, title, key = "frequency", "模态分析", "modes"
+    else:
+        raise ValueError("不支持的仿真控制字段。")
     if not all(isinstance(x, str) and x.strip() for x in (system_id, node_id, case_id)):
-        raise ValueError("请明确指定系统、模态分析和工况。")
+        raise ValueError("请明确指定系统、分析和工况。")
     if _record(state).get("index") != system_id:
         raise ValueError("当前系统已变化，请重新核对。")
     system = _record(_record(state.get("states")).get(system_id))
     nodes = _rows(system.get("nodes"))
     node = _one(nodes, node_id, "分析节点")
-    if node.get("type") != "analysis" or node.get("kind") != "模态分析":
-        raise ValueError("仅支持模态分析的提取阶数。")
+    if node.get("type") != "analysis" or node.get("kind") != title:
+        raise ValueError(f"当前建议只适用于{title}。")
     case = _condition(system, node, case_id)
+    if kind == "harmonic" and case and case is not node["cases"][0]:
+        raise ValueError("谐响应仅支持当前主工况，请人工复核。")
     primary = case if case is not None and case is node["cases"][0] else None
     target = node if case is None or primary is not None else case
     for item in (node, case or {}):
@@ -199,6 +241,7 @@ def _resolve(
     for tab in _rows(system.get("tabs", [])):
         if tab.get("key") == system.get("active") and (
             tab.get("vtLook")
+            or tab.get("readOnly")
             or tab.get("k")
             in ("archive", "caeHistory", "cadHistory", "evidence", "staticResult")
         ):
@@ -216,15 +259,15 @@ def _resolve(
         or source.get("vtSnap") != node.get("vtSnap")
     ):
         raise ValueError("分析引用与当前设计版本或快照不符。")
-    view, config, mesh = _configuration(system, node, source, target)
-    values = _control(config, modes)
+    view, config, mesh = _configuration(system, node, source, target, kind)
+    values = _control(config, field, value)
     # 摘要绑定新值与原输入，排除面板焦点、对话和独立运行记录。
     evidence = [
         system_id,
         system.get("systemKey"),
         node_id,
         case_id,
-        modes,
+        value if field == "modes" else {field: value},
         source,
         {k: v for k, v in node.items() if k not in ("cases", "externalSubmissions")},
         case,
@@ -243,10 +286,11 @@ def _resolve(
             evidence, sort_keys=True, allow_nan=False, separators=(",", ":")
         ).encode()
     except (ValueError, TypeError, RecursionError):
-        raise ValueError("模态输入格式异常，无法核对证据。") from None
+        raise ValueError("分析输入格式异常，无法核对证据。") from None
     preview = {
-        "before": values["modes"],
-        "after": modes,
+        "before": values[key],
+        "after": value,
+        **({"field": field, "unit": "Hz"} if field == "frequency_hz" else {}),
         "evidence": sha256(data).hexdigest(),
         "revision": rev,
         "version": config["version"],
@@ -256,28 +300,50 @@ def _resolve(
 
 
 def propose(
-    state: Record, system_id: str, node_id: str, case_id: str, modes: int
+    state: Record,
+    system_id: str,
+    node_id: str,
+    case_id: str,
+    modes: float,
+    *,
+    field: str = "modes",
 ) -> Record:
     """只读预览。摘要用于核对输入，授权由宿主另行检查。"""
-    return _resolve(state, system_id, node_id, case_id, modes).preview
+    return _resolve(state, system_id, node_id, case_id, modes, field).preview
 
 
-def apply_modes(
-    state: Record, system_id: str, node_id: str, case_id: str, modes: int, evidence: str
+def apply_setting(
+    state: Record,
+    system_id: str,
+    node_id: str,
+    case_id: str,
+    value: float,
+    evidence: str,
+    *,
+    field: str,
 ) -> Record:
     """返回完整会话副本，宿主按原基版只提交目标系统。"""
     updated = deepcopy(state)
-    change = _resolve(updated, system_id, node_id, case_id, modes)
+    change = _resolve(updated, system_id, node_id, case_id, value, field)
     if change.preview["evidence"] != evidence:
         raise ValueError("原建议已失效，系统、工况、网格或输入发生变化，请重新预览。")
-    if change.preview["before"] == modes:
-        raise ValueError("提取阶数未变化，无需重复应用。")
-    change.control["modes"] = modes
+    if change.preview["before"] == value:
+        raise ValueError("设置未变化，无需重复应用。")
+    change.control["frequency" if field == "frequency_hz" else "modes"] = value
     change.config["version"] += 1
     change.target.update(status="待复算", value="")
     change.target.pop("vtRun", None)
     if change.primary is not None:
         change.primary["value"] = ""
+        change.primary.pop("vtRun", None)
         if "status" in change.primary:
             change.primary["status"] = "待复算"
     return updated
+
+
+def apply_modes(
+    state: Record, system_id: str, node_id: str, case_id: str, modes: int, evidence: str
+) -> Record:
+    return apply_setting(
+        state, system_id, node_id, case_id, modes, evidence, field="modes"
+    )

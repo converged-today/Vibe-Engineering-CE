@@ -1,10 +1,11 @@
 // 第 04、05、12 章。与正式工作页共用对象身份，模拟票据仅存在于本机试验归档。
 import {benchKind,comparison,download,parameterFields,preview,readParameters} from './analysis-bench.js'
-import {samples,compareReadings} from './trial-points.js'
+import {samples,compareReadings,readingPair} from './trial-points.js'
+import {identity,checkReceipt,checkHistory,checkExtraction} from './trial-evidence.js'
+import {mountCurves} from './trial-curves.js'
 import {same} from './mechanics-state.js'
 
-const keys=['freeze_id','input_sha256','request_id','ticket_id','run_id','output_sha256']
-const identity=ticket=>Object.fromEntries(keys.map(k=>[k,ticket[k]]))
+export {checkReceipt}
 const version=scope=>[scope.revision||'未编号',scope.snapshot_id].filter(Boolean).join(' · ')
 
 export function canSimulate(view,node){
@@ -23,12 +24,6 @@ export function trialScope(view,node,groupCase){
       current!==cases[0]&&current.trialCase!==true)throw Error('请在原自建系统打开可编辑的分析工况。')
   return {project_id:view.session.projectId,system_id:view.sys(),object_id:part.id,analysis_id:node.id,
     analysis:benchKind(node.kind),case_id:current.id,revision:node.rev||'',snapshot_id:node.vtSnap||''}
-}
-
-export function checkReceipt(ticket){
-  if(!['input_sha256','output_sha256'].every(k=>/^[a-f0-9]{64}$/.test(ticket[k]))||
-    !['freeze','ticket','run'].every(k=>new RegExp('^'+k+'-[a-f0-9]{32}$').test(ticket[k+'_id']))||
-    !ticket.request_id)throw Error('缺少完整的模拟运行身份或摘要。')
 }
 
 export async function trialRequest(session,scope,op,data,check){
@@ -55,7 +50,6 @@ function summary(record,label,E){
 
 function records(rows,E){
   return rows.map((row,i)=>{
-    checkReceipt(row)
     return '<div class="ce-row"><span>'+E(version(row.scope))+' · '+E(row.run_id)+'</span>'+
       '<button type="button" data-extract="'+i+'">提取并核对</button></div>'
   }).join('')||'<p>当前工况还没有模拟票据。</p>'
@@ -114,13 +108,14 @@ export function openSimulation(view,node){
       const list=find('[data-tickets]')
       list.replaceChildren()
       const {tickets}=await request('history')
+      checkHistory(scope,tickets)
       list.innerHTML=records(tickets,E)
       async function read(prior){
         const record=await request('extract',identity(prior))
-        if(!same(identity(prior),identity(record))||!same(prior.scope,record.scope)||
-           record.observed.kind!==kind||!same(record.params.values,record.observed.input))
-          throw Error('模拟回读的原始输入或运行身份不匹配。')
-        return record
+        return checkExtraction(scope,prior,record)
+      }
+      async function recheck(record){
+        if(!same(await read(record),record))throw Error('模拟原件或回读结果已变化，请重新提取。')
       }
       for(const button of list.querySelectorAll('[data-extract]')){
         button.onclick=()=>action(async()=>{
@@ -128,26 +123,43 @@ export function openSimulation(view,node){
           const index=Number(button.dataset.extract)
           const record=await read(tickets[index])
           const out=find('[data-output]'),points=samples(record,label)
+          const save=rows=>(...args)=>action(async()=>{
+            for(const row of rows)await recheck(row)
+            view.download(...args)
+          })
           const options=tickets.map((row,i)=>i===index?'':'<option value="'+i+'">'+E(version(row.scope))+' · '+E(row.run_id)+'</option>').join('')
           out.innerHTML='<hr><h4>'+(record.prior?'旧版记录 · 只读':'本次模拟 · 只读')+' · '+E(version(record.scope))+'</h4>'+
             '<p>票据 '+E(record.ticket_id)+'<br>运行 '+E(record.run_id)+'<br>请求 '+E(record.request_id)+
+            '<br>冻结 '+E(record.freeze_id)+' · '+E(record.params.adapter)+' · SI'+
             '<br>原始输出 SHA-256　'+E(record.output_sha256)+'</p>'+
             preview(record,label,E)+points.table+comparison(record.comparison,label,E)+
             '<div class="ve-act"><button data-export>导出模拟记录</button><button data-csv>导出读数 CSV</button>'+
             '<button data-load>从原输入继续</button></div>'+
             (options?'<div class="ve-act"><select aria-label="对比运行">'+options+'</select><button data-diff>对比运行</button></div><section data-delta></section>':'')
+          mountCurves(find('[data-curves]'),[points],[record],label,save([record]))
           if(options){
             const diff=find('[data-delta]'),select=out.querySelector('select')
             select.onchange=()=>diff.replaceChildren()
             find('[data-diff]').onclick=()=>action(async()=>{
               diff.replaceChildren()
+              await recheck(record)
               const other=await read(tickets[Number(select.value)])
-              diff.innerHTML=compareReadings(record,other,label,E)
+              const pair=readingPair(record,other),both=[record,other]
+              diff.innerHTML=compareReadings(record,other,label,E,pair)+
+                (pair.csv?'<section data-overlay></section><button data-delta-csv>导出对比 CSV</button>':
+                  '<h4>B · 独立读数</h4><section data-other></section>')+
+                '<button data-pair-json>导出两次模拟记录</button>'
+              if(pair.csv){
+                mountCurves(find('[data-overlay]'),[pair.x,pair.y],both,label,save(both))
+                find('[data-delta-csv]').onclick=()=>save(both)(pair.csv(),record.run_id+'-'+other.run_id+'.csv','text/csv;charset=utf-8')
+              }else mountCurves(find('[data-other]'),[pair.y],[other],label,save([other]),'B')
+              find('[data-pair-json]').onclick=()=>save(both)(JSON.stringify({source:'simulation',adoptable:false,
+                comparable:!!pair.csv,reason:pair.reason||'',runs:both}),record.run_id+'-'+other.run_id+'.json')
               diff.scrollIntoView({block:'nearest'})
             })
           }
-          find('[data-export]').onclick=()=>download(record)
-          find('[data-csv]').onclick=()=>view.download(points.csv(),record.run_id+'.csv','text/csv;charset=utf-8')
+          find('[data-export]').onclick=()=>action(async()=>{await recheck(record);download(record)})
+          find('[data-csv]').onclick=()=>save([record])(points.csv(),record.run_id+'.csv','text/csv;charset=utf-8')
           find('[data-load]').onclick=()=>{fill(record.params.values);form.scrollIntoView({block:'nearest'})}
           out.scrollIntoView({block:'start'})
         })

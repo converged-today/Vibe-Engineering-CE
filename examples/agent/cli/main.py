@@ -17,6 +17,22 @@ def answer(request: dict[str, Any]) -> dict[str, Any]:
         return {
             "text": "映射有歧义。请在原工况比对网格、面、节点与自由度，重新选区后再预检。旧确认不可沿用。"
         }
+    frequency = re.fullmatch(
+        r"\s*(?:请)?(?:将)?(?:单频)?激励频率改为\s*([0-9]{1,15}(?:\.[0-9]{1,12})?)\s*Hz[。.]?\s*",
+        data["question"],
+    )
+    if frequency and context.get("kind") == "谐响应分析" and "frequency_hz" in context:
+        hz = float(frequency[1])
+        if hz > 0:
+            return {
+                "text": "仅建议修改谐响应单频激励。请复核频率相关载荷和边界条件，尚未修改或求解。",
+                "proposal": {
+                    "tool": "setup.apply",
+                    "node_id": data["node_id"],
+                    "case_id": data["case_id"],
+                    "frequency_hz": hz,
+                },
+            }
     match = re.search(r"改为\s*(\d{1,2})\s*阶", data["question"])
     if match and context.get("kind") == "模态分析" and 1 <= int(match[1]) <= 24:
         return {
