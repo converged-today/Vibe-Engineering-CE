@@ -108,7 +108,7 @@ const encode=new TextEncoder()
 const canonical=data=>JSON.stringify(data,(_,v)=>v&&typeof v==='object'&&!Array.isArray(v)
   ?pick(v,Object.keys(v).sort()):v)
 
-function caseIdentity(view,node,record,v){
+export function caseIdentity(view,node,record,v){
   const scope=meshScope(view,node,record,v)
   if(!scope.workspace||!scope.system||!scope.node||!scope.step||!scope.meshId||!scope.mesh||scope.index<0)
     throw Error('缺少工作区、系统或原网格身份，请重新打开工作页。')

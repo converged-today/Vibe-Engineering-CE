@@ -4,6 +4,7 @@ import {assigned} from './statics-materials.js'
 import {curveRows} from './statics-material-editor.js'
 import {readField,contour,components,unit} from './statics-field.js'
 import {header,mountViewport,watchMount} from './statics-viewport.js'
+import {staticComparison} from './statics-comparison.js'
 
 const labels=['总位移','X 位移','Y 位移','Z 位移','等效应力','XX 应力','YY 应力','ZZ 应力','XY 剪应力','YZ 剪应力','ZX 剪应力']
 const memories=new WeakMap()
@@ -19,16 +20,106 @@ function download(name,content,type) {
 }
 
 export function mountStaticResult(view,el,job,f) {
+  el.innerHTML=`<div class="vs-compare">
+    <div class="vs-compare-bar" hidden>
+      <select data-compare-run aria-label="第二次运行" disabled></select>
+      <label><input type="checkbox" data-sync-camera checked disabled>同步相机</label>
+      <button class="btn" data-close-compare>退出对比</button>
+      <span role="status" data-compare-status></span>
+    </div>
+    <div class="vs-pair"><div data-static-side="left"></div><div data-static-side="right" hidden></div></div>
+  </div>`
+  const root=el.firstElementChild,q=k=>root.querySelector(k)
+  const bar=q('.vs-compare-bar'),select=q('[data-compare-run]'),sync=q('[data-sync-camera]')
+  const right=q('[data-static-side=right]'),status=q('[data-compare-status]')
+  let secondary,pair,disposed=false,sequence=0
+  const left=mountRun(view,q('[data-static-side=left]'),job,f,camera=>{
+    if(sync.checked)secondary?.viewport.setCamera(camera)
+  })
+  const head=q('.ce-top')
+  head.insertAdjacentHTML('beforeend','<button data-compare-statics class="ce-version">双视口</button>')
+  const open=q('[data-compare-statics]')
+  const visible=()=>!disposed&&root.isConnected&&!bar.hidden
+  function clear(){
+    sequence++
+    secondary?.dispose()
+    secondary=null
+    right.replaceChildren()
+    right.hidden=true
+    sync.disabled=true
+  }
+  function align(){
+    if(sync.checked)secondary?.viewport.setCamera(left.viewport.getCamera())
+  }
+  sync.onchange=align
+  q('[data-close-compare]').onclick=()=>{
+    clear()
+    pair=null
+    bar.hidden=true
+    open.hidden=false
+    open.focus()
+  }
+  open.onclick=async()=>{
+    open.hidden=true
+    bar.hidden=false
+    status.textContent='核对原工况与运行来源…'
+    select.disabled=true
+    select.replaceChildren(new Option('选择第二次运行',''))
+    const token=++sequence
+    const current=()=>visible()&&sequence===token
+    try{
+      const catalog=await staticComparison(view,job,visible)
+      if(!current())return
+      pair=catalog
+      for(const item of pair.choices)select.add(new Option(item.run_id+' · '+(item.finished_at||item.ticket_id),item.run_id))
+      select.disabled=!pair.choices.length
+      status.textContent=select.disabled?'没有其他可核对的同工况、同输入运行。':
+        '工况 '+pair.scope.caseId+' · M'+(pair.scope.index+1)+' · 仅并排查看，各自保留图例范围。'
+      if(!select.disabled)select.focus()
+    }catch(error){if(current())status.textContent=error.message}
+  }
+  select.onchange=async()=>{
+    clear()
+    const token=sequence,current=()=>visible()&&sequence===token
+    status.textContent=''
+    if(!select.value)return
+    status.textContent='核验所选票据、冻结输入与原始场…'
+    try{
+      const result=await pair.read(select.value)
+      if(!current())return
+      right.hidden=false
+      secondary=mountRun(view,right,result.job,result.field,camera=>{
+        if(sync.checked&&current())left.viewport.setCamera(camera)
+      })
+      sync.disabled=false
+      align()
+      status.textContent='工况 '+pair.scope.caseId+' · M'+(pair.scope.index+1)+' · 仅同步相机，各自保留场、剖面、探针和图例范围。'
+    }catch(error){
+      if(!current())return
+      clear()
+      select.value=''
+      status.textContent=error.message
+    }
+  }
+  return watchMount(root,()=>{
+    disposed=true
+    clear()
+    left.dispose()
+  })
+}
+
+function mountRun(view,el,job,f,onCamera) {
   const {valuesOf,bounds,frame}=readField(job,f)
   const originalBounds=[...bounds],originalScale=frame.scale
   const {esc,ico}=view,{model:m,results:r}=job,s=m.settings
   const kv=(k,v)=>`<div class="ce-row"><span>${esc(k)}</span><span class="vs-value">${esc(v)}</span></div>`
-  const id=job.job_id+'~'+job.run_id,history=memories.get(view.session)??new Map()
+  const id=JSON.stringify([view.session.workspace,view.session.projectId,view.sys?.(),job.job_id,
+    job.ticket_id,job.run_id,job.input_sha256,f.frd_sha256]),history=memories.get(view.session)??new Map()
   memories.set(view.session,history)
-  const state=history.get(id)??{key:'U',factor:1,shape:'original',row:null}
+  const state=structuredClone(history.get(id)??{key:'U',factor:1,shape:'original',row:null})
   const btn=(action,title,icon)=>`<button class="btn" data-action="${action}">${ico(icon)}${title}</button>`
   const source=`<article data-source>${[
-    ['作业号',job.job_id],['运行号',job.run_id],['票据',job.ticket_id],['求解器','CalculiX 2.24'],
+    ['作业号',job.job_id],['运行号',job.run_id],['票据',job.ticket_id],['请求号',job.request_id],['求解器','CalculiX 2.24'],
     ['求解器 SHA-256',job.solver_sha256],['冻结模型',m.model_id],['网格版本',m.mesh_id],
     ['网格 SHA-256',m.mesh_sha256],['面映射 SHA-256',m.topology_sha256],['候选 SHA-256',m.candidate_sha256],
     ['输入 SHA-256',job.input_sha256],['mod.frd SHA-256',r.frd_sha256],['mod.dat SHA-256',job.outputs_sha256['mod.dat']]
@@ -111,7 +202,7 @@ export function mountStaticResult(view,el,job,f) {
     mark.style.left=x+'px'
     mark.style.top=y+'px'
   }
-  const viewport=mountViewport(view,stage,state,{result:true,frame,bounds,overlay,pick,
+  const viewport=mountViewport(view,stage,state,{result:true,frame,bounds,overlay,pick,onCamera,
     section:plane=>{clip=plane;plot()}})
   stage.insertAdjacentHTML('beforeend',`<div class="vs-legend" data-legend></div><span class="vs-mark" hidden></span>`)
   function selectNode(row) {
@@ -236,9 +327,9 @@ export function mountStaticResult(view,el,job,f) {
   show('result')
   fitDeformation()
   viewport.rebuild()
-  return watchMount(host,()=>{
+  return {viewport,dispose:watchMount(host,()=>{
     history.set(id,state)
     observe.disconnect()
     viewport.dispose()
-  })
+  })}
 }

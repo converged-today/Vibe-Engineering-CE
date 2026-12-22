@@ -44,8 +44,10 @@ export function mountViewport(view,stage,state,options) {
   position.value=state.position
   let data,marks,pan=false,section,pointer,disposed=false
   function onCamera(camera) {
+    if (disposed) return
     state.camera=camera
     paint()
+    options.onCamera?.(camera)
   }
   function onPick(i) {options.pick(i,pointer,project)}
   // 复用 ModalViewport 的正交投影，用于标注与命中三角形内的最近节点定位。
@@ -114,14 +116,20 @@ export function mountViewport(view,stage,state,options) {
     else if (key==='wire') state.wire=!state.wire
     else if (key==='cut' || key==='close') {state.cut=key==='cut' && !state.cut;rebuild()}
     else if (key==='flip') {state.sign=-state.sign;rebuild()}
-    else if (key==='fit') state.camera=pose(0)
-    else if (key==='plus' || key==='minus') state.camera={...state.camera,
-      zoom:Math.max(.18,Math.min(12,state.camera.zoom*(key==='plus'?1.2:1/1.2)))}
+    else if (key==='fit') return onCamera(pose(0))
+    else if (key==='plus' || key==='minus') return onCamera({...state.camera,
+      zoom:Math.max(.18,Math.min(12,state.camera.zoom*(key==='plus'?1.2:1/1.2)))})
     paint()
   }
   const observer=new ResizeObserver(()=>{if (data) options.overlay?.(project)})
   observer.observe(stage)
-  return {update,focus,rebuild,tip,project,paint,dispose() {
+  // 接收另一视口的相机时不回传，探针、剖切、显示范围仍归本视口。
+  function setCamera(camera) {
+    if (disposed) return
+    state.camera=structuredClone(camera)
+    paint()
+  }
+  return {update,focus,rebuild,tip,project,paint,setCamera,getCamera:()=>structuredClone(state.camera),dispose() {
     disposed=true
     observer.disconnect()
     stage.removeEventListener('pointerup',capture,true)
