@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import HTTPException, Request
@@ -14,6 +15,14 @@ from vibe_engineering.workspace.project_state import decode
 
 @contextmanager
 def solver_access(workspace: Path, request: Request) -> Iterator[None]:
+    with saved_system(workspace, request):
+        yield
+
+
+@contextmanager
+def saved_system(
+    workspace: Path, request: Request
+) -> Iterator[tuple[str, str, dict[str, Any]] | None]:
     projects = request.headers.getlist("x-ve-project-id")
     systems = request.headers.getlist("x-ve-system-id")
     if (projects and (len(projects) != 1 or not projects[0])) or (
@@ -21,6 +30,7 @@ def solver_access(workspace: Path, request: Request) -> Iterator[None]:
     ):
         raise HTTPException(422, "请携带唯一的工程和系统标识。")
     store = ProjectStore(workspace)
+    saved = None
     with ExitStack() as guard:
         try:
             # 保持工程修订不变，直至新票据登记完成。独立命令行服务可以没有工作台会话。
@@ -31,10 +41,12 @@ def solver_access(workspace: Path, request: Request) -> Iterator[None]:
                     )
                 )
                 body = current.read(current.revision) if current.revision else None
+                project = current.project_id
             elif projects:
                 raise ResyncRequired
             else:
                 _, body = store.read()
+                project = ""
             if body is not None:
                 state = decode(body)
                 if not isinstance(state, dict):
@@ -43,6 +55,7 @@ def solver_access(workspace: Path, request: Request) -> Iterator[None]:
                 if systems and quote(index, safe="~()*!.'-_") != systems[0]:
                     raise ResyncRequired
                 system = state["states"][index]
+                saved = project, index, system
                 enabled = system.get("enabled", {})
                 if (
                     not isinstance(enabled, dict)
@@ -69,4 +82,4 @@ def solver_access(workspace: Path, request: Request) -> Iterator[None]:
             raise HTTPException(
                 409, "无法核对原工程、系统或求解器状态，请重新打开。"
             ) from exc
-        yield
+        yield saved

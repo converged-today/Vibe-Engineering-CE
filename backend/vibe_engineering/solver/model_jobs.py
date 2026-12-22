@@ -28,6 +28,7 @@ from .model_extraction import (
 from .model_frd import StressPeak
 from .model_input import MAX_INPUT, Analysis, Deck, parse_model
 from .model_run import ExtractionError, extract, output_digests, solve
+from .model_scope import Scope, check_available
 from .scheduler import LocalScheduler
 
 __all__ = ["ExtractRequest", "FrozenModel", "ModelQueue", "ModelTicket"]
@@ -445,7 +446,7 @@ class ModelQueue:
         request_id: str,
         *,
         report: model_paths.Submission | None = None,
-        admission: AbstractContextManager[None] | None = None,
+        admission: AbstractContextManager[Scope | None] | None = None,
     ) -> ModelTicket:
         with _lock, ExitStack() as guard:
             if not self.root.exists():
@@ -463,7 +464,20 @@ class ModelQueue:
                     "SELECT * FROM tickets WHERE request_id=?", (request_id,)
                 ).fetchone()
                 if row is None and admission is not None:
-                    guard.enter_context(admission)
+                    scope = guard.enter_context(admission)
+                    if scope is not None:
+                        model, _, _ = _frozen(db, model_id)
+                        if any(
+                            getattr(scope, k) != getattr(model, k)
+                            for k in (
+                                "model_id",
+                                "analysis",
+                                "input_sha256",
+                                "normalized_sha256",
+                            )
+                        ):
+                            raise ValueError("确认范围与冻结输入不符。")
+                        check_available(self, db, scope)
                 ticket = (
                     self._current(row)
                     if row

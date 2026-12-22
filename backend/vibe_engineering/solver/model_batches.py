@@ -1,16 +1,19 @@
 """AC-037、039、041、043。一个批次一笔登记，只有创建票据的事务能派发。"""
 
-import json
 import sqlite3
 from hashlib import sha256
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from . import model_jobs as jobs
+from . import model_scope
 from .job_summary import ModelJobSummary
 from .jobs import _key, _now
 from .model_paths import Digest
+
+# 保持存量批次与历史查询使用的公开类型名。
+Scope = model_scope.Scope
 
 type Data = dict[str, Any]
 type Key = Annotated[str, Field(min_length=1, max_length=256)]
@@ -68,29 +71,6 @@ class Withdraw(Read):
     plan_sha256: Digest
     ticket_ids: list[Key] = Field(min_length=1, max_length=8)
     confirmed: bool
-
-
-class Scope(Record):
-    # 顺序与 external-analysis.js 的 requestId 固定协议一致。
-    project_id: Key
-    system_id: Key
-    object_id: Key
-    analysis_id: Key
-    case_id: Key
-    revision: Key
-    snapshot_id: str
-    analysis: Literal["static", "frequency"]
-    source_sha256: Digest
-    unit: Literal["mm", "cm", "m"]
-    model_id: str = Field(pattern=r"^model-[0-9a-f]{32}$")
-    input_sha256: Digest
-    normalized_sha256: Digest
-
-    def request(self, nonce: str) -> str:
-        raw = json.dumps(
-            [nonce, self.model_dump()], ensure_ascii=False, separators=(",", ":")
-        )
-        return "inp." + nonce + "." + sha256(raw.encode()).hexdigest()
 
 
 class Member(Record):
@@ -189,27 +169,6 @@ def describe(queue: jobs.ModelQueue, db: sqlite3.Connection, record: Manifest) -
     }
 
 
-def _matching(
-    queue: jobs.ModelQueue, db: sqlite3.Connection, member: Member
-) -> list[jobs.ModelTicket]:
-    result = []
-    for row in db.execute(
-        "SELECT * FROM tickets WHERE request_id LIKE 'inp.%' ORDER BY rowid DESC"
-    ):
-        parts = row["request_id"].split(".")
-        if (
-            len(parts) == 3
-            and parts[0] == "inp"
-            # 同一原件重新冻结会生成新的库编号，仍按工况、设计与两个输入摘要去重。
-            and member.scope.model_copy(update={"model_id": row["model_id"]}).request(
-                parts[1]
-            )
-            == row["request_id"]
-        ):
-            result.append(queue._current(row))
-    return result
-
-
 def validate(queue: jobs.ModelQueue, db: sqlite3.Connection, plan: Plan) -> None:
     if plan.retry_of:
         parent = registered(db, plan.retry_of)
@@ -234,7 +193,7 @@ def validate(queue: jobs.ModelQueue, db: sqlite3.Connection, plan: Plan) -> None
             raise ValueError(
                 "仅允许按相同冻结输入重试求解失败的路径，提取失败请单独重提取。"
             )
-        latest = _matching(queue, db, item)
+        latest = model_scope.matching(queue, db, item.scope)
         if not latest or latest[0].job_id != old.job_id:
             raise ValueError("已有更新的运行，请核对最新票据。")
     for member in plan.members:
@@ -245,9 +204,7 @@ def validate(queue: jobs.ModelQueue, db: sqlite3.Connection, plan: Plan) -> None
             "SELECT 1 FROM tickets WHERE request_id=?", (member.request_id,)
         ).fetchone():
             raise ValueError("请求已存在，请回查原批次。")
-        for job in _matching(queue, db, member):
-            if job.status in ("queued", "running", "unknown"):
-                raise ValueError("冻结模型有活动或待核实作业，请先检查原票据。")
+        model_scope.check_available(queue, db, member.scope)
 
 
 def insert(

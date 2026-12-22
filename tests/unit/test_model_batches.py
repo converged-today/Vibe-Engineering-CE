@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from test_device_restore_b12_binding import _DIGEST, _RAW_MESH, _binding, _report
 from vibe_engineering.api.app import create_app
 from vibe_engineering.solver import external_binding, external_mesh, model_jobs, r05
+from vibe_engineering.solver.model_scope import Scope
 from vibe_engineering.workspace.portable import BlobStore
 
 type Data = dict[str, Any]
@@ -507,4 +508,97 @@ def test_refreeze_same_bytes_cannot_duplicate_active_case(bench: Bench) -> None:
     bench.selection["batch_id"] = str(uuid4())
     bench.save()
     bench.plan(409)
+    original = Scope.model_validate(result["members"][0]["scope"])
+    second = original.model_copy(update={"model_id": model.model_id})
+    req = _single_confirmation(bench, second)
+    assert "活动" in _single(bench, second, req, 409)["detail"]
+    with patch.object(model_jobs, "_active", set()):
+        assert "待核实" in _single(bench, second, req, 409)["detail"]
     assert bench.count() == 1
+
+
+def _single_confirmation(bench: Bench, scope: Scope) -> str:
+    request_id = scope.request(str(uuid4()))
+    bench.system["nodes"][1].setdefault("externalSubmissions", []).append(
+        {"request_id": request_id, "scope": scope.model_dump()}
+    )
+    bench.save()
+    return request_id
+
+
+def _single(bench: Bench, scope: Scope, request_id: str, status: int = 200) -> Data:
+    response = bench.client.post(
+        f"/api/personal/models/{scope.model_id}/jobs",
+        headers={**bench.headers, "x-ve-system-id": "s"},
+        json={"request_id": request_id},
+    )
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def test_single_and_batch_serialize_registration(bench: Bench) -> None:
+    bench.selection["targets"] = bench.selection["targets"][:1]
+    plan = bench.plan()
+    scope = Scope.model_validate(plan["members"][0]["scope"])
+    command = bench.confirm(plan)
+    req = _single_confirmation(bench, scope)
+    command["revision"] = bench.revision
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(
+            bench.client.post, URL + "submit", headers=bench.headers, json=command
+        )
+        second = pool.submit(
+            bench.client.post,
+            f"/api/personal/models/{scope.model_id}/jobs",
+            headers=bench.headers,
+            json={"request_id": req},
+        )
+    assert sorted([first.result().status_code, second.result().status_code]) == [
+        200,
+        409,
+    ]
+    assert bench.count() == 1 and bench.client.get(SCHED).json()["queued"] == 1
+
+
+def test_single_replay_other_case_and_explicit_rerun(bench: Bench) -> None:
+    node = bench.system["nodes"][1]
+    case = {k: deepcopy(node[k]) for k in ("externalMesh", "externalBinding")}
+    case.update(externalCase=True, id="second", name="第二工况", rev="V3")
+    node["cases"] = [{"id": "default"}, case]
+    bench.save()
+    bench.selection["targets"] = bench.selection["targets"][:1]
+    result = bench.post("submit", bench.confirm(bench.plan()))
+    original = Scope.model_validate(result["members"][0]["scope"])
+    job = result["jobs"][0]
+    assert _single(bench, original, job["request_id"])["ticket_id"] == job["ticket_id"]
+    other = original.model_copy(update={"case_id": "second"})
+    req = _single_confirmation(bench, other)
+    distinct = _single(bench, other, req)
+    assert _single(bench, other, req) == distinct
+    _single(bench, other, _single_confirmation(bench, other), 409)
+    assert bench.count() == 2
+    cancel = bench.client.post(
+        "/api/personal/model-jobs/" + job["job_id"] + "/cancel",
+        headers=bench.headers,
+        json={k: job[k] for k in ("input_sha256", "request_id", "ticket_id")},
+    )
+    assert cancel.status_code == 200
+    fresh = _single(bench, original, _single_confirmation(bench, original))
+    assert fresh["ticket_id"] not in (job["ticket_id"], distinct["ticket_id"])
+    assert bench.count() == 3
+
+
+@pytest.mark.parametrize(
+    "wrong", ["project_id", "system_id", "normalized_sha256", "case_id"]
+)
+def test_single_confirmation_must_match_saved_scope(bench: Bench, wrong: str) -> None:
+    scope = Scope.model_validate(bench.plan()["members"][0]["scope"])
+    if wrong == "case_id":
+        req = _single_confirmation(bench, scope)
+        record = bench.system["nodes"][1]["externalSubmissions"][0]
+        record["scope"]["case_id"] = "different"
+        bench.save()
+    else:
+        req = _single_confirmation(bench, scope.model_copy(update={wrong: "e" * 64}))
+    _single(bench, scope, req, 409)
+    assert bench.count() == 0 and bench.client.get(SCHED).json()["queued"] == 0

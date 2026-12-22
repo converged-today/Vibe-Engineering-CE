@@ -11,7 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
-from vibe_engineering.api.solver_access import solver_access
+from vibe_engineering.api.solver_access import saved_system
 from vibe_engineering.application.model_batches import BatchService
 from vibe_engineering.solver import model_batches as batches
 from vibe_engineering.solver import model_paths
@@ -127,6 +127,41 @@ def model_router(
 
     service = BatchService(workspace, queue)
 
+    @contextmanager
+    def admission(request: Request, request_id: str) -> Iterator[batches.Scope | None]:
+        with saved_system(workspace, request) as saved:
+            # 普通 INP 和 STEP 没有 externalSubmissions。仅分析关联请求需回查原确认。
+            if saved is None or not re.fullmatch(
+                r"inp\.[a-f0-9-]{36}\.[a-f0-9]{64}", request_id
+            ):
+                yield None
+                return
+            project, system_id, system = saved
+            matches = [
+                (node["id"], row)
+                for node in system["nodes"]
+                if isinstance(node.get("externalSubmissions"), list)
+                for row in node["externalSubmissions"]
+                if isinstance(row, dict) and row.get("request_id") == request_id
+            ]
+            if len(matches) != 1:
+                raise ValueError("请先保存当前分析唯一的提交确认。")
+            node_id, record = matches[0]
+            try:
+                scope = batches.Scope.model_validate(record.get("scope"))
+            except ValidationError as exc:
+                raise ValueError("原分析的确认信息不完整。") from exc
+            if (
+                scope.project_id != project
+                or scope.system_id != system_id
+                or scope.analysis_id != node_id
+                or scope.request(request_id.split(".")[1]) != request_id
+                or record.get("job_id")
+                or record.get("ticket_id")
+            ):
+                raise ValueError("提交确认与当前工程或分析不符。")
+            yield scope
+
     @router.post("/model-batches/{operation}")
     def batch(operation: str, request: Request, data: _Payload) -> dict[str, object]:
         projects = request.headers.getlist("x-ve-project-id")
@@ -166,7 +201,7 @@ def model_router(
     ) -> ModelTicket:
         with _storage():
             return queue.submit(
-                model_id, request_id, admission=solver_access(workspace, request)
+                model_id, request_id, admission=admission(request, request_id)
             )
 
     @router.post("/surface-models")
@@ -187,7 +222,7 @@ def model_router(
                 model_id,
                 command.request_id,
                 report=command,
-                admission=solver_access(workspace, request),
+                admission=admission(request, command.request_id),
             )
 
     @router.post("/model-jobs/{job_id}/cancel-target")

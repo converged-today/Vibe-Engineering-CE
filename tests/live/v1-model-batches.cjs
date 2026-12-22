@@ -44,9 +44,9 @@ scenario('model-batches',async({page,act,flush})=>{
   await page.click('.fl-vt-rail [data-ve=add]')
   await page.fill('#nname','顶板')
   await page.click('#nconfirm')
-  async function freeze(modal){
+  async function freeze(modal,single=false){
     await page.evaluate(i=>VE.newAnalysis(VE.s.nodes.find(n=>n.type==='part').id,[i]),modal?1:0)
-    await page.fill('#anname',modal?'安装模态':'静强度')
+    await page.fill('#anname',single?'独立静强度':modal?'安装模态':'静强度')
     await page.click('#amake')
     await flush()
     const open=async()=>{
@@ -71,6 +71,16 @@ scenario('model-batches',async({page,act,flush})=>{
     await field('review').check()
     const model=await receive('models',()=>button('freeze').click())
     await button('run').waitFor()
+    if(single){
+      await button('run').click()
+      const job=await receive('models/'+model.model_id+'/jobs',()=>page.click('#ccx-confirm'))
+      assert.equal(job.status,'queued')
+      assert.equal(job.input_sha256,model.input_sha256)
+      await page.waitForFunction(j=>VE.s.nodes.some(n=>n.externalSubmissions?.some(
+        r=>r.request_id===j.request_id&&r.ticket_id===j.ticket_id&&r.scope.analysis_id===n.id)),job)
+      await flush()
+      return model.model_id
+    }
     await close()
     await act('tab:flow:')
     await flush()
@@ -234,4 +244,12 @@ scenario('model-batches',async({page,act,flush})=>{
   assert.deepEqual(await page.evaluate(()=>VE.s.nodes.flatMap(n=>n.externalSubmissions||[])),before)
   assert.deepEqual(await page.evaluate(()=>[VE.s.jobs.length,VE.s.runs.length]),[0,0])
   console.log('PASS · AC-037/039/041/042 批次断线刷新、原号回查与同载荷重送、丢回执只读核对、单支撤销、合成失败后仅重试一项并撤销整批排队、终态查询和双击原输入')
-},0)
+  await page.evaluate(()=>{if(VE.jobsShown)VE.jobs()})
+  const fresh=await freeze(false,true)
+  const added=(await list()).filter(job=>job.model_id===fresh)
+  assert.equal(added.length,1)
+  assert.equal(added[0].status,'queued')
+  assert.ok(terminal.some(job=>job.input_sha256===added[0].input_sha256&&job.request_id!==added[0].request_id))
+  assert.equal((await config(true)).queued,1)
+  console.log('PASS · AC-037 相同输入的另一分析显式确认后独立登记，保存原请求与票据，不启动进程')
+},1)
