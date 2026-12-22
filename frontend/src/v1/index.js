@@ -70,5 +70,5 @@ try {
   retry.onclick = () => location.reload()
   message.append(' ', retry)
   shell.replaceChildren(message)
-  await offerExport(message)
+  await offerExport(message,error.archiveScope)
 }

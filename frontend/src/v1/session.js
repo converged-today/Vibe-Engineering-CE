@@ -28,7 +28,10 @@ export async function openSession(view) {
   const response = await fetch(endpoint, {cache: 'no-store'})
   if (!response.ok) throw Error('无法读取本机工作区，请检查磁盘和本机服务。')
   if (response.headers.get('X-VE-CAD-Damaged') === '1') {
-    throw Error('当前保存点的 CAD 文件缺失或已损坏。原工程已保留，可导出较早的完整保存点。')
+    const error=Error('当前保存点的 CAD 文件缺失、资料附件离线或原件已损坏。原工程已保留，可导出较早的完整保存点。')
+    error.archiveScope={workspace:response.headers.get('X-VE-Workspace'),
+      projectId:response.headers.get('X-VE-Project-Id'),revision:(await response.json().catch(()=>null))?.revision}
+    throw error
   }
   const workspace = response.headers.get('X-VE-Workspace')
   let {revision, state} = await response.json()

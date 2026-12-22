@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from vibe_engineering.api.analysis_bench import router as analysis_bench_router
 from vibe_engineering.api.analysis_trials import trials_router
+from vibe_engineering.api.archive_media import archive_media_router
 from vibe_engineering.api.assistant import assistant_router
 from vibe_engineering.api.capabilities import Capabilities, capabilities
 from vibe_engineering.api.cleanup import cleanup_router
@@ -85,6 +86,7 @@ def create_app(
     app.include_router(trials_router(workspace))
     app.include_router(document_router(workspace))
     app.include_router(cleanup_router(workspace))
+    app.include_router(archive_media_router(workspace))
     agent_root = (
         agent_home or Path.home() / ".vibe-engineering" / "assistants" / project
     ).resolve()

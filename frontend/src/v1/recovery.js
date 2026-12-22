@@ -1,5 +1,6 @@
 // 恢复点由本机服务核验。只读出选定系统，不回滚整个工作区，也不接手历史作业。
 import {exportBackup,verifyCheckpoint} from './portable.js'
+import {offerMedia} from './archive-media.js'
 
 const endpoint = '/api/personal/recovery'
 
@@ -10,7 +11,9 @@ async function read(workspace, revision) {
   if (!response.ok) throw Error(response.status === 409
     ? '工作区已切换，请重新打开。' : '无法校验保存点，请检查工程目录或使用独立备份。')
   if (response.headers.get('X-VE-CAD-Damaged') === '1') {
-    throw Error('该保存点的 CAD 文件缺失或已损坏，请选择其他保存点。')
+    const error=Error('该保存点的 CAD 文件或资料附件缺失、离线或已损坏，请核对原件或选择其他保存点。')
+    error.mediaUnavailable=true
+    throw error
   }
   const data = await response.json()
   if (revision && (data.revision !== revision || !data.state?.states)) {
@@ -73,7 +76,14 @@ export async function recoveryDialog(view, chooseFile, restore) {
           candidate = {source, revision, sha256}
           confirm.disabled = false
         } catch (error) {
-          if (request === generation) info.textContent = error.message
+          if (request !== generation) return
+          info.textContent = error.message
+          if (error.mediaUnavailable) {
+            const {workspace,projectId}=session
+            const current=()=>request===generation&&session===view.session&&session.workspace===workspace&&
+              session.projectId===projectId&&select.value===String(revision)&&view.sys()===system&&active===view.active()
+            await offerMedia(info,{workspace,projectId,revision},current,()=>select.onchange())
+          }
         }
       }
       confirm.onclick = async () => {
@@ -95,10 +105,14 @@ export async function recoveryDialog(view, chooseFile, restore) {
   })
 }
 
-// 最新保存点损坏时禁止以空白示例覆盖。只允许导出已验证的早期副本。
-export async function offerExport(container) {
+// 工作台仍保持关闭。只能补回原附件或导出已验证的早期副本。
+export async function offerExport(container,scope) {
+  if (scope) {
+    container.style.overflow='auto'
+    void offerMedia(container,scope)
+  }
   try {
-    const {workspace, checkpoints} = await read()
+    const {workspace, checkpoints} = await read(scope?.workspace)
     if (!checkpoints.length) return
     const select = document.createElement('select')
     select.setAttribute('aria-label','可恢复的保存点')
