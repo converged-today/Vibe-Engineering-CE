@@ -139,7 +139,15 @@ function closeTab(tk){
  }
  V.vt.beforeClose(tab,views.find(el=>el.dataset.pane===tk),finish)
 }
-function select(id){if(!node(id))return;V.s.selected=id;sidebar(true);renderAgent();save()}
+function select(id,positionKey=''){
+ if(!node(id))return
+ const g=V.s.graph
+ if(g&&positionKey){
+  g.positionKey=positionKey
+  V.deauthorize?.()
+ }else if(g)delete g.positionKey
+ V.s.selected=id;sidebar(true);renderAgent();save()
+}
 function sidebar(focus=false){
 let el=$('veside')
 if(el&&!projects)V.directory?.(el,focus)

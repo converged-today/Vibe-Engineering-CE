@@ -13,6 +13,8 @@ if(!pane)return
 if(['archive','cadHistory','caeHistory'].includes(V.active()?.k))return
 if(['evidence','staticResult'].includes(V.active()?.k)){pane.innerHTML='<div class="ve-note">实机归档只读 · 返回工作区后可继续使用工程助手</div>';return}
 if(V.active()?.vtLook){pane.innerHTML='<div class="ve-note">历史只读 · 返回工作区后可继续使用工程助手</div>';return}
+const pos=V.selectedPosition?.(s)
+if(pos){pane.innerHTML='<div class="ve-note">'+E(pos.name)+' · '+E(pos.rev)+'<br>装配引用只读 · 选择设计节点后可继续使用工程助手</div>';return}
 let auth=granted===V.sys(),cli=panel.online()
 const mode=cli?'<span class="ve-tag">'+I(panel.authorized()?'shield-check':'lock-keyhole')+(panel.authorized()?'本次授权':'只读')+'</span>':B('allow',auth?'已授权 · 当前会话':'只读',auth?'shield-check':'lock-keyhole','ve-tag')
 const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal','ve-sub ve-ellipsis')
@@ -27,6 +29,7 @@ $('vask').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preve
 pane.querySelector('.ve-thread').scrollTop=1e6
 }
 function send(i){
+if(V.selectedPosition?.(S()))return
 let s=S(),q=i===undefined?$('vask').value.trim():prompts()[+i]
 if(!q)return
 if(panel.online())return panel.preview(q)

@@ -32,6 +32,38 @@ export function positions(view,n){
  })
 }
 
+// 01 延用工程对象和设计选择。其余位置只有展示标识，不能作为分析、工具或连线的输入。
+// 用 Symbol 区分实际生成的投影，避免把导入数据的同名字段当成可信引用。
+export const placement=Symbol('assembly position')
+export function positionRows(view,items){
+ const used=new Set(view.s.nodes.map(n=>n.id))
+ return items.flatMap(n=>{
+  if(n.type!=='part'||n.standalone||n.assemblyPositions===undefined)return [n]
+  let refs
+  try{refs=positions(view,n)}
+  catch{return [{...n,name:n.name+' · 位置待复核'}]}
+  if(refs.length===1)return [n]
+  return refs.map((ref,i)=>{
+   const name=n.name+' · 位置 '+ref.number
+   if(!i)return {...n,name}
+   const {parent,number,rev,mass}=ref
+   let id='@position/'+[parent,n.id,number].map(encodeURIComponent).join('/')
+   while(used.has(id))id+='~'
+   used.add(id)
+   return {id,type:'part',parent,name,code:n.code,rev,mass,status:'装配引用 · 只读',
+    [placement]:{part:n.id,ref}}
+  })
+ })
+}
+
+export function checkPosition(view,row){
+ const ref=row?.[placement]
+ const n=ref&&view.node(ref.part)
+ if(!n||n.type!=='part'||n.missing||
+    !positions(view,n).some(p=>same(p,ref.ref)))fail('装配引用已变化，请重新核对。')
+ return ref
+}
+
 function parents(view,n,delta){
  const out=[],seen=new Set()
  for(let id=n.parent;id;){

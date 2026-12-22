@@ -10,6 +10,9 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from vibe_engineering.workspace.project_files import entry, transaction
+from vibe_engineering.workspace.project_state import decode
+
 
 class Memory(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
@@ -23,6 +26,37 @@ class Memory(BaseModel):
 
 
 class Journal:
+    @staticmethod
+    def lookup(
+        root: Path, scope: str, request: str
+    ) -> tuple[bool, dict[str, Any] | None]:
+        """只读原请求。缺库或损坏不能当作未登记，禁止在此创建助手目录和表。"""
+        path = root / "assistant.sqlite3"
+        if not entry(root, directory=True) or not entry(path):
+            raise OSError("无法核对原请求。")
+        if any(
+            entry(path.with_name(path.name + suffix))
+            for suffix in ("-journal", "-wal", "-shm")
+        ):
+            raise OSError("助手数据库正在变更或尚待恢复。")
+        with transaction(path) as db:
+            row = db.execute(
+                "SELECT result FROM calls WHERE scope=? AND request=?",
+                (scope, request),
+            ).fetchone()
+            if not row or row[0] is None:
+                return bool(row), None
+            result = decode(row[0].encode())
+            if (
+                not isinstance(result, dict)
+                or not db.execute(
+                    "SELECT 1 FROM calls WHERE scope=? AND request=? AND result IS NULL",
+                    (scope, result.get("message_id")),
+                ).fetchone()
+            ):
+                raise ValueError("原请求缺少来源消息。")
+            return True, result
+
     def __init__(self, root: Path):
         self.path = root / "assistant.sqlite3"
         with closing(sqlite3.connect(self.path)) as db:

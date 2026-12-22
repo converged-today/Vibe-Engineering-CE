@@ -1,10 +1,24 @@
-import {positions,positionPlan} from './assembly-positions.js'
+import {positions,positionPlan,checkPosition} from './assembly-positions.js'
 
 const mass=x=>x==null?'质量未登记':x+' kg'
 const pose=p=>!p?'原记录未附定位资料':
  '固定配合 · '+p.datum+' · 平移 ('+p.translation.join(', ')+') mm · 绕固定轴 XYZ ('+p.rotation.join(', ')+') °'
 const position=(E,item)=>'<div class="ve-box"><b>位置 '+E(item.number)+' · '+E(item.rev)+' · '+E(mass(item.mass))+
  '</b><p class="ve-sub">'+E(item.snap)+' · '+E(pose(item.pose))+'</p></div>'
+export function inspectPosition(view,row){
+ const {esc:E,s}=view
+ try{
+  const {part,ref}=checkPosition(view,row)
+  view.modal(row.name+' · 只读','<p>'+E(view.node(ref.parent).name)+' · 采用 '+E(ref.rev)+'</p>'+
+   position(E,ref)+'<div class="ve-act"><button class="btn" data-position-inspect>回看采用版</button></div>',box=>{
+    box.querySelector('[data-position-inspect]').onclick=()=>{
+     if(s!==view.s)return view.toast('系统已切换，请重新核对。')
+     try{checkPosition(view,row);view.vt.inspectDesign(part,ref.snap)}
+     catch(error){view.toast(error.message)}
+    }
+   })
+ }catch(error){view.toast(error.message)}
+}
 const parents=(E,list)=>list.map(x=>'<p>'+E(x.name)+'　'+E(x.rev||'未保存')+' → '+E(x.next)+
  '　'+E(mass(x.mass))+' → '+E(mass(x.after))+'</p>').join('')
 function changes(E,n){

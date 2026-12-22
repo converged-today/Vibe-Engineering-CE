@@ -1,4 +1,6 @@
 // 会话只保存展示内容。服务选择、待处理请求、建议凭据和执行授权都留在当前窗口。
+import {confirmedReceipt, pendingReceipts} from './assistant-receipts.js'
+
 function display(value) {
   if (typeof value === 'string') return value
   return JSON.stringify(value, (key, item) =>
@@ -51,7 +53,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   const matches = x => same(x) && sameOrigin(x.origin, selected())
   const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
   const local = () => visible() && !V.active()?.vtLook && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
-  let service, pending, plan
+  let service, pending, plan, checking
+  const receipts = pendingReceipts(V)
   const online = () => same(service)
   const busy = () => same(pending)
   const save = () => { V.save(); render() }
@@ -90,6 +93,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   }
 
   function preview(question) {
+    if (receipts.read()) return toast('请先核对上一条助手操作的回执。')
     if (busy() || plan) return toast('请先结束当前请求或撤回授权。')
     if (!online() || !available() || !local()) return toast('CLI 不可用，请切换到工作区或离线规则。')
     const origin = selected()
@@ -246,8 +250,45 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     }
   }
 
+  function complete(x,row,receipt) {
+    if (!confirmedReceipt(row,receipt)) throw Error('应用回执与原操作不匹配。')
+    receipts.clear(row)
+    if (x && plan === x) plan = undefined
+    // 服务端已推进保存点。查询不会把旧状态送回服务，也不覆盖撤权后或其他页面的编辑。
+    if (x && matches(x) && local() && !V.s.chatDraft) window.location.reload()
+    else {
+      render()
+      toast('原请求已应用于保存点 ' + receipt.revision + '。请保留当前编辑，重新打开工程核对。')
+    }
+  }
+
+  async function lookup() {
+    const row = receipts.read()
+    if (!row || checking || plan?.phase === 'applying') return
+    const x = plan?.command === row.command ? plan : null
+    const scope = V.assist.scope()
+    checking = row.command
+    render()
+    try {
+      const result = await request('receipt',{request_id:row.command})
+      if (scope !== V.assist.scope() || receipts.read()?.command !== row.command) return
+      const active = x && x === plan && matches(x) && local() ? x : null
+      if (result.status === 'applied') return complete(active,row,result.receipt)
+      if (result.status === 'not_found') {
+        receipts.clear(row)
+        if (active?.grant) active.phase = 'retry'
+        else toast('原请求未登记，未重送。')
+      } else toast('原请求待核对，未重送。')
+    } catch (error) {
+      if (scope === V.assist.scope()) toast(error.message + ' 原请求待核对，未重送。')
+    } finally {
+      checking = undefined
+      render()
+    }
+  }
+
   async function apply(x) {
-    if (!check(x) || !['ready','retry'].includes(x.phase)) return
+    if (!check(x) || !['ready','retry'].includes(x.phase) || receipts.read()) return
     clearTimeout(x.timer)
     x.timer = undefined
     const prior = x.phase
@@ -258,29 +299,28 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       if (!check(x)) return
       x.phase = 'applying'
       x.command ??= crypto.randomUUID()
+      const row = receipts.remember(x)
       render()
       const receipt = await request('apply', {grant:x.grant, request_id:x.command})
-      const recovered = prior === 'retry' && receipt.recovered === true
-      if (!Number.isSafeInteger(receipt.revision) ||
-          !recovered && (receipt.before !== x.before || receipt.after !== x.after) ||
-          receipt.message_id != null && receipt.message_id !== x.request_id ||
-          receipt.node_id != null && receipt.node_id !== x.origin.node_id ||
-          receipt.case_id != null && receipt.case_id !== x.origin.case_id)
-        throw Error('应用回执不匹配。')
       if (!same(x)) return
-      if (plan === x) plan = undefined
-      // SessionPatch 已推进服务端版本。不能再把前端的旧状态入队保存。
-      window.location.reload()
+      complete(x === plan ? x : null,row,receipt)
     } catch (error) {
       if (plan !== x) return
-      x.phase = x.phase === 'saving' ? prior : 'retry'
+      x.phase = x.phase === 'saving' ? prior : 'unknown'
       render()
-      toast(error.message)
+      if (x.phase === 'unknown' && V.session.hasAssistantReceipts) await lookup()
+      else toast(error.message)
     }
   }
 
   function controls() {
     if (busy()) return B('cliCancel','取消咨询','x','ve-q')
+    const row = receipts.read()
+    if (row && plan?.phase !== 'applying') {
+      return note((checking === row.command ? '正在核对回执 · ' : '回执待核对 · ') + row.command) +
+        (!checking ? B('cliReceipt','查询原回执','search','ve-q') : '') +
+        (plan?.grant ? B('cliRevoke','撤回授权 · 不影响作业','x','ve-q') : '')
+    }
     if (!plan || !same(plan)) return ''
     const {phase, timer, command, origin, before, after} = plan
     if (!matches(plan) && phase !== 'applying') {
@@ -292,7 +332,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       review:'仅修改本工况的模态阶数，不求解，不改其他工况或总成。',
       granting:'正在请求授权…', ready:timer ? '3 秒后自动应用本次建议。' : '已授权，等待应用。',
       saving:'正在保存工程…', applying:'正在应用并回读…',
-      retry:'回执待核对 · ' + command + '。重送复用原请求号。'
+      unknown:'本机服务无法核对回执，请保留请求号并核对工程 · ' + command,
+      retry:'原请求未登记 · ' + command + '。重送复用原请求号。'
     }
     return note(target + '\n提取阶数 ' + before + ' → ' + after + ' 阶\n' + status[phase]) +
       (phase === 'review' ? B('cliGrant','逐步授权','shield-check','ve-q') +
@@ -366,7 +407,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   Object.assign(V.actions, {
     cliServices: services, cliReference: reference, cliCancel: cancel,
     cliGrant: () => authorize(false), cliContinuous: () => authorize(true),
-    cliApply: () => apply(plan), cliRevoke: () => { void deauthorize(); render() },
+    cliReceipt: lookup, cliApply: () => apply(plan), cliRevoke: () => { void deauthorize(); render() },
     cliPause: () => {
       if (!plan?.timer) return
       clearTimeout(plan.timer)

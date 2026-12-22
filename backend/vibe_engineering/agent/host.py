@@ -1,7 +1,9 @@
 """第 07 章。插件安装、工程启用、单次外发与动作授权分别核验。"""
 
 import json
+import re
 import secrets
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass
@@ -10,6 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from ..application.session import MissingReceipt, SessionCommand, SessionService
+from ..workspace.project import MissingCheckpoint, ProjectStore
+from ..workspace.project_files import entry
 from .actions import apply_modes, propose
 from .coverage import inspect_coverage
 from .journal import Journal, Memory
@@ -38,6 +42,26 @@ class Context:
     def key(self) -> str:
         return fingerprint([self.scope, self.system])
 
+    @classmethod
+    def load(
+        cls, sessions: SessionService, project: str, catalog: str, system: str
+    ) -> "Context":
+        snap = sessions.snapshot()
+        state = snap.state
+        if (
+            snap.project_id != project
+            or not isinstance(state, dict)
+            or system not in state["states"]
+            or not any(row[:2] == [system, catalog] for row in state["systems"])
+        ):
+            raise ValueError("工程或系统已切换，请重新打开。")
+        return cls(
+            fingerprint([project, catalog]), project, system, snap.revision, state
+        )
+
+    def command_id(self, request: str) -> str:
+        return "agent-" + fingerprint([self.key, request])
+
     def target(self, node_id: str, case_id: str) -> Data:
         current = self.state["states"][self.system]
         node: Data | None = next(
@@ -65,6 +89,97 @@ class Plan:
     message: str
 
 
+def _verified(
+    sessions: SessionService, system: str, revision: int, stored: Data
+) -> bool:
+    # 原回执只含模态提取阶数的预览及来源。以实际写入前后的两个保存点回读，
+    # 不再执行授权动作，也不让活动摘要或后续版本充当成功依据。
+    if revision < 2 or not re.fullmatch(
+        r"[a-zA-Z0-9_.:-]{1,128}", stored["message_id"]
+    ):
+        return False
+    node, case, modes = stored["node_id"], stored["case_id"], stored["after"]
+
+    def read(point: int) -> Data:
+        state = sessions.snapshot(point).state
+        if not isinstance(state, dict):
+            raise TypeError
+        return propose({**state, "index": system}, system, node, case, modes)
+
+    before = read(revision - 1)
+    after = read(revision)
+    expected = {
+        **before,
+        "revision": revision,
+        "node_id": node,
+        "case_id": case,
+        "message_id": stored["message_id"],
+    }
+    # 旧助手只写入预览版本。按原样返回旧回执，不能猜测并补写字段。
+    if "applied_version" in stored:
+        expected["applied_version"] = after["version"]
+    return (
+        fingerprint(stored) == fingerprint(expected)
+        and before["before"] != modes == after["before"]
+        and after["version"] == before["version"] + 1
+        and after["mesh"] == before["mesh"]
+    )
+
+
+def lookup_receipt(
+    root: Path,
+    workspace: Path,
+    project: str,
+    catalog: str,
+    system: str,
+    request_id: str,
+) -> Data:
+    """查询不构造 Host。进程重启或插件停用后仍可核对已写入的原回执。"""
+    # 普通会话查询允许 SQLite 自动恢复回滚日志。此处不主动恢复任何库。
+    database = ProjectStore(workspace).files.database
+    for suffix in ("-journal", "-wal", "-shm"):
+        if entry(database.with_name(database.name + suffix)):
+            raise OSError("工程数据库正在变更或尚待恢复。")
+    sessions = SessionService(workspace)
+    ctx = Context.load(sessions, project, catalog, system)
+    response: Data = {
+        "project_id": project,
+        "catalog": catalog,
+        "system": system,
+        "request_id": request_id,
+        "status": "unknown",
+        "receipt": None,
+    }
+    try:
+        reserved, result = Journal.lookup(root, ctx.key, request_id)
+        try:
+            saved = sessions.receipt(ctx.command_id(request_id), project)
+        except MissingReceipt:
+            if not reserved:
+                response["status"] = "not_found"
+            return response
+        if (
+            result
+            and saved.method == "PATCH"
+            and _verified(sessions, system, saved.revision, result)
+        ):
+            response.update(status="applied", receipt=result)
+    except (
+        OSError,
+        sqlite3.Error,
+        ValueError,
+        MissingCheckpoint,
+        KeyError,
+        TypeError,
+        AttributeError,
+        IndexError,
+        RecursionError,
+    ):
+        # 已占号但没有可核实的完整回执，一律留待用户核对，不重发。
+        pass
+    return response
+
+
 class Host:
     def __init__(
         self, root: Path, workspace: Path, commands: dict[str, list[str]] | None
@@ -86,18 +201,7 @@ class Host:
         self.pending: dict[str, Plugin] = {}
 
     def context(self, project: str, catalog: str, system: str) -> Context:
-        snap = self.sessions.snapshot()
-        state = snap.state
-        if (
-            snap.project_id != project
-            or not isinstance(state, dict)
-            or system not in state["states"]
-            or not any(row[:2] == [system, catalog] for row in state["systems"])
-        ):
-            raise ValueError("工程或系统已切换，请重新打开。")
-        return Context(
-            fingerprint([project, catalog]), project, system, snap.revision, state
-        )
+        return Context.load(self.sessions, project, catalog, system)
 
     def _list(self, scope: str) -> Data:
         plugins = self.registry.list(scope)
@@ -367,7 +471,7 @@ class Host:
         if op == "apply":
             request = data["request_id"]
             fresh, old = self.journal.reserve(ctx.key, request, fingerprint([op, data]))
-            command_id = "agent-" + fingerprint([ctx.key, request])
+            command_id = ctx.command_id(request)
             if not fresh:
                 try:
                     receipt = self.sessions.receipt(command_id, ctx.project)
@@ -406,6 +510,7 @@ class Host:
         result = {
             **preview,
             "revision": revision,
+            "applied_version": preview["version"] + 1,
             "message_id": plan.message,
             "node_id": plan.node,
             "case_id": plan.case,

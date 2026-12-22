@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from vibe_engineering.agent.host import Host
+from vibe_engineering.agent.host import Host, lookup_receipt
 from vibe_engineering.application.session import (
     DamagedCAD,
     InvalidCommand,
@@ -147,6 +147,40 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
             ) from exc
         except (OSError, sqlite3.Error) as exc:
             raise HTTPException(503, "无法访问本机助手目录或工具。") from exc
+
+    @router.get("/receipt")
+    def receipt(request: Request) -> dict[str, Any]:
+        project = request.headers.get("X-VE-Project-Id")
+        if not project or not request.headers.get("X-VE-Workspace"):
+            raise HTTPException(409, "请先打开工作区和工程。")
+        query = request.query_params
+        if (
+            set(query) != {"catalog", "system", "request_id"}
+            or len(query.multi_items()) != 3
+            or any(not value.strip() or len(value) > 256 for value in query.values())
+            or not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", query["request_id"])
+        ):
+            raise HTTPException(422, "请核对工程、系统和原请求号。")
+        try:
+            return lookup_receipt(
+                root,
+                workspace,
+                project,
+                query["catalog"],
+                query["system"],
+                query["request_id"],
+            )
+        except (ValueError, ResyncRequired) as exc:
+            raise HTTPException(409, "请重新核对工程和系统。") from exc
+        except (
+            OSError,
+            sqlite3.Error,
+            KeyError,
+            TypeError,
+            IndexError,
+            RecursionError,
+        ) as exc:
+            raise HTTPException(503, "暂时无法核对原请求。") from exc
 
     @router.post("/{operation}")
     async def dispatch(operation: str, request: Request) -> dict[str, Any]:

@@ -87,8 +87,25 @@ with socket.socket() as sock:
     assert.equal((await revoked).status(),200)
     await ask()
     await ve('cliGrant')
+    const writes=[],queries=[]
+    // 服务端实际提交一次，浏览器丢失首份响应。只能读回原请求，不再发 apply。
+    await page.route('**/agent/apply',async route=>{
+      writes.push(route.request().postDataJSON().data.request_id)
+      const response=await route.fetch()
+      assert.equal(response.status(),200)
+      await route.abort()
+    })
+    page.on('request',request=>{
+      const url=new URL(request.url())
+      if(url.pathname.endsWith('/agent/receipt')){
+        assert.equal(request.method(),'GET')
+        queries.push(url.searchParams.get('request_id'))
+      }
+    })
     await Promise.all([page.waitForEvent('load'),ve('cliApply')])
     await page.locator('#vask').waitFor()
+    assert.equal(writes.length,1)
+    assert.deepEqual(queries,writes)
     const result=await page.evaluate(async()=>{
       await VE.session.flush()
       const config=VE.s.ceData.configs[VE.s.cae.modal.key]

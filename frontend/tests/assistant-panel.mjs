@@ -41,7 +41,7 @@ function setup(handlers = {}) {
     close() { if (dialog) dialog.isConnected = false },
     active:() => ({k:'flow'}), esc:x => String(x ?? '').replaceAll('<','&lt;'),
     button:(key,label) => '[' + key + ']' + label, toast:m => notices.push(m), save:() => saves.push(JSON.stringify(state)),
-    session:{flush:async () => { calls.push(['flush']); return true }},
+    session:{hasAssistantReceipts:true,flush:async () => { calls.push(['flush']); return true }},
     selectTarget:id => state.selected = id,
     assist:{
       available:() => true, scope:() => state.scope,
@@ -54,7 +54,9 @@ function setup(handlers = {}) {
         ]}
         if (op === 'ask') return answer
         if (op === 'grant') return {grant:'private-grant'}
-        if (op === 'apply') return {revision:9, before:6, after:8}
+        if (op === 'receipt') return {status:'not_found',receipt:null}
+        if (op === 'apply') return {revision:9, before:6, after:8,node_id:'modal',case_id:'bare',
+          message_id:calls.find(([op])=>op==='ask')[1].request_id}
         if (op === 'cancel' || op === 'revoke') return {}
         throw Error('意外调用 ' + op)
       }
@@ -129,7 +131,7 @@ test('AC-064 逐步授权，防双击，重送沿用原号，成功后刷新且�
   let attempts = 0
   const h = setup({apply:() => {
     if (++attempts === 1) throw Error('连接中断')
-    return {revision:9,before:6,after:8}
+    return {revision:9,before:6,after:8,message_id:h.calls[2][1].request_id,node_id:'modal',case_id:'bare'}
   }})
   await h.send()
   await Promise.all([h.a.cliGrant(), h.a.cliGrant()])
@@ -137,8 +139,9 @@ test('AC-064 逐步授权，防双击，重送沿用原号，成功后刷新且�
   await Promise.all([h.a.cliApply(), h.a.cliApply()])
   assert.match(h.panel.controls(),/cliApply/)
   await h.a.cliApply()
-  assert.deepEqual(h.calls.map(c => c[0]),['list','flush','ask','grant','flush','apply','flush','apply'])
-  assert.deepEqual(h.calls[5],h.calls[7])
+  assert.deepEqual(h.calls.map(c => c[0]),['list','flush','ask','grant','flush','apply','receipt','flush','apply'])
+  assert.deepEqual(h.calls[6][1],{request_id:h.calls[5][1].request_id})
+  assert.deepEqual(h.calls[5],h.calls[8])
   assert.notEqual(h.calls[5][1].request_id,h.calls[2][1].request_id)
   assert.equal(h.reloads,1)
   assert.equal(h.node.mesh,'M5')
@@ -252,9 +255,10 @@ test('AC-064 连续应用前保存失败暂停，断线后仅以原请求号恢�
   t.mock.timers.enable({apis:['setTimeout']})
   let n = 0
   const h = setup({apply:() => {
-    if (++n === 1) throw Error('断线')
-    return {recovered:true,revision:10}
-  }})
+    n++
+    throw Error('断线')
+  },receipt:()=>({status:'applied',receipt:{revision:10,message_id:h.calls[2][1].request_id,
+      before:6,after:8,node_id:'modal',case_id:'bare'}})})
   await h.send()
   await h.a.cliContinuous()
   h.V.session.flush = async () => false
@@ -266,8 +270,9 @@ test('AC-064 连续应用前保存失败暂停，断线后仅以原请求号恢�
   await h.a.cliApply()
   await h.a.cliApply()
   assert.equal(h.reloads,1)
-  assert.equal(n,2)
-  assert.deepEqual(h.calls.at(-1),h.calls.at(-2))
+  assert.equal(n,1)
+  assert.equal(h.calls.at(-1)[0],'receipt')
+  assert.equal(h.calls.at(-1)[1].request_id,h.calls.at(-2)[1].request_id)
 })
 
 test('AC-064 连续应用在等待结束后仅写入一次', async t => {
@@ -313,4 +318,54 @@ test('AC-063 原面板离线咨询和新会话保留，真实 CLI 需另选并�
   assert.doesNotMatch(pane.innerHTML,/cliGrant/)
   assert.doesNotMatch(JSON.stringify(h.s.convos),/private-token/)
   delete globalThis.document
+})
+
+test('AC-064 未知、错配或断线时仅允许查询，撤权后仍可只读核对，不自动刷新',async()=>{
+  let mode='offline'
+  const h=setup({apply:()=>{throw Error('未收到回执')},receipt:()=>{
+    if(mode==='offline') throw Error('服务暂不可用')
+    if(mode==='unknown') return {status:'unknown',receipt:null}
+    return {status:'applied',receipt:{revision:9,before:6,after:8,message_id:h.calls[2][1].request_id,
+      node_id:mode==='wrong'?'other':'modal',case_id:'bare'}}
+  }})
+  await h.send()
+  await h.a.cliGrant()
+  await h.a.cliApply()
+  for(mode of ['unknown','wrong']){
+    await Promise.all([h.a.cliReceipt(),h.a.cliReceipt()])
+    await h.a.cliApply()
+    assert.match(h.panel.controls(),/cliReceipt/)
+    assert.doesNotMatch(h.panel.controls(),/cliApply/)
+  }
+  h.a.cliRevoke()
+  await tick()
+  assert.doesNotMatch(h.panel.controls(),/cliRevoke|cliApply/)
+  mode='ok'
+  await h.a.cliReceipt()
+  assert.equal(h.reloads,0)
+  assert.equal(h.panel.controls(),'')
+  assert.equal(h.calls.filter(([k])=>k==='apply').length,1)
+  assert.equal(h.calls.filter(([k])=>k==='receipt').length,4)
+  assert.match(h.notices.at(-1),/保存点 9/)
+})
+
+test('AC-064 刷新仅保留原号和核对条件，跨工程不可见，无法由历史发起写入',async t=>{
+  const cache=new Map()
+  globalThis.sessionStorage={getItem:key=>cache.get(key),setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)}
+  t.after(()=>{delete globalThis.sessionStorage})
+  const h=setup({apply:()=>{throw Error('断线')},receipt:()=>({status:'unknown'})})
+  await h.send()
+  await h.a.cliGrant()
+  await h.a.cliApply()
+  assert.equal(cache.size,1)
+  assert.doesNotMatch([...cache.values()].join(''),/private-grant|private-token|mesh-proof|检查映射/)
+  const other=setup()
+  other.switchSystem()
+  assert.equal(other.panel.controls(),'')
+  const reload=setup()
+  assert.match(reload.panel.controls(),/cliReceipt/)
+  await reload.a.cliApply()
+  await reload.a.cliReceipt()
+  assert.deepEqual(reload.calls.map(([op])=>op),['receipt'])
+  assert.equal(cache.size,0)
 })

@@ -1,5 +1,7 @@
 // Flow · object references, display groups, typed links and execution previews.
 import {availableTrials,runTrials} from './trial-groups.js'
+import {placement} from './assembly-positions.js'
+import {inspectPosition} from './position-panel.js'
 import {previewBinding,commitBinding,undoBinding,flowInputIssue,groupMembers,groupPlan} from './flow-bindings.js'
 (function(){
 'use strict';
@@ -23,7 +25,7 @@ function ownerPart(n){
    seen.add(n.id);n=by(n.input||n.forAnalysis||n.parent)
  }
 }
-const design=n=>n?.type==='part'?W.vt?.current(n.id):undefined;
+const design=n=>n?.type==='part'&&!n[placement]?W.vt?.current(n.id):undefined;
 function blockPreview(mm,angled){
   const top='var(--ve-top)',wall='var(--ve-side)',edge='var(--ve-edge)',hole='var(--ve-hole)',deep='var(--ve-core)',rib='var(--ve-rib)'
   const pt=(x,y,z)=>[146+x*.89-y*.74,154+x*.322+y*.399-z]
@@ -111,7 +113,7 @@ function groupBox(c,expanded=false){
 // The tree follows object ownership. Visual groups and links never reparent an object.
 // Case rows are read-only references and are not additional jobs or Flow objects.
 function hierarchy(){
- const items=membersOfFlow(),map=new Map(items.map(n=>[n.id,n])),kids=new Map(),owner=new Map(),roots=[];
+ const items=W.flowItems(W.s),map=new Map(items.map(n=>[n.id,n])),kids=new Map(),owner=new Map(),roots=[];
  const many=k=>kids.get(k)||[];
  function attach(n,p){
    if(p&&map.has(p)&&p!==n.id){
@@ -135,9 +137,10 @@ function hierarchy(){
  const path=id=>{const ids=[];for(let k=owner.get(id);k;k=owner.get(k))ids.unshift(k);return ids};
  const mainPath=new Set([...path(W.s.selected),W.s.selected,'blockGroup','block','cap']);
  const init=[...kids.keys()].filter(k=>owner.has(k)&&!mainPath.has(k));
- return {map,kids,many,owner,roots,path,init};
+ return {items,map,kids,many,owner,roots,path,init};
 }
 function status(n){
+  if(n[placement])return n.status;
   if(n.type==='group')return '画布分组';
   if(n.type==='case')return n.historic?'历史记录':n.status;
   const j=live(n.id);
@@ -149,7 +152,8 @@ function status(n){
   return n.status||({doc:'工程资料',assembly:'当前配置',part:'已保存',analysis:'待配置',req:'待验证',plugin:'待运行'}[n.type]||'')
 }
 function mood(n){const t=status(n);return /未达标|失败|错误/.test(t)?'bad':/完成|达标|就绪|已采信/.test(t)?'ok':/待|更新|过期|失效/.test(t)?'warn':'blue'}
-function meta(n) {
+function meta(n,items) {
+  if(n[placement])return n.mass==null?'质量未登记':n.mass+' kg';
   if(n.type==='group')return n.sub.length+' 个分析';
   if(n.type==='case')return n.value||'尚无结果';
   if(n.type==='req'&&n.goal)return n.goal;
@@ -157,7 +161,7 @@ function meta(n) {
   if(n.id==='req1')return '≥ '+W.s.threshold+' Hz';
   if(n.type==='plugin')return n.solver||'工程工具';
   if(n.type==='doc')return '报告 · 文档';
-  if(n.type==='assembly'){const parts=membersOfFlow().filter(x=>x.parent===n.id&&x.type==='part').length,sets=membersOfFlow().filter(x=>x.parent===n.id&&x.type==='assembly').length;return [sets?sets+' 个机构':'',parts?parts+' 个零件':''].filter(Boolean).join(' · ')||'空装配'}
+  if(n.type==='assembly'){const parts=items.filter(x=>x.parent===n.id&&x.type==='part').length,sets=items.filter(x=>x.parent===n.id&&x.type==='assembly').length;return [sets?sets+' 个机构':'',parts?parts+' 个零件':''].filter(Boolean).join(' · ')||'空装配'}
   if(n.id==='block')return (W.s.cadDirty?'草稿 ':'')+(W.s.cadDirty?W.s.rib:design(n)?.rib??W.s.rib)+' mm';
   return n.mass?n.mass+' kg':membersOfFlow().filter(t=>t.type==='analysis'&&t.input===n.id).length+' 项分析';
 }
@@ -307,7 +311,9 @@ W.flow=(el,id)=>{
  }
  const tree=hierarchy(), get=k=>tree.map.get(k), kids=k=>tree.many(k), parent=k=>tree.owner.get(k);
  const isCase=n=>n?.type==='case', source=n=>isCase(n)?get(parent(n.id)):n;
- const chosen=()=>g.caseKey&&parent(g.caseKey)===s.selected?g.caseKey:s.selected;
+ const chosen=()=>W.selectedPosition(s,tree.map)?.id||(g.caseKey&&parent(g.caseKey)===s.selected?g.caseKey:s.selected);
+ const previousPicks=()=>new Set(g.pick.length?g.pick:!get(chosen())?.[placement]&&by(s.selected)?[s.selected]:[]);
+ const description=n=>meta(n,tree.items);
  const ui=flowViews.get(s)||{open:'',x:0,y:0,offset:0};
  flowViews.set(s,ui);
  const rail=$('.fl-vt-rail'),dock=$('.fl-vt-dock');
@@ -318,6 +324,11 @@ W.flow=(el,id)=>{
  }
  function planUI(){
    if(!W.vt)return;
+   const row=get(chosen());
+   if(row?.[placement]){
+    rail.innerHTML='<strong>'+esc(row.name)+'</strong><small>装配引用 · 采用 '+esc(row.rev)+' · 只读</small>'+btn('go','位置详情','eye','',row.id);
+    dock.replaceChildren();return
+   }
    const part=ownerPart(source(get(chosen()))),active=design(part),k=part?.id;
    const diff=membersOfFlow().filter(n=>{const v=design(n);return v&&v.key!==v.adopted});
    const open=g.m==='graph'&&active&&k===ui.open;
@@ -500,6 +511,7 @@ W.flow=(el,id)=>{
  }
  const historyTool=n=>n?.type==='part'?'cad':n?.type==='analysis'?'cae':'';
  function versionLink(n,value,cls=''){
+   if(n[placement])return btn('go',n.rev,'lock-keyhole','fl-version',n.id,'只读 · '+n.name+' · 采用 '+n.rev);
    const tool=historyTool(n),rev=value||'—';
    if(!tool)return '<em>'+esc(rev)+'</em>';
    const v=design(ownerPart(n));
@@ -525,10 +537,10 @@ W.flow=(el,id)=>{
    return '<div role="group" tabindex="0" aria-label="'+esc(n.name)+'" data-nd="'+esc(n.id)+'" class="fl-node '+(isPart?'fl-model ':'')+(!pic?'fl-slim ':'')+(picked?'fl-picked ':'')+(trail?'fl-neighbor ':'')+(n.id===connect?'fl-wiring':'')+'" style="'+posAttr(rect(n))+'">'+branchBtn(n)+
     '<div class="fl-name">'+caption(n)+(n.type==='analysis'?versionLink(n,n.rev,'fl-inputrev'):'')+btn('menu','','ellipsis','fl-itemmenu',n.id,'更多操作 · '+n.name)+'</div>'+
     (pic?'<div class="fl-picture">'+(n.id==='block'&&design(n)?.trial?W.flowPreview(n.id,design(n)):n.type==='analysis'&&(!n.value||design(ownerPart(n))?.trial)?icon('activity',28):'<img alt="" draggable="false" src="'+esc(W.img(pic))+'">')+'</div>':'')+
-    '<div class="fl-sub"><span>'+esc(meta(n))+'</span>'+(isPart?versionLink(n,n.id==='block'?s.rev:n.rev):'<span class="fl-'+mood(n)+'" data-stage="'+esc(n.id)+'">'+esc(status(n))+'</span>')+'</div>'+
+    '<div class="fl-sub"><span>'+esc(description(n))+'</span>'+(isPart?versionLink(n,n.id==='block'?s.rev:n.rev):'<span class="fl-'+mood(n)+'" data-stage="'+esc(n.id)+'">'+esc(status(n))+'</span>')+'</div>'+
     (count&&fold?'<button type="button" class="fl-count-tag" data-fl="branch" data-fi="'+esc(n.id)+'" title="'+esc(expandedLabel(n,true))+'">'+count+(n.type==='analysis'?' 工况':' 项')+'</button>':'')+
     (j?'<i class="fl-progress" data-progress="'+esc(n.id)+'" style="width:'+Math.min(100,Math.max(3,Number(j.progress)||0))+'%"></i>':'')+
-    '<button type="button" class="fl-port" data-port="'+esc(n.id)+'" title="新建或拖线至其他节点" aria-label="连接 '+esc(n.name)+'">'+icon('plus',13)+'</button></div>';
+    (n[placement]?'':'<button type="button" class="fl-port" data-port="'+esc(n.id)+'" title="新建或拖线至其他节点" aria-label="连接 '+esc(n.name)+'">'+icon('plus',13)+'</button>')+'</div>';
  }
  function bin(c){
    const ids=c.ids.filter(id=>by(id)?.type==='analysis'),busy=ids.filter(live).length,done=ids.filter(id=>by(id).value&&!live(id)).length;
@@ -559,6 +571,7 @@ W.flow=(el,id)=>{
    let lines='',labels='';
    const add=(e,i)=>{
      const a=get(e.a),b=get(e.b);if(!a||!b)return;
+     if(i>=0&&(a[placement]||b[placement]))return;
      if(anchorOf(a.id)===anchorOf(b.id))return;
      const [d,x,y]=path(boxOf(a),boxOf(b)),type=e.kind||'own';
      const name=a.name+' → '+b.name;
@@ -582,6 +595,7 @@ W.flow=(el,id)=>{
     edge?'<span>'+esc(by(edge.a)?.name+' → '+by(edge.b)?.name)+'</span>'+btn('edit','编辑','pencil')+btn('unlink','断开','unlink')+btn('cancel','','x','','','取消选择'):
     c?'<span>'+esc(c.name)+'</span>'+btn('grun','运行整组','play','',c.id)+btn('unfold','解组','ungroup','',c.id)+btn('cancel','','x','','','取消选择'):
     multi?'<span>已选择 '+g.pick.length+' 项</span>'+btn('group','打组','group')+(g.pick.length===2?btn('pair','连接','link-2'):'')+btn('cancel','','x','','','取消选择'):
+    selected?.[placement]?'<span>'+esc(selected.name)+' · 只读</span>'+btn('go','位置详情','panel-top','',selected.id):
     selected?'<span>'+esc(selected.name)+'</span>'+btn('detail','详情','panel-top','',source(selected).id)+(selected.type==='analysis'&&kids(selected.id).length?btn('branch','工况 '+kids(selected.id).filter(isCase).length,'layers-2','',selected.id,expandedLabel(selected,g.branchFold.includes(selected.id))):'')+btn('go','打开','arrow-up-right','',selected.id)+(['analysis','plugin','doc'].includes(selected.type)?btn('plan','运行到此','play','fl-action',selected.id):''):'';
    view.className='fl-view fl-plot'+(panning||space?' fl-pan':'');
    view.innerHTML='<div class="fl-world">'+renderGroups.map(bin).join('')+'<div class="fl-edges">'+wires()+'</div>'+allNodes().map(nodeView).join('')+'</div>'+
@@ -620,7 +634,7 @@ W.flow=(el,id)=>{
  const valueOf=(n,k)=>{
    switch(k){
      case 'type':return currentType(n);
-     case 'value':return meta(n);
+     case 'value':return description(n);
      case 'status':return status(n);
      case 'mass':{const m=design(n)?.mass??(n.id==='block'?s.cadVersions.at(-1)?.mass:n.mass);return m==null?'':m+' kg'}
      case 'src':{
@@ -664,7 +678,7 @@ W.flow=(el,id)=>{
      if(g.filter&&g.filter!==mood(n))return false;
      if(!q)return true;
      const v=design(n);
-     return W.flowSearch([n.name,n.kind,n.id,n.code,v?.key||n.rev,v?.name,currentType(n),n.solver,n.value,n.caseId,status(n),valueOf(n,'role'),meta(n)].join(' ')).includes(q)
+     return W.flowSearch([n.name,n.kind,n.id,n.code,v?.key||n.rev,v?.name,currentType(n),n.solver,n.value,n.caseId,status(n),valueOf(n,'role'),description(n)].join(' ')).includes(q)
    });
    const hit=new Set(match.map(n=>n.id)),allowed=new Set(hit),closed=new Set(g[foldField()]);
    matchedRows=hit;
@@ -750,6 +764,7 @@ W.flow=(el,id)=>{
    groupFocus='';
    const owner=source(n);if(!owner)return;
    g.caseKey=isCase(n)?n.id:'';
+   if(owner[placement])return W.select(owner[placement].part,owner.id)
    if(isCase(n))s.activeCase[owner.id]=n.caseId
    W.select(owner.id)
  }
@@ -826,7 +841,10 @@ W.flow=(el,id)=>{
    const push=(code,title,ic)=>items.push(btn(code,title,ic,'',c?.id||n?.id||''));
    if(c){const shut=g.m==='table'?g[foldField()].includes('grp_'+c.id):c.fold;
     push('fold',shut?'展开分组':'折叠分组',shut?'chevron-right':'chevron-down');push('rename','重命名','pencil');if(c.ids.some(x=>['analysis','plugin'].includes(by(x)?.type))){push('grun','运行组内任务','play');push('gretry','仅运行未完成项','refresh-cw');push('gsummary','查看组内结果','list-checks');push('jobs','管理运行任务','list-todo')}push('unfold','解组','ungroup')}
-   else if(n){
+   else if(n?.[placement]){
+     push('go','位置详情 · 只读','eye')
+     if(g.m==='table')push('find','在图上定位','locate')
+   }else if(n){
      if(!port){
        push('detail','查看详情','panel-top');
        if(!currentGroup(n.id)&&availableTrials(W,[n.id]).length>1)push('trialgroup','按工况打组','group');
@@ -915,6 +933,9 @@ W.flow=(el,id)=>{
  }
  function openRow(n){
    if(!n)return;
+   if(n[placement]){
+    clear();returnNode(n);return inspectPosition(W,n)
+   }
    selectRef(n);
    if(isCase(n))return W.open('cae',n.parent);
    return target(source(n).id)
@@ -953,7 +974,8 @@ W.flow=(el,id)=>{
  }
  function execute(code,k,e){
    if(preview&&!['keep','restore','fit','plus','minus','undo','cancel'].includes(code))return W.toast('先保留或还原整理预览');
-   const n=by(k||s.selected),c=g.groups.find(t=>t.id===k);
+   const n=get(k||chosen()),c=g.groups.find(t=>t.id===k);
+   if(n?.[placement]&&['add','an','oncanvas','link','group'].includes(code))return W.toast('此位置只读，请先选择设计节点。');
    const edge=s.edges[pickedEdge];$('.fl-menu')?.remove();
    if(g.m==='table'&&tableKeys.includes(code))return tableAction(code,k);
    if(code==='recover'&&g.preUpgrade){
@@ -963,7 +985,7 @@ W.flow=(el,id)=>{
      const obj=get(k);
      if(e.shiftKey||e.ctrlKey||e.metaKey){
        if(obj.historic)return W.toast('历史工况只能回看');
-       const ids=new Set(g.pick.length?g.pick:by(s.selected)?[s.selected]:[]);
+       const ids=previousPicks();
        const id=source(obj).id;
        if(ids.has(id)&&s.activeCase[id]===obj.caseId)ids.delete(id);else ids.add(id);
        clear();selectRef(obj);g.pick=[...ids];draw();W.save();return
@@ -1037,7 +1059,7 @@ W.flow=(el,id)=>{
    draw();W.save();
  }
  const wireSelect=(i,owner)=>{
-   if(i<0){W.toast('受保护的归属关系，请在对象详情中核对');if(owner)W.select(owner);draw();return}
+   if(i<0){W.toast('受保护的归属关系，请在对象详情中核对');if(owner)selectRef(get(owner));draw();return}
    clear();pickedEdge=i;draw()
  };
  const selectNode=(k,e)=>{
@@ -1049,10 +1071,15 @@ W.flow=(el,id)=>{
      return returnNode(item);
    }
    g.caseKey='';
-   if(connect){const a=connect;clear();draw();return link(a,k)}
+   if(connect){const a=connect;clear();draw();return item[placement]?W.toast('装配位置只读，不能连接。'):link(a,k)}
    const add=e.shiftKey||e.ctrlKey||e.metaKey;
+   if(item[placement]){
+    if(add)return W.toast('装配位置只读，不能加入分组。')
+    const t=Date.now(),twice=lastClick?.k===k&&t-lastClick.t<410;
+    lastClick=twice?null:{k,t};clear();return twice?openRow(item):returnNode(item)
+   }
    if(add){
-    const ids=new Set(g.pick.length?g.pick:by(s.selected)?[s.selected]:[]);
+    const ids=previousPicks();
     if(ids.has(k))ids.delete(k);else ids.add(k);
     clear();g.pick=[...ids];if(g.pick.length)W.select(g.pick.at(-1));draw();W.save();return
    }
@@ -1106,7 +1133,7 @@ W.flow=(el,id)=>{
   }
   const x=Math.round(dx/cam.k),y=Math.round(dy/cam.k);
   for(const id of d.ids){const p=d.before[id];if(p)g.pos[id]=xy(p.x+x,p.y+y)}
-  for(const item of el.querySelectorAll('[data-nd]')){const id=item.dataset.nd;if(d.ids.includes(id))item.style.cssText=posAttr(rect(by(id)))}
+  for(const item of el.querySelectorAll('[data-nd]')){const id=item.dataset.nd;if(d.ids.includes(id))item.style.cssText=posAttr(rect(get(id)))}
   for(const box of el.querySelectorAll('[data-box]'))box.style.cssText=posAttr(groupBox(renderGroups.find(c=>c.id===box.dataset.box)));
   $('.fl-edges').innerHTML=wires()
  }
@@ -1122,10 +1149,10 @@ W.flow=(el,id)=>{
       }
       else if(d.kind==='box')clear();
     }else if(d.kind==='box'&&d.box){
-      const old=e.shiftKey?g.pick:[];clear();g.pick=[...new Set([...old,...allNodes().filter(n=>!isCase(n)&&intersects(d.box,rect(n))).map(n=>n.id)])];if(g.pick.length)W.select(g.pick[0]);
+      const old=e.shiftKey?g.pick:[];clear();g.pick=[...new Set([...old,...allNodes().filter(n=>!isCase(n)&&!n[placement]&&intersects(d.box,rect(n))).map(n=>n.id)])];if(g.pick.length)W.select(g.pick[0]);
     }else if(d.kind==='line'){
       const over=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-nd]')?.dataset.nd;
-      draw();if(!over)return W.addNode(rootFor(d.key));return link(d.key,over);
+      draw();if(!over)return W.addNode(rootFor(d.key));if(get(over)?.[placement])return W.toast('装配位置只读，不能连接。');return link(d.key,over);
     }
     if(d.moved&&['group','node'].includes(d.kind))g.manual=[...new Set([...g.manual,...d.ids])];
     draw();W.save()
@@ -1134,7 +1161,7 @@ W.flow=(el,id)=>{
  view.addEventListener('pointermove',move);
  view.addEventListener('pointerup',finish);
  view.addEventListener('pointercancel',()=>{if(drag){g.pos=drag.before;drag=null;draw()}});
- view.addEventListener('dblclick',e=>{if(g.m==='graph'&&e.target===view&&!preview)W.addNode(rootFor(s.selected))});
+ view.addEventListener('dblclick',e=>{if(g.m==='graph'&&e.target===view&&!preview)execute('add')});
  view.addEventListener('wheel',e=>{if(g.m!=='graph'||e.target.closest('.fl-menu'))return;e.preventDefault();zoom(e.deltaY>0?.91:1.1,[e.clientX,e.clientY])},{passive:false});
  function key(e){
    if(!el.isConnected||e.defaultPrevented||e.target.closest('input,select,textarea,[contenteditable="true"]')||document.querySelector('dialog[open]'))return;
@@ -1148,8 +1175,8 @@ W.flow=(el,id)=>{
    if(k==='delete'||k==='backspace'){if(pickedEdge>=0){e.preventDefault();execute('unlink')}else if(pickGroup){e.preventDefault();execute('unfold',pickGroup)}return}
    if(k==='f')execute('fit');
    if(k==='n')execute('add');
-   if(k==='l'&&s.selected)execute('oncanvas',s.selected);
-   if(k==='enter'&&e.target.dataset.nd)target(e.target.dataset.nd)
+   if(k==='l'&&s.selected)execute('oncanvas',get(chosen())?.[placement]?chosen():s.selected);
+   if(k==='enter'&&e.target.dataset.nd)openRow(get(e.target.dataset.nd))
  }
  const stopSpace=()=>{space=false;if(!panning)view.classList.remove('fl-pan')};
  document.addEventListener('keydown',key);

@@ -37,7 +37,7 @@ _MODELS = "b9fc5bce6346d6a8ee3fe9883b260889907a5063eba0c301064898fba715a2c3"
 _ICON_SHA = "043f4d9fd0f4e27ee52dcd7254cf816d6b3f5fc33b0bdf6c452f60bca6733626"
 # 已知脱敏和路径拦截测试中的虚构输入。文件发生任何变化都必须重新复核。
 _FIXTURES = {
-    "assistant-panel.mjs": "bd391d2fbb6617c03a32d5d471546abaefb72c64fbd579244a4b359f0a0c9611",
+    "assistant-panel.mjs": "493d6f2be7aadd64c8d8e992ec659b5112bfec5356611d9607f9df41dc480ebe",
     "test_m0_probe.py": "9ae37fc5444324b705b894669094a6f4d0cbfb3fdf8c85b8ece2e55236d2db37",
     "test_acceptance_kit.py": "02168f5a8bd2fd3d3a431d58fbe5a6a4dbd25c90ba7e45972fccb6a392377f1f",
     "test_agent_runtime.py": "ebc2400d0ba930b1b58c4bf5bb4e6f6b6bf4c02ae0f455294df7317b02fdaa38",

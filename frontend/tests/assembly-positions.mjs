@@ -1,7 +1,8 @@
 // AC-021、022、023。真实 V/T 状态机，内存中的重复位置、版本和模拟写盘。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {positionPlan,positions} from '../src/v1/assembly-positions.js'
+import {positionPlan,positions,placement,checkPosition} from '../src/v1/assembly-positions.js'
+import {inspectPosition} from '../src/v1/position-panel.js'
 import {massLedger} from '../src/v1/mass-ledger.js'
 
 let tab
@@ -9,6 +10,7 @@ const V={node:id=>V.s.nodes.find(x=>x.id===id),active:()=>tab,sys:()=>'ice',uid:
   isExample:()=>true,save:()=>true,render(){},close(){},date:()=>new Date().toISOString(),toast(){}}
 globalThis.window={VE:V}
 await import('../src/v1/trials.js')
+await import('../src/v1/directory.js')
 const part=()=>V.node('block')
 const list=()=>positions(V,part())
 const mass=()=>massLedger(V,'engine')
@@ -94,6 +96,65 @@ test('旧版位置 01 无需重新登记，旧装配及整机证据保留',async
  assert.equal(list()[0].pose,null)
  assert.deepEqual(part().assemblyChanges[0].before,decision.before)
  await assert.rejects(adopt(decision),/换版/)
+})
+
+test('AC-012 独立位置只投影视图，表格、目录共用标识，设计切换不复制引用或分析',async()=>{
+ reset()
+ tab={k:'flow'}
+ const items=()=>V.flowItems(V.s)
+ const partRows=()=>items().filter(n=>n.type==='part')
+ const flatten=branch=>branch.flatMap(n=>[n,...flatten(n.sub)])
+ assert.deepEqual(partRows(),[part()])
+ await adopt(register())
+ const id=partRows()[1].id
+ await formal()
+ await adopt(plan('01'))
+ V.s.graph={positionKey:id}
+ V.s.selected='block'
+ const before=structuredClone(V.s)
+ const [source,reference]=partRows()
+ assert.deepEqual([source.id,source.rev,source.name],['block','V9','气缸体 · 位置 01'])
+ assert.deepEqual([reference.id,reference.rev,reference.mass,reference.name],[id,'V8',28.4,'气缸体 · 位置 02'])
+ assert.equal(reference[placement].part,'block')
+ assert.deepEqual(checkPosition(V,reference).ref,list()[1])
+ assert.equal(V.selectedPosition(V.s).id,id)
+ assert.equal(V.node(id),undefined)
+ assert.equal(V.flowNodes(V.s).length,V.s.nodes.length)
+ const tree=flatten(V.structure(V.s))
+ assert.deepEqual(tree.filter(n=>n.type==='part').map(n=>n.id),['block',id])
+ assert.deepEqual(tree.find(n=>n.id===id).sub,[])
+ assert.equal(tree.filter(n=>n.type==='vtDir').length,1)
+ assert.equal(flatten(V.structure(V.s,1)).some(n=>n.id===id),false)
+ assert.deepEqual(V.s,before)
+ V.s.selected='kit'
+ assert.equal(V.selectedPosition(V.s),undefined)
+ await V.vt.select('block','V8')
+ assert.deepEqual(partRows().map(n=>[n.id,n.rev]),[['block','V8'],[id,'V8']])
+ assert.deepEqual(list().map(p=>p.rev),['V9','V8'])
+ assert.equal(V.s.jobs.length,0)
+})
+
+test('AC-012 真实节点同名不被遮蔽，打开回看前核对原位置和快照，缺件不显示旧值',async()=>{
+ reset()
+ await adopt(register())
+ const original=V.flowItems(V.s).find(n=>n[placement])
+ V.s.nodes.push({id:original.id,type:'part',parent:'kit',name:'另一零件'})
+ const rows=V.flowItems(V.s),ref=rows.find(n=>n[placement])
+ assert.notEqual(ref.id,original.id)
+ assert.equal(rows.find(n=>n.id===original.id).name,'另一零件')
+ const button={},calls=[]
+ const view={...V,esc:String,modal:(title,html,mount)=>mount({querySelector:()=>button}),
+   vt:{...V.vt,inspectDesign:(...args)=>calls.push(args)}}
+ inspectPosition(view,ref)
+ button.onclick()
+ assert.deepEqual(calls,[['block',list()[1].snap]])
+ part().assemblyPositions[1].pose.translation[0]++
+ button.onclick()
+ assert.equal(calls.length,1)
+ part().assemblyPositions[1].snap='missing'
+ assert.throws(()=>checkPosition(V,ref),/记录/)
+ assert.equal(V.flowItems(V.s).some(n=>n[placement]),false)
+ assert.match(V.flowItems(V.s).find(n=>n.id==='block').name,/待复核/)
 })
 
 test('无定位、错误单位、变换或重复位置不得登记，损坏的快照不可计重',async()=>{

@@ -1,3 +1,6 @@
+import {positionRows,placement} from './assembly-positions.js'
+import {inspectPosition} from './position-panel.js'
+
 (function(){
 'use strict'
 const V=window.VE,{esc:E,button:B,ico:I}=V
@@ -16,6 +19,13 @@ function distinct(items){
  })
 }
 V.flowNodes=s=>distinct(s.nodes.filter(n=>!n.standalone))
+V.flowItems=s=>positionRows(V,V.flowNodes(s))
+V.selectedPosition=(s,map)=>{
+ const key=s.graph?.positionKey
+ if(!key||V.active()?.k!=='flow')return
+ const n=map?map.get(key):V.flowItems(s).find(row=>row.id===key)
+ if(n?.[placement]&&n[placement].part===s.selected)return n
+}
 V.flowCases=n=>distinct(n.cases?.length?n.cases:[{id:'default',name:'默认工况'}])
 V.flowSearch=text=>String(text).trim().toLowerCase().replace(/(v\d+)\s*[-· ]?\s*(t\d+)/g,'$1-$2')
 const version=key=>V.vt?.labels?.(key)||key
@@ -35,7 +45,7 @@ function designFolder(n,current){
      sub:all.filter(t=>t.trial&&t.base===base.base).map(option)}))}
 }
 function tree(s,cat){
-const real=V.flowNodes(s),existing=new Map(real.map(n=>[n.id,n])),children=new Map()
+const real=V.flowItems(s),existing=new Map(real.map(n=>[n.id,n])),children=new Map()
 const add=(parent,n)=>{if(!children.has(parent))children.set(parent,[]);children.get(parent).push(n)}
 for(const n of real){
 let parent=n.counterpart&&existing.has(n.counterpart)?n.counterpart:n.parent
@@ -55,6 +65,7 @@ const rest=peers.filter(n=>!ids.includes(n));rest.splice(idx,0,g);children.set(o
 }
 function collect(n,path=[]){
 if(path.includes(n.id))return
+if(n[placement])return cat?undefined:{...n,act:'position:'+n.id,sub:[]}
 let sub=(children.get(n.id)||[]).map(r=>collect(r,path.concat(n.id))).filter(Boolean)
 if(cat&&parts(n)&&!sub.length)return
 if(n.type==='analysis'){
@@ -90,13 +101,14 @@ function sidebar(el,focus){
 const s=V.s,cat=s.treeTab||0,st=cache.get(s)||{q:'',pos:[0,0,0,0]},k=cat?'dir'+cat:'fold'
 cache.set(s,st)
 let fold=s[k]??={},nodes=tree(s,cat)
+const selection=V.selectedPosition(s)?.id||s.selected
 const old=el.querySelector('.ve-tree')
 if(old)st.pos[+old.dataset.cat]=old.scrollTop
 const isSelectedCase=n=>n.type==='case'&&s.selected===n.parent&&s.activeCase?.[n.parent]===n.caseId&&s.graph?.caseKey
 function walk(branch,f,path=[]){for(let n of branch){f(n,path);if(n.sub.length)walk(n.sub,f,path.concat(n.id))}}
 walk(nodes,(n,path)=>{
 if(n.sub.length&&fold[n.id]==null)fold[n.id]=n.expanded?false:cat?n.type==='analysis'||n.type==='case':n.id!=='engine'&&n.id!=='blockGroup'&&n.id!=='shell'
-if(focus&&(n.id===s.selected||isSelectedCase(n)))for(let id of path)fold[id]=false
+if(focus&&(n.id===selection||isSelectedCase(n)))for(let id of path)fold[id]=false
 })
 el.innerHTML=B('projects',`<span class="ve-ellipsis">${E(s.nodes[0].name)}</span>${I('chevron-down',13)}`,'boxes','ve-project')+B('plugins','插件','puzzle',V.active().k==='plugins'?'ve-on':'')+`<div class="ve-sep"></div><div class="ve-line ve-cats">${labels.map(([n,i],j)=>B('cat:'+j,`<span>${['结构','仿真','需求','资料'][j]}</span>`,i,cat===j?'ve-on':'',`title="${n}" aria-label="${n}"`)).join('')}</div><div class="ve-section">${labels[cat][0]}<div class="ve-fill"></div>${makeBtn('dirall:open','全部展开','chevrons-up-down')}${makeBtn('dirall:fold','全部折叠','chevrons-down-up')}${makeBtn('searchdir','搜索目录','search')}${makeBtn(['add','new','req','docs'][cat],'新建或管理','plus')}</div><div class="ve-dfind" ${st.search?'':'hidden'}>${I('search',13)}<input placeholder="名称、编号或工况" value="${E(st.q)}" aria-label="搜索当前目录">${makeBtn('endfind','结束搜索','x')}</div><div class="ve-tree" role="tree" aria-label="${labels[cat][0]}" data-cat="${cat}"></div><div class="ve-sep"></div>`+B('compare','版本对比','columns-2')+B('versions','版本历史','history')+B('storage','本地存储','hard-drive')+'<div class="ve-sizer" role="separator" aria-label="调整工程目录宽度" title="拖动调整宽度，双击恢复"></div>'
 const out=el.querySelector('.ve-tree'),box=el.querySelector('input')
@@ -106,9 +118,9 @@ function row(n,depth=0){
 const has=!!n.sub.length,closed=!!fold[n.id],self=V.flowSearch([n.name,n.code,n.rev,n.kind,n.id,n.value,n.status].join(' ')).includes(query)
 let kids=has&&(query||!closed)?n.sub.map(c=>row(c,depth+1)).join(''):''
 if(query&&!self&&!kids)return ''
-let open=query?!!kids:!closed,selected=n.id===s.selected||isSelectedCase(n)
+let open=query?!!kids:!closed,selected=n.id===selection||isSelectedCase(n)
 let icon=n.ic||({case:'layers',run:'history',group:'folder'})[n.type]||V.typeIcon[n.type]
-const design=n.type==='part'&&cat<2?V.vt?.current(n.id):null
+const design=n.type==='part'&&!n[placement]&&cat<2?V.vt?.current(n.id):null
 const title=design?'切换设计 · '+n.name+' · 查看 '+design.label+' · 总成采用 '+design.adopted:''
 const chip=design?B('vtPick:'+n.id,E(design.label)+I('chevron-down',11),'','ve-vt-pick '+(design.key===design.adopted?'':'ve-diff'),`title="${E(title)}" aria-label="${E(title)}"`):''
 let label=n.name,rev=design?'':version(n.rev)||'',desc=[label,n.code,rev,n.status,n.value,qty(n),n.historic?'历史工况，只读':''].filter(Boolean).join(' · ')
@@ -140,6 +152,12 @@ endfind:()=>{st.search=false;st.q='';change()},
 fold:id=>{if(st.q)st.q='';fold[id]=!fold[id];change()},
 cat:i=>{s.treeTab=Number(i);st.q='';change()},
 detail:id=>V.detail(id),
+position:id=>{
+ const row=V.flowItems(s).find(n=>n.id===id&&n[placement])
+ if(s!==V.s||!row)return V.toast('装配位置已变化，请重新核对。')
+ if(selection===id||V.active().k!=='flow'||V.active().vtLook)return inspectPosition(V,row)
+ V.locate(id)
+},
 case:key=>{let [id,cid]=key.split(':');s.activeCase[id]=cid;V.select(id);if(V.active().k==='flow')V.locate?.(id,cid);V.open('cae',id)}
 })
 }
