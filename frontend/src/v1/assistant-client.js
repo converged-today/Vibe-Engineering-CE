@@ -8,7 +8,7 @@ export function assistantClient(view) {
   const identity = (workspace, project, selected) => JSON.stringify([workspace, JSON.stringify([project,selected])])
   const scope = () => identity(view.session?.workspace,view.session?.projectId,current())
   const available = () => view.session?.hasAssistant === true
-  async function request(op, data = {}) {
+  async function request(op, data = {}, beforeSend) {
     if (!available()) throw Error('当前服务未开放工程助手。')
     const selected = current(), session = view.session
     const {workspace,projectId} = session
@@ -42,6 +42,8 @@ export function assistantClient(view) {
     if (!project || !active(project)) {
       throw Error('工程已切换，未发送。')
     }
+    // 保存展示消息也可能等待另一份编辑。最后一次保存完成后再核对用户确认的外发范围。
+    if (beforeSend && !beforeSend()) throw Error('网格、选区或提问来源已变化，未发送。')
     const response = await fetch('/api/personal/agent/' + encodeURIComponent(op), {
       ...(op === 'apply' ? {signal:AbortSignal.timeout(15000)} : {}),
       method:'POST', headers:{'Content-Type':'application/json','X-VE-Workspace':workspace,

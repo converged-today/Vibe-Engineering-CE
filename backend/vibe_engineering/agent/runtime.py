@@ -295,20 +295,53 @@ class Runtime:
         ):
             raise AdapterError("咨询上下文无效。")
         context = dict(payload["context"])
-        if set(context) - {
-            "type",
-            "kind",
-            "rev",
-            "evidence",
-            "modes",
+        digests = {
             "mesh_digest",
-            "mapping",
-        }:
+            "step_mesh_id",
+            "step_mesh_digest",
+            "topology_digest",
+            "step_digest",
+            "external_mesh_digest",
+        }
+        if (
+            set(context)
+            - digests
+            - {
+                "type",
+                "kind",
+                "rev",
+                "evidence",
+                "modes",
+                "mapping",
+                "mapping_source",
+                "mapping_position",
+            }
+        ):
             raise AdapterError("咨询仅接受选中对象的摘要。")
         if (
-            "mesh_digest" in context
-            and not re.fullmatch("[0-9a-f]{64}", str(context["mesh_digest"]))
-        ) or ("mapping" in context and context["mapping"] != "映射有歧义，需人工复核"):
+            any(
+                not isinstance(context[k], str)
+                or not re.fullmatch("[0-9a-f]{64}", context[k])
+                for k in digests & context.keys()
+            )
+            or ("mapping" in context and context["mapping"] != "映射有歧义，需人工复核")
+            or (
+                "mapping_source" in context
+                and (
+                    "mapping" not in context
+                    or context["mapping_source"]
+                    not in ("选中对象", "当前工况", "几何来源")
+                )
+            )
+            or (
+                "mapping_position" in context
+                and (
+                    "mapping_source" not in context
+                    or not isinstance(context["mapping_position"], str)
+                    or not re.fullmatch(r"H[0-9]{2,4}", context["mapping_position"])
+                )
+            )
+        ):
             raise AdapterError("网格与映射摘要无效。")
         for key, value in context.items():
             if key == "modes" and type(value) is int and 1 <= value <= 24:

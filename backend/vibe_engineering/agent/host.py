@@ -73,9 +73,59 @@ class Context:
         selected = current.get("activeCase", {}).get(node_id) or (
             cases[0]["id"] if cases else "default"
         )
-        if selected != case_id:
+        if (
+            selected != case_id
+            or (cases and sum(c.get("id") == case_id for c in cases) != 1)
+            or (not cases and case_id != "default")
+        ):
             raise ValueError("工况已切换，请重新确认。")
         return node
+
+
+def _mapping(current: Data, node: Data, case_id: str) -> dict[str, str]:
+    """只读已保存的选区提示和内容地址，不推断任何候选已与原面匹配。"""
+    cases = node.get("cases") or []
+    case: Data = next((c for c in cases if c["id"] == case_id), {})
+    owner = case if cases and case is not cases[0] else node
+    source_id = node.get("input") or node.get("parent")
+    source: Data = next(
+        (
+            n
+            for n in current["nodes"]
+            if n["id"] == source_id and node.get("type") == "analysis"
+        ),
+        {},
+    )
+    result: dict[str, str] = {}
+    for role, item in (("当前工况", case), ("选中对象", node), ("几何来源", source)):
+        issue = item.get("mappingIssue")
+        if issue or item.get("status") == "待复核":
+            result.update(mapping="映射有歧义，需人工复核", mapping_source=role)
+            # 自由文本可能是路径、私有标记或提示指令。只附明确登记的孔位号。
+            if isinstance(issue, str) and re.fullmatch(r"H[0-9]{2,4}", issue):
+                result["mapping_position"] = issue
+            break
+    step = node.get("stepMesh") or source.get("stepMesh") or {}
+    versions = step.get("versions", [])
+    index = step.get("selected")
+    version = (
+        versions[index] if type(index) is int and 0 <= index < len(versions) else {}
+    )
+    mesh_id = version.get("mesh_id")
+    if isinstance(mesh_id, str) and re.fullmatch("[0-9a-f]{64}", mesh_id):
+        result["step_mesh_id"] = mesh_id
+    for key, ref in (
+        ("step_digest", step.get("source")),
+        ("step_mesh_digest", version.get("mesh")),
+        ("topology_digest", version.get("topology")),
+        ("external_mesh_digest", (owner.get("externalMesh") or {}).get("source")),
+    ):
+        if ref:
+            value = ref.get("blob_sha256")
+            if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
+                raise ValueError("网格引用摘要无效。")
+            result[key] = value
+    return result
 
 
 @dataclass(frozen=True)
@@ -355,17 +405,22 @@ class Host:
             if not isinstance(value, str) or len(value) > 100:
                 raise ValueError("选定对象的类型或修订无效。")
             summary[field] = value
-        summary["evidence"] = fingerprint(node)
-        case: Data = next((c for c in node.get("cases", []) if c["id"] == case_id), {})
-        if any(
-            item.get("mappingIssue") or item.get("status") == "待复核"
-            for item in (node, case)
-        ):
-            summary["mapping"] = "映射有歧义，需人工复核"
-        if node.get("kind") == "模态分析":
-            current = ctx.state["states"][ctx.system]
+        current = ctx.state["states"][ctx.system]
+        summary.update(_mapping(current, node, case_id))
+        cfg = {}
+        if node.get("type") == "analysis":
             key = current.get("cae", {}).get(node_id, {}).get("key")
             cfg = current.get("ceData", {}).get("configs", {}).get(key, {})
+            if cfg.get("mesh"):
+                # 同名重划不能沿用旧证据。只有唯一的已登记记录才能给出网格记录摘要。
+                meshes = [
+                    m
+                    for m in current["ceData"].get("meshes", [])
+                    if m.get("id") == cfg["mesh"]
+                ]
+                if len(meshes) == 1:
+                    summary["mesh_digest"] = fingerprint(meshes[0])
+        if node.get("kind") == "模态分析":
             count = next(
                 (
                     v.get("v", {}).get("modes")
@@ -376,9 +431,7 @@ class Host:
             )
             if type(count) is int:
                 summary["modes"] = str(count)
-            if cfg.get("mesh"):
-                summary["mesh_digest"] = fingerprint(cfg["mesh"])
-            summary["evidence"] = fingerprint([node, cfg])
+        summary["evidence"] = fingerprint([node, case_id, cfg, summary])
         payload = {
             "question": data["question"],
             "node_id": node_id,
@@ -395,6 +448,9 @@ class Host:
         }
         result: Data = {"text": answer["text"], "reference": reference}
         suggestion = answer.get("proposal")
+        if "mapping" in summary:
+            result["text"] += "\n待人工复核。助手不能确认映射或发起计算。"
+            return result
         if suggestion:
             if (suggestion["node_id"], suggestion["case_id"]) != (node_id, case_id):
                 raise ValueError("助手建议超出当前对象或工况。")
@@ -503,7 +559,9 @@ class Host:
         if op == "revoke":
             return {"revoked": True}
         self.registry.require(*plan.plugin)
-        ctx.target(plan.node, plan.case)
+        node = ctx.target(plan.node, plan.case)
+        if "mapping" in _mapping(ctx.state["states"][ctx.system], node, plan.case):
+            raise ValueError("选区映射待人工复核，旧建议已失效。")
         preview = plan.preview
         args = (ctx.state, ctx.system, plan.node, plan.case, preview["after"])
         if op == "grant":

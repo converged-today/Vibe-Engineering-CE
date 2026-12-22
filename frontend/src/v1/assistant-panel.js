@@ -12,18 +12,32 @@ function source(V, n) {
   const s = V.s, key = n.vtCaeKey || s.cae?.[n.id]?.key, cfg = s.ceData?.configs?.[key]
   const current = s.activeCase?.[n.id] || n.cases?.[0]?.id
   const c = n.cases?.find(row => row.id === current)
-  const step = n.stepMesh || V.node(n.input)?.stepMesh
+  const geometry = n.type === 'analysis' ? V.node(n.input || n.parent) : null
+  const step = n.stepMesh || geometry?.stepMesh
   const mesh = step?.versions?.[step.selected]
+  const owner = c && c !== n.cases[0] ? c : n
+  const issue = [['当前工况',c],['选中对象',n],['几何来源',geometry]].find(([,row])=>
+    row?.mappingIssue || row?.status === '待复核')
+  const position = issue?.[1].mappingIssue
   const control = cfg?.nodes?.find(row => row.id === 'control' && !row.disabled)?.v
-  const readOnly = row => row?.historic || row?.readOnly || row?.frozen || row?.mappingIssue || row?.status === '待复核'
+  const readOnly = row => row?.historic || row?.readOnly || row?.frozen
   return {
     node_id: n.id, name: n.name, type: n.type, kind: n.kind, revision: n.rev, snapshot: n.vtSnap,
     case_id: current || 'default', caseName: c?.name, solver: c?.solver || n.solver,
-    mesh: cfg?.mesh ?? mesh?.mesh_id ?? n.mesh, meshDigest: mesh?.mesh?.blob_sha256,
+    mappingSource:issue?.[0], mappingPosition:typeof position==='string'&&/^H[0-9]{2,4}$/.test(position)?position:undefined,
+    mesh: cfg?.mesh ?? mesh?.mesh_id ?? n.mesh, meshDigest: mesh?.mesh?.blob_sha256, meshId:mesh?.mesh_id,
+    topologyDigest:mesh?.topology?.blob_sha256, stepDigest:step?.source?.blob_sha256,
+    externalDigest:owner.externalMesh?.source?.blob_sha256,
     nodeMesh: n.mesh, caseMesh:c?.mesh, inputVersion: n.inputVersion, configVersion: cfg?.version, modes: control?.modes,
-    blocked: !!(readOnly(n) || readOnly(c) || cfg?.remesh || current && !c ||
+    blocked: !!(issue || readOnly(n) || readOnly(c) || cfg?.remesh || current && !c ||
       c && c !== n.cases[0] && !c.externalCase || control?.scope === '频率区间')
   }
+}
+
+// 同名重划也会使当前窗口的建议失效。原网格记录不进入消息或 CLI 请求。
+function meshRecord(V, origin) {
+  if (!origin?.mesh || !Array.isArray(V.s.ceData?.meshes)) return
+  return JSON.stringify(V.s.ceData.meshes.filter(m=>m.id===origin.mesh))
 }
 
 // 保存点恢复后，JSON 属性顺序可能不同。
@@ -38,19 +52,25 @@ function summary(x) {
     [x.name, x.node_id, x.type, x.kind].filter(Boolean).join(' · '),
     '修订 ' + (x.revision || '未附') + (x.snapshot ? ' · ' + x.snapshot : ''),
     '工况 ' + [x.case_id, x.caseName].filter(Boolean).join(' · '),
-    '网格 ' + (x.mesh || '未附') + (x.meshDigest ? ' · ' + x.meshDigest : ''),
+    '网格 ' + (x.mesh || x.nodeMesh || '未附'),
+    x.stepDigest && 'STEP SHA-256 ' + x.stepDigest,
+    x.meshId && '网格版本 ' + x.meshId,
+    x.meshDigest && '网格 SHA-256 ' + x.meshDigest,
+    x.topologyDigest && '面拓扑 SHA-256 ' + x.topologyDigest,
+    x.externalDigest && '外部网格 SHA-256 ' + x.externalDigest,
+    x.mappingSource && '映射待人工复核 · ' + x.mappingSource + (x.mappingPosition?' · '+x.mappingPosition:''),
     '配置摘要 ' + (config.join(' · ') || '未附')
-  ].join('\n')
+  ].filter(Boolean).join('\n')
 }
 
 export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () => true) {
   const {esc: E, button: B, modal: M, close: closeDialog, toast} = V
   const available = () => !!V.assist?.available()
-  const request = (op, body) => V.assist.request(op, body)
+  const request = (op, body, beforeSend) => V.assist.request(op, body, beforeSend)
   const context = () => ({session: V.session, scope: V.assist.scope(), messages: V.s.messages, state: V.s})
   const same = x => x && V.session === x.session && V.s === x.state && V.s.messages === x.messages && x.scope === V.assist?.scope()
   const selected = () => source(V, V.node(V.s.selected))
-  const matches = x => same(x) && sameOrigin(x.origin, selected())
+  const matches = x => same(x) && sameOrigin(x.origin, selected()) && meshRecord(V,x.origin)===x.meshRecord
   const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
   const local = () => visible() && !V.active()?.vtLook && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
   let service, pending, plan, checking
@@ -98,9 +118,9 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     if (!online() || !available() || !local()) return toast('CLI 不可用，请切换到工作区或离线规则。')
     const origin = selected()
     if (!origin) return toast('请先选择工程对象。')
-    const x = {...service, origin, question, request_id: crypto.randomUUID()}
+    const x = {...service, origin, question, request_id: crypto.randomUUID(), meshRecord:meshRecord(V,origin)}
     M('确认外发范围', note('CLI 服务 · ' + x.name + '（' + x.id + '）\n服务摘要 ' + x.digest + '\n问题\n' + question) +
-      '<p>选中对象的 ID、类型、修订、工况、网格与配置摘要</p>' + note(summary(origin)) +
+      '<p>选中对象的 ID、类型、修订、工况、映射提示、网格与配置摘要</p>' + note(summary(origin)) +
       '<p>仅本次只读咨询。不会附带工程记忆、历史会话、模型文件或日志。写入须单独授权。</p>' +
       '<div class="ve-act">' + B('close','取消','','btn') +
       '<button class="primary" id="cliConfirm">确认发送</button></div>', body => {
@@ -124,22 +144,38 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       if (!matches(x) || !local() || !available()) throw Error('来源已变化，未外发。')
       x.sent = true
       x.messages.push({user:true, text:question, ctx, origin, request_id})
-      V.s.chatDraft = ''
+      if (!V.s.chatDraft || V.s.chatDraft.trim() === question) V.s.chatDraft = ''
       save()
       const {text, reference, proposal} = await request('ask', {
         id, digest, request_id, question, node_id, case_id, confirmed:true
-      })
+      }, () => pending === x && !x.detached && local() && matches(x))
       if (pending !== x || !same(x)) return
       if (typeof text !== 'string' || !reference || reference.node_id != null && reference.node_id !== node_id ||
           reference.case_id != null && reference.case_id !== case_id ||
           reference.system_id != null && reference.system_id !== V.sys() ||
-          reference.rev != null && reference.rev !== (origin.revision ?? '')) {
+          reference.rev != null && reference.rev !== (origin.revision ?? '') ||
+          reference.mapping_source != null && reference.mapping_source !== origin.mappingSource ||
+          reference.mapping_position != null && reference.mapping_position !== origin.mappingPosition ||
+          reference.step_digest != null && reference.step_digest !== origin.stepDigest ||
+          reference.step_mesh_id != null && reference.step_mesh_id !== origin.meshId ||
+          reference.step_mesh_digest != null && reference.step_mesh_digest !== origin.meshDigest ||
+          reference.topology_digest != null && reference.topology_digest !== origin.topologyDigest ||
+          reference.external_mesh_digest != null && reference.external_mesh_digest !== origin.externalDigest) {
         throw Error('回答引用与提问来源不符，已忽略。')
       }
       const message = {ctx, text, origin, request_id, reference:display(reference), serviceId:id, serviceDigest:digest}
+      if (origin.mappingSource) {
+        message.reference = [
+          '系统 ' + (reference.system_id || '未附') + ' · 提问保存点 ' + (reference.revision || '未附'),
+          '输入证据 SHA-256 ' + (reference.evidence || '未附'),
+          reference.mesh_digest && '工作台网格记录 SHA-256 ' + reference.mesh_digest
+        ].filter(Boolean).join('\n')
+        message.text += '\n映射依据 · ' + origin.mappingSource + (origin.mappingPosition?' · '+origin.mappingPosition:'') +
+          ' · ' + node_id + ' · ' + case_id + '。请逐项核对原网格与目标网格的选面、单元侧、节点集及自由度。计算须另行确认。'
+      }
       if (proposal) {
         const {token, before, after, evidence} = proposal
-        const valid = matches(x) && online() && local() && !x.detached && !origin.blocked &&
+        const valid = matches(x) && online() && local() && !x.detached && !origin.blocked && !reference.mapping &&
           origin.type === 'analysis' && origin.kind === '模态分析' && proposal.node_id === node_id &&
           proposal.case_id === case_id && token && Number.isSafeInteger(before) && before > 0 &&
           Number.isSafeInteger(after) && after > 0 && after <= 24 && after !== before && display(evidence) &&
@@ -321,7 +357,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
         (!checking ? B('cliReceipt','查询原回执','search','ve-q') : '') +
         (plan?.grant ? B('cliRevoke','撤回授权 · 不影响作业','x','ve-q') : '')
     }
-    if (!plan || !same(plan)) return ''
+    if (!plan || !same(plan)) return online() && local() && selected()?.mappingSource ?
+      B('cliMapping','解释映射歧义','search','ve-q') : ''
     const {phase, timer, command, origin, before, after} = plan
     if (!matches(plan) && phase !== 'applying') {
       void deauthorize()
@@ -405,6 +442,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   }
 
   Object.assign(V.actions, {
+    cliMapping: () => preview('请引用当前选区和网格证据解释映射歧义，列出需人工复核的项目。'),
     cliServices: services, cliReference: reference, cliCancel: cancel,
     cliGrant: () => authorize(false), cliContinuous: () => authorize(true),
     cliReceipt: lookup, cliApply: () => apply(plan), cliRevoke: () => { void deauthorize(); render() },
