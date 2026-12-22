@@ -1,7 +1,7 @@
 // 跨刷新只留原请求的核对字段，不能凭查询记录重建授权、重新派发或切换对象。
 export function pendingReceipts(view) {
   const fallback = new Map()
-  const key = () => 've.pending-assistant.' + JSON.stringify([view.session.workspace, view.assist.scope()])
+  const key = () => 've.pending-assistant.' + view.assist.scope()
   function read() {
     if (!view.assist?.available() || !view.session.hasAssistantReceipts) return
     const id = key()

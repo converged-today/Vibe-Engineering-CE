@@ -196,6 +196,7 @@ class Host:
         self.sessions = SessionService(workspace)
         self.lock = threading.RLock()
         self.tested: set[Plugin] = set()
+        self.probing: dict[Plugin, object] = {}
         self.plans: dict[str, Plan] = {}
         self.grants: dict[str, Plan] = {}
         self.pending: dict[str, Plugin] = {}
@@ -214,7 +215,7 @@ class Host:
 
     def _invalidate(self, plugin: Plugin) -> None:
         self.tested.discard(plugin)
-        self.journal.select(*plugin)
+        self.probing.pop(plugin, None)
         for store in (self.plans, self.grants):
             for token, plan in list(store.items()):
                 if plan.plugin == plugin:
@@ -223,6 +224,7 @@ class Host:
             if ref == plugin:
                 del self.pending[request]
                 self.runtime.cancel(request)
+        self.journal.select(*plugin)
 
     def _method(self, plugin: Plugin, manifest: Data) -> str:
         return self.registry.read_file(
@@ -295,10 +297,19 @@ class Host:
                 )
                 if not item:
                     raise ValueError("未找到此版本。")
-            result = self._probe(plugin, item["manifest"])
-            with self.lock:
-                self.tested.add(plugin)
-            return result
+                check = object()
+                self.probing[plugin] = check
+            try:
+                result = self._probe(plugin, item["manifest"])
+                with self.lock:
+                    if self.probing.get(plugin) is not check:
+                        raise ValueError("插件已停用、卸载或重新测试，本次结果已失效。")
+                    self.tested.add(plugin)
+                return result
+            finally:
+                with self.lock:
+                    if self.probing.get(plugin) is check:
+                        del self.probing[plugin]
         with self.lock:
             if op == "enable":
                 if plugin not in self.tested:
@@ -317,6 +328,9 @@ class Host:
                     raise ValueError("仍有调用使用该版本。")
                 result = self.registry.uninstall(name, digest)
                 self.tested = {p for p in self.tested if p[1:] != plugin[1:]}
+                for candidate in list(self.probing):
+                    if candidate[1:] == plugin[1:]:
+                        del self.probing[candidate]
                 return result
             manifest = self.registry.require(*plugin)
             if op == "disable":

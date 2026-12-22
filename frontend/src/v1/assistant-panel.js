@@ -47,8 +47,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   const {esc: E, button: B, modal: M, close: closeDialog, toast} = V
   const available = () => !!V.assist?.available()
   const request = (op, body) => V.assist.request(op, body)
-  const context = () => ({scope: V.assist.scope(), messages: V.s.messages, state: V.s})
-  const same = x => x && V.s === x.state && V.s.messages === x.messages && x.scope === V.assist?.scope()
+  const context = () => ({session: V.session, scope: V.assist.scope(), messages: V.s.messages, state: V.s})
+  const same = x => x && V.session === x.session && V.s === x.state && V.s.messages === x.messages && x.scope === V.assist?.scope()
   const selected = () => source(V, V.node(V.s.selected))
   const matches = x => same(x) && sameOrigin(x.origin, selected())
   const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
@@ -200,7 +200,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   // 切焦点时先在本地封住后续步骤。即使 grant 的回执晚到，也不再执行 apply。
   async function release(x) {
-    if (!x?.grant || V.assist?.scope() !== x.scope) return
+    if (!x?.grant || V.session !== x.session || V.assist?.scope() !== x.scope) return
     try { await request('revoke', {grant:x.grant}) }
     catch { if (same(x)) toast('本地授权已清除，服务撤回回执待核对。作业不受影响。') }
   }
@@ -266,12 +266,12 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     const row = receipts.read()
     if (!row || checking || plan?.phase === 'applying') return
     const x = plan?.command === row.command ? plan : null
-    const scope = V.assist.scope()
+    const scope = V.assist.scope(), session = V.session
     checking = row.command
     render()
     try {
       const result = await request('receipt',{request_id:row.command})
-      if (scope !== V.assist.scope() || receipts.read()?.command !== row.command) return
+      if (session !== V.session || scope !== V.assist.scope() || receipts.read()?.command !== row.command) return
       const active = x && x === plan && matches(x) && local() ? x : null
       if (result.status === 'applied') return complete(active,row,result.receipt)
       if (result.status === 'not_found') {
@@ -280,7 +280,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
         else toast('原请求未登记，未重送。')
       } else toast('原请求待核对，未重送。')
     } catch (error) {
-      if (scope === V.assist.scope()) toast(error.message + ' 原请求待核对，未重送。')
+      if (session === V.session && scope === V.assist.scope()) toast(error.message + ' 原请求待核对，未重送。')
     } finally {
       checking = undefined
       render()

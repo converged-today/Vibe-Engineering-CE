@@ -55,11 +55,11 @@ const samePlugin=(item,ref)=>item?.id===ref.id&&item.digest===ref.digest
 const labels={probe:'测试连接',enable:'连接到项目',disable:'断开连接',default:'设为默认',uninstall:'卸载插件'}
 
 export function pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo:info,pgHint:hint,pgDialog,dependencies,update}) {
-  const {assist,esc}=V,state=V.s,frame=el.querySelector('.pg-frame')
+  const {assist,esc,session}=V,workspace=session?.workspace,state=V.s,frame=el.querySelector('.pg-frame')
   const db=V.db(),system=db.index,project=db.systems.find(row=>row[0]===system)?.[1]
   const owner=db.catalog.find(row=>row[0]===project)?.[1]||project
   let scope=assist.scope()
-  const visible=()=>frame.isConnected&&V.s===state&&V.assist===assist&&assist.available()&&V.db().index===system&&
+  const visible=()=>frame.isConnected&&V.s===state&&V.assist===assist&&V.session===session&&session?.workspace===workspace&&assist.available()&&V.db().index===system&&
     V.db().systems.some(row=>row[0]===system&&row[1]===project)
   const active=()=>visible()&&assist.scope()===scope
   const json=v=>'<pre class="ve-codebox" style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(JSON.stringify(v,null,2))+'</pre>'
