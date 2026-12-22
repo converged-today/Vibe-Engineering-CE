@@ -3542,6 +3542,7 @@ VE.cae=(el,id,snapshot=false)=>{
 
 
  function reference(op){
+  if(handbook27===null)return VE.modal('V2.7 参考资料','<p>此构建未附参数手册、案例实查与独立八孔练习。可返回原分析继续配置。</p>')
   const mode=({lab:'lab',cases:'cases',manual:'book'})[op]||'book'
   const subject=kind==='fatigue'||kind==='buckling'?'static':kind
   VE.modal('V2.7 参考资料 · 独立查阅','<div class="ce-reference"><div class="ce-row">'+tap('back','返回原分析','arrow-left','btn')+'<small>只读资料与本地八孔练习不改工程。参考目录中的其他物理场未开放计算。</small></div><iframe allow="focus-without-user-activation *" sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox" title="参数手册、案例实查和独立八孔练习"></iframe></div>',dlg=>{

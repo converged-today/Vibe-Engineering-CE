@@ -6,16 +6,21 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sample_inputs import sample_file
 from vibe_engineering.api.models import model_router
 from vibe_engineering.solver.model_input import InvalidModel, parse_model
 from vibe_engineering.solver.model_jobs import FrozenModel
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples/personal-v1"
-MODAL = (EXAMPLES / "cantilever.inp").read_text(encoding="utf-8")
-STATIC = (EXAMPLES / "axial.inp").read_text(encoding="utf-8")
+MODAL = EXAMPLES / "cantilever.inp"
+STATIC = EXAMPLES / "axial.inp"
 ELASTIC = "*ELASTIC\n70000000000,0.33\n"
 DENSITY = "*DENSITY\n2700\n"
 SPARE = "*MATERIAL,NAME=Unused\n"
+
+
+def _text(path: Path) -> str:
+    return sample_file(path).read_text(encoding="utf-8")
 
 
 def _append(content: str, extra: str) -> str:
@@ -23,7 +28,7 @@ def _append(content: str, extra: str) -> str:
 
 
 @pytest.mark.parametrize(
-    ("source", "baseline", "with_spare"),
+    ("path", "baseline", "with_spare"),
     [
         (
             MODAL,
@@ -38,9 +43,10 @@ def _append(content: str, extra: str) -> str:
     ],
 )
 def test_existing_inputs_keep_solver_bytes(
-    source: str, baseline: str, with_spare: str
+    path: Path, baseline: str, with_spare: str
 ) -> None:
     # B9 两个原件及附加完整未指派材料的旧求解文件摘要。
+    source = _text(path)
     original = parse_model(source)
     assert original.ignored_materials == ()
     assert sha256(original.normalized).hexdigest() == baseline
@@ -53,14 +59,14 @@ def test_existing_inputs_keep_solver_bytes(
 def test_incomplete_unused_material_is_reported_without_being_assigned(
     properties: str,
 ) -> None:
-    original = parse_model(MODAL)
-    deck = parse_model(_append(MODAL, SPARE + properties))
+    original = parse_model(_text(MODAL))
+    deck = parse_model(_append(_text(MODAL), SPARE + properties))
     assert deck.ignored_materials == ("UNUSED",)
     assert deck.normalized == original.normalized
 
 
 def test_skipping_material_does_not_renumber_or_change_assignments() -> None:
-    content = MODAL.replace(
+    content = _text(MODAL).replace(
         "*MATERIAL,NAME=STEEL", SPARE + ELASTIC + "*MATERIAL,NAME=STEEL"
     )
     deck = parse_model(_append(content, "*MATERIAL,NAME=Last\n"))
@@ -73,7 +79,7 @@ def test_skipping_material_does_not_renumber_or_change_assignments() -> None:
 
 
 def test_assigned_second_material_needs_its_own_density() -> None:
-    two = MODAL.replace(
+    two = _text(MODAL).replace(
         "\n2,2,9,10,3,6,11,12,7",
         "\n*ELEMENT,TYPE=C3D8,ELSET=TIP\n2,2,9,10,3,6,11,12,7",
     )
@@ -86,7 +92,7 @@ def test_assigned_second_material_needs_its_own_density() -> None:
 
 
 def test_static_keeps_elastic_requirement_but_not_modal_density() -> None:
-    content = STATIC.replace("*DENSITY\n7850\n", "")
+    content = _text(STATIC).replace("*DENSITY\n7850\n", "")
     deck = parse_model(_append(content, SPARE))
     assert deck.ignored_materials == ("UNUSED",)
     assert b"*DENSITY" not in deck.normalized
@@ -100,7 +106,7 @@ def test_static_keeps_elastic_requirement_but_not_modal_density() -> None:
 )
 def test_unused_material_still_checks_explicit_cards(invalid: str) -> None:
     with pytest.raises(InvalidModel):
-        parse_model(_append(MODAL, SPARE + invalid))
+        parse_model(_append(_text(MODAL), SPARE + invalid))
 
 
 def test_missing_density_never_freezes_and_warning_is_review_only(
@@ -110,15 +116,15 @@ def test_missing_density_never_freezes_and_warning_is_review_only(
     app.include_router(model_router(tmp_path, tmp_path / "ccx.exe"))
     path = "/api/personal/models"
     with TestClient(app) as client:
-        missing = MODAL.replace("*DENSITY\n7850\n", "")
+        missing = _text(MODAL).replace("*DENSITY\n7850\n", "")
         invalid = client.post(path, json={"name": "beam.inp", "content": missing})
         assert invalid.status_code == 422
         assert "STEEL 缺少模态密度" in invalid.json()["detail"]
         assert not (tmp_path / "model-jobs").exists()
-        base = client.post(path, json={"name": "beam.inp", "content": MODAL})
+        base = client.post(path, json={"name": "beam.inp", "content": _text(MODAL)})
         assert base.status_code == 200
         assert "ignored_materials" not in base.json()
-        spare = _append(MODAL, SPARE + ELASTIC)
+        spare = _append(_text(MODAL), SPARE + ELASTIC)
         result = client.post(path, json={"name": "copy.inp", "content": spare})
         assert result.status_code == 200
         review = result.json()

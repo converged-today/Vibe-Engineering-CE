@@ -3,10 +3,11 @@
 import importlib.util
 import json
 import sys
+from base64 import b64encode
 from email.message import Message
 from hashlib import sha256
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
@@ -39,7 +40,21 @@ def files(monkeypatch: pytest.MonkeyPatch) -> Files:
     sample = b"synthetic"
     catalog = f"{_SAMPLE}:{sha256(sample).hexdigest()}\n".encode()
     monkeypatch.setattr(audit, "_MODELS", sha256(catalog).hexdigest())
+    origins = json.dumps(
+        {
+            "samples": [
+                {
+                    "file": _SAMPLE,
+                    "sha256": sha256(sample).hexdigest(),
+                    "redistribution": None,
+                }
+            ],
+            "assets": [],
+        }
+    ).encode()
+    monkeypatch.setattr(audit, "_REGISTER_SHA", sha256(origins).hexdigest())
     bodies = {
+        audit.REGISTER: origins,
         "LICENSE": b"GNU AFFERO GENERAL PUBLIC LICENSE",
         "README.md": b"documentation",
         "frontend/public/Lucide-LICENSE.txt": b"ISC License",
@@ -303,3 +318,198 @@ def test_build_backend_pinned_in_release_group(files: Files) -> None:
     assert report["dependencies_by_source"]["uv.lock"] == 2
     files["uv.lock"] = (mode, body + builder.replace(b'"2"', b'"3"'))
     assert not audit.audit(files)["ok"]
+
+
+@pytest.fixture
+def source(monkeypatch: pytest.MonkeyPatch, files: Files) -> ModuleType:
+    """仅用合成 STEP、手册、图、图标、许可与 Git，不读取仓库中的受限原件。"""
+    monkeypatch.setitem(sys.modules, "release_audit", audit)
+    spec = importlib.util.spec_from_file_location(
+        "export_source", _script.with_name("export_source.py")
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def add(key: str, raw: bytes) -> None:
+        files[key] = ("100644", raw)
+
+    lock = files["uv.lock"][1]
+    add("uv.lock", lock + lock.replace(b"dependency", b"builder").replace(b"1.0", b"2"))
+    monkeypatch.setattr(audit, "_installed", lambda *_: {"license": "MIT"})
+    add(audit._ICON, b"test mock site icon")
+    monkeypatch.setattr(audit, "_ICON_SHA", sha256(files[audit._ICON][1]).hexdigest())
+    png = b"test mock PNG source"
+    add(
+        audit.PREVIEWS,
+        b'window.VE_ASSETS={"box":"data:image/png;base64,' + b64encode(png) + b'"};',
+    )
+    book = b"<html>example handbook</html>\n<!--\nthree.js authors Lucide Icons Cole Bemis\n-->"
+    add(
+        audit.CAE,
+        b'const before=1\nconst handbook27="' + b64encode(book) + b'"\nconst after=2\n',
+    )
+    origin = "a" * 40
+    sample_files = [_SAMPLE, audit._ICON, audit.PREVIEWS, audit.CAE]
+
+    def record(key: str) -> dict[str, object]:
+        body = book if key == audit.CAE else files[key][1]
+        row: dict[str, object] = {
+            "file": key,
+            "sha256": sha256(body).hexdigest(),
+            "redistribution": None,
+            "first_commit": origin,
+            "git_author": "A",
+        }
+        if key == audit.PREVIEWS:
+            row["images"] = [{"name": "box", "sha256": sha256(png).hexdigest()}]
+        return row
+
+    registry = json.dumps(
+        {"samples": [record(_SAMPLE)], "assets": [record(k) for k in sample_files[1:]]}
+    ).encode()
+    add(audit.REGISTER, registry)
+    monkeypatch.setattr(audit, "_REGISTER_SHA", sha256(registry).hexdigest())
+    original = files.copy()
+
+    def git(*args: str) -> bytes:
+        if args[0] == "log":
+            return ("@" + origin + " A\n" + "\n".join(sample_files)).encode()
+        assert args[:2] == ("cat-file", "blob")
+        return original[args[2].removeprefix(origin + ":")][1]
+
+    monkeypatch.setattr(audit, "_git", git)
+    return module
+
+
+def test_clean_export_is_reproducible_and_retains_notices(
+    files: Files, source: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    original = files.copy()
+    raw = source.build(files)
+    assert raw == source.build(dict(reversed(files.items())))
+    result = source.verify(raw, sha256(raw).hexdigest())
+    assert result["removed_samples"] == 1 and result["dependencies"] == 3
+    public = source._read(raw)
+    assert _SAMPLE not in public and audit._ICON not in public
+    assert public[audit.PREVIEWS][1] == source.EMPTY
+    assert (
+        public[audit.CAE][1]
+        == b"const before=1\nconst handbook27=null\nconst after=2\n"
+    )
+    assert b"three.js authors" in public[source.NOTICE][1]
+    assert files == original
+    assert audit.audit(files, history=True, installed=True)["review"] == source.PENDING
+    target = tmp_path / "中文 目录.zip"
+    monkeypatch.setattr(audit, "index", lambda: files)
+    monkeypatch.setattr(sys, "argv", ["export", "build", str(target)])
+    assert source.main() == 0 and target.read_bytes() == raw
+    assert source.main() == 2 and target.read_bytes() == raw
+    monkeypatch.setattr(
+        sys, "argv", ["export", "verify", str(target), "--sha256", result["sha256"]]
+    )
+    assert source.main() == 0
+
+
+@pytest.mark.parametrize(
+    "fault", ["self-issued", "book", "history", "copy", "encoded", "license", "leak"]
+)
+def test_export_rejects_missing_provenance_duplicates_and_unrelated_blockers(
+    files: Files, source: ModuleType, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    if fault == "self-issued":
+        files[audit.REGISTER] = (
+            "100644",
+            files[audit.REGISTER][1].replace(b"null", b'"MIT"'),
+        )
+    if fault == "book":
+        files[audit.CAE] = (
+            "100644",
+            files[audit.CAE][1].replace(b"handbook27", b"handbook"),
+        )
+    if fault == "history":
+        monkeypatch.setattr(audit, "_git", lambda *_: b"")
+    if fault == "copy":
+        files["docs/copied.md"] = ("100644", b"copy " + files[_SAMPLE][1])
+    if fault == "encoded":
+        files["frontend/src/demo.js"] = ("100644", b64encode(files[_SAMPLE][1]))
+    if fault == "license":
+        monkeypatch.setattr(audit, "_installed", lambda *_: {})
+    if fault == "leak":
+        files["scripts/local.py"] = ("100644", b"/ho" + b"me/private-marker")
+    with pytest.raises(ValueError):
+        source.build(files)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "sha",
+        "sample",
+        "traversal",
+        "case",
+        "link",
+        "notice",
+        "license",
+        "zip",
+        "handbook",
+    ],
+)
+def test_clean_archive_verification_is_independent(
+    files: Files, source: ModuleType, fault: str
+) -> None:
+    raw = source.build(files)
+    body = source._read(raw)
+    if fault == "sample":
+        body[_SAMPLE] = files[_SAMPLE]
+    if fault == "traversal":
+        body["../README.md"] = body["README.md"]
+    if fault == "case":
+        body["scripts/Name.py"] = body["scripts/name.py"] = ("100644", b"ok")
+    if fault == "link":
+        body["README.md"] = ("120000", b"target")
+    if fault == "notice":
+        body[source.NOTICE] = ("100644", b"unknown")
+    if fault == "license":
+        report = json.loads(body[source.MANIFEST][1])
+        report["dependencies"][0]["license"] = ""
+        body[source.MANIFEST] = ("100644", json.dumps(report).encode())
+    if fault == "handbook":
+        body[audit.CAE] = files[audit.CAE]
+    raw = source._zip(body) + (b"extra" if fault == "zip" else b"")
+    with pytest.raises(ValueError):
+        source.verify(raw, "0" * 64 if fault == "sha" else sha256(raw).hexdigest())
+
+
+def test_skip_only_a_registered_omission_in_a_source_only_tree(
+    files: Files,
+    source: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import sample_inputs
+
+    clean = source._read(source.build(files))
+    monkeypatch.setattr(sample_inputs, "ROOT", tmp_path)
+    monkeypatch.setattr(sample_inputs, "REGISTER_SHA", audit._REGISTER_SHA)
+    required = tmp_path / _SAMPLE
+    public = tmp_path / source.MANIFEST
+    registry = tmp_path / audit.REGISTER
+    registry.parent.mkdir()
+    registry.write_bytes(clean[audit.REGISTER][1])
+    with pytest.raises(FileNotFoundError):
+        sample_inputs.sample_file(required).read_bytes()
+    public.write_bytes(clean[source.MANIFEST][1])
+    with pytest.raises(pytest.skip.Exception, match="example.step"):
+        sample_inputs.sample_file(required)
+    with pytest.raises(FileNotFoundError):
+        sample_inputs.sample_file(required.with_name("wrong.step")).read_bytes()
+    manifest = json.loads(public.read_bytes())
+    manifest["omitted_from"][_SAMPLE] = "0" * 64
+    public.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="剔除清单"):
+        sample_inputs.sample_file(required)
+    public.write_bytes(clean[source.MANIFEST][1])
+    (tmp_path / ".git").mkdir()
+    with pytest.raises(FileNotFoundError):
+        sample_inputs.sample_file(required).read_bytes()

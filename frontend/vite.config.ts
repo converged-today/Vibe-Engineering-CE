@@ -60,6 +60,7 @@ function workbenchAssets(): Plugin {
         return "window.VE_ASSETS=" + JSON.stringify(images) + ";";
       }
       if (id.endsWith("/src/v1/cae.js")) {
+        if (/^const handbook27=null$/m.test(code)) return;
         const match = code.match(/const handbook27="([a-zA-Z0-9+/=]+)"/);
         if (!match) throw Error("无法识别内置 CAE 手册。");
         const source = unpack(match[1]);

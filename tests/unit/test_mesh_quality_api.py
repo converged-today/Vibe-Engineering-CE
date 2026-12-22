@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sample_inputs import sample_file
 from vibe_engineering.api import step_mesh as mesh_api
 from vibe_engineering.api.app import create_app
 from vibe_engineering.solver import mesh_quality, step_mesh
@@ -18,9 +19,7 @@ from vibe_engineering.solver.model_input import MAX_INPUT
 from vibe_engineering.workspace.portable import BlobStore
 
 BASE = "/api/personal/step-mesh"
-SOURCE = (
-    Path(__file__).resolve().parents[2] / "examples/personal-v1/statics-twins.step"
-).read_bytes()
+SOURCE = Path(__file__).resolve().parents[2] / "examples/personal-v1/statics-twins.step"
 
 
 @pytest.fixture
@@ -111,7 +110,8 @@ def _case(order: int = 1, profile: str | None = None) -> _Case:
             )
     mesh = ("\n".join(lines + cells) + "\n").encode()
     topo = json.dumps({"schema": 1, "mesh_sha256": _sha(mesh), "faces": faces}).encode()
-    files = {"input.step": SOURCE, "mesh.inp": mesh, "topology.json": topo}
+    source = sample_file(SOURCE).read_bytes()
+    files = {"input.step": source, "mesh.inp": mesh, "topology.json": topo}
     fields: dict[str, Any] = {
         "nodes": width * 2,
         "elements": 2,
@@ -119,11 +119,11 @@ def _case(order: int = 1, profile: str | None = None) -> _Case:
         "element_type": kind,
         "worst_element": 2,
         "min_quality": 2 / 3 + 1e-14,
-        "input_sha256": _sha(SOURCE),
+        "input_sha256": _sha(source),
         "mesh_sha256": _sha(mesh),
         "topology_sha256": _sha(topo),
     }
-    mid = step_mesh._identity(_sha(SOURCE), 1.0, order, 5, strategy=profile)
+    mid = step_mesh._identity(_sha(source), 1.0, order, 5, strategy=profile)
     settings: dict[str, Any] = {"size_mm": 1, "order": str(order), "fineness": "5"}
     if profile:
         settings["profile"] = profile

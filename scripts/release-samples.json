@@ -1,0 +1,493 @@
+{
+  "schema": 1,
+  "notice": "git_author 仅为 Git 提交署名。generator 仅指仓内可定位的生成工具，未证明逐字节复现。redistribution 为空表示未核实再分发授权，干净源码包不附该原件。",
+  "samples": [
+    {
+      "file": "examples/personal-v1/assembly-bridge.step",
+      "sha256": "3a1a35eff0e25e5e3cda900a41aac496e42b644ee4855ae21a7aa82a03787316",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "多界面装配传力",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/assembly-rings.step",
+      "sha256": "6f60e6ff2d7d7ea6e47649f9533c6d147b719dfffb8d829dc69ef4e81c56bbcc",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "环形装配界面",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/assembly-tilted.step",
+      "sha256": "59c8e40ae513d90585311574b8296ed6d46f703edf9a033a725d2f7f6b20371e",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "倾斜界面装配",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/assembly-wedges.step",
+      "sha256": "0e1a73b3f52b3030a732646a2166ca29c02fa8950e59e48092c887b164a3f99d",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "楔形装配",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/axial.inp",
+      "sha256": "2200599af4ae9a9135497758ba0eaf17027557fde6a01099987c396a7631677c",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "轴向静力输入",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/cantilever.inp",
+      "sha256": "9b750dd7178a8cfcd75b76e2d9dc84de1326861b4a24e4402805b9969fe7c239",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "悬臂模态输入",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/clamp-bridge.step",
+      "sha256": "8bdbb5fe726ea3aff9604b773c8aa08702b121ce858d2c5722bebe5e25b7fd14",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "预紧与多体传力",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/clamp-flanges.step",
+      "sha256": "45d58d4e3912f42f6f3484baa64b07e65495ad7d58a132667cd326ff68e4c2e9",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "法兰夹紧",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/clamp-pads.step",
+      "sha256": "b30d108da33e3467a6498283587dd1d7b0bfa9dbef2f8a1a3caa7680eefb1f95",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "夹块预紧",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/clamp-screw.step",
+      "sha256": "1b8b830c64f6238a53b6c0e114037a1970f1483d87e119aa44b17b9df6385982",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "螺栓预紧",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/complex-blind.step",
+      "sha256": "526f4e2e2046dd959591a750e1f7e7a3e98f06074acbc531d3cb900c5b816ffa",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "盲孔选面",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/complex-flange.step",
+      "sha256": "38ab152d4e35ee92ff337bb75400c5642e5d09f1c13e0bda148b6e80e379842d",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "法兰拓扑选面",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/connector-ground.step",
+      "sha256": "bd65afa216d0d53aad2ed386e6931cb0f637a71460d6cc767d5d959788c78448",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "对地连接器",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/connector-pins.step",
+      "sha256": "ae708ebc8cc7bb8ccfb36203c6967da75cc5a57b6eb9acdef4e47e64e0d0edf9",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "连接器选区",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/connector-tilted.step",
+      "sha256": "ec61e3f90fe4cf44e7ba4dca18ac32e2b374732813bbf64895c92cb89076ce94",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "斜向连接器",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/contact-stack.step",
+      "sha256": "d4950abd7c0fe27803273dc689826e7120f4fe1bb9d97db76da3da7fe943d8f0",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "叠层面接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/cube.step",
+      "sha256": "d0fccf1c39ca515d66a92c990bd01b68849427e3773b265b672c95f1a2478208",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "实体网格与换版",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/external-bar.inp",
+      "sha256": "852269de509adc9e2e76232652c2151b0a6f280079d926de08b1dc1858911997",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "单材料外部拉杆网格",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/external-dual-c3d10.inp",
+      "sha256": "0c849a8b81c60f3ae6f3127d68b6ebc93ee57d2ed2f375e235663fb53cf0e6de",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "双材料二阶四面体网格",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/external-dual-mixed.inp",
+      "sha256": "5b513e4e4ce062235268a58d7e052809c026c1029061426f209c1e7b0ce06218",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "双材料混合单元网格",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/external-dual.inp",
+      "sha256": "e187c60519992858fdf5411598f3698ce146bc62e251ed3077ffd71c4f11f3d7",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "INP 文本 · 文件内未见署名",
+      "generator": null,
+      "use": "双材料六面体网格",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/gap-bushing.step",
+      "sha256": "9cc248fbf11d304d2e1c2581854f27d2ee7b1c1b1488de3238c4a55810c704ba",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "轴套间隙",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/gap-cylinder.step",
+      "sha256": "b4df511853b4b0cec1935b1dad0d7884404bc7a8c33f2444c8de3b4ed3f9b967",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "圆柱间隙",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/gap-freeform.step",
+      "sha256": "3b853f9a278f70cb8476153250465d0393e8f1e25d620fd6d5abf36d710d49bc",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "自由曲面间隙",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/gap-sphere.step",
+      "sha256": "6eb90137c96e7138eaab77ac872194dbe7b7f12a5008caf2f1732eac51178d2b",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "球面间隙",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/multifriction-stack.step",
+      "sha256": "79b1382b2bfe10ad505dbf28c5a9c65d57aa8e555cf2e9edd0f31b472d41e32f",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "多界面摩擦",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/parametric-bar.native.json",
+      "sha256": "d32d0ac0bac86319cb83274c2b7f2ab4e9c87332623250768311d595e76cb802",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "solidcraft/91 文档 · 文件内未见署名",
+      "generator": null,
+      "use": "参数驱动与重放",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/plate-hole.step",
+      "sha256": "1154c6310a5b508305dc20a1213cd59f9e3ad16ffb5d190d1dc9a24424215fc6",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "带孔板网格与选面",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/quality-bore.step",
+      "sha256": "fb919a1d4b5e908670d49a314ad19ddfed326c03bcf83a694c4bb4cff4d543ec",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "孔边局部加密",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/quality-sliver.step",
+      "sha256": "2d2ad146a63f1f326d3dffa9411a2ed95a3a1aec23b4e7fa060b0d740f4b1421",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": "scripts/make_quality_sliver.py",
+      "use": "薄肋网格质量拒绝",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/spatial-freeform.step",
+      "sha256": "9e78aeaf056ce1424ce385de191d210c7f1fc213c36cad387ce7d136b18470f5",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "自由曲面接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/spatial-saddle.step",
+      "sha256": "78c1e24ff689ec6a81bc3911cc25c5e1b291602d9b061abc9303aac9849b8930",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "鞍面接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/spatial-seat-tilted.step",
+      "sha256": "46cd992d603c26a561643801ec201bbd4e8b5aba55184ebce70f27cf6e872683",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "倾斜支座接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/spatial-seat.step",
+      "sha256": "c46b5c2334598e0c7c51d34e4f1f7827e44c8f67b366ba85b9f3630f9e78cb7d",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "支座接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/spatial-stack.step",
+      "sha256": "bc3ae1bee0bce4c7c4fc2a31e52f1353b3444d49e6703666080441027cf6853c",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "多方向接触",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/statics-bar.step",
+      "sha256": "4f49a0cce4d5050bfe2ec51bf146b430e959e6e9843ac7a60de67b4e196a6ddb",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "静力拉杆",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/statics-beam.step",
+      "sha256": "f4fa6fd1da4633150382ca3b49f36c7267d487429042769db53aac7450095910",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "静力梁",
+      "redistribution": null
+    },
+    {
+      "file": "examples/personal-v1/statics-twins.step",
+      "sha256": "a01441ca46ab3deed3de757da21c0fe736be718b6c2d77154a9de818f3ed7ba1",
+      "first_commit": "b57ce0a5dc454aeee8bd692053a57e07625b4366",
+      "git_author": "converged-today",
+      "source": "Open CASCADE STEP processor 7.8 · Author 占位 · 未识别作者",
+      "generator": null,
+      "use": "多实体材料与重力",
+      "redistribution": null
+    },
+    {
+      "file": "frontend/src/v1/native-revision-A.json",
+      "sha256": "78c23af60eb371e5fedc1af54e87915d61d9b86b5f89644ee9d005d5017ef429",
+      "first_commit": "99332dc1d023b769d1b6bb4f8ee3c4a99c8ba323",
+      "git_author": "converged-today",
+      "source": "solidcraft/91 文档 · 文件内未见署名",
+      "generator": "scripts/m0_solidcraft.mjs",
+      "use": "A 前端盖参数换版 R04",
+      "redistribution": null
+    }
+  ],
+  "assets": [
+    {
+      "file": "frontend/src/v1/assets.js",
+      "sha256": "d86e157493543552d587574fbc4f2cce6daa1bd196630552a1702804ec1e0629",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "V1 原型预览图，图片内未见作者元数据",
+      "redistribution": null,
+      "images": [
+        {
+          "name": "battery",
+          "sha256": "e56fd31e5101c2b6bcb773a40aed77d1dee0bd3873f0c12dad1a28a30e27e843"
+        },
+        {
+          "name": "block",
+          "sha256": "8aab4288cd836c4d43a49c2b759e8662c4950b5eddee111f51f25a8aae86407d"
+        },
+        {
+          "name": "control",
+          "sha256": "7e2cc7edcd01f2b0e03fed8253458086b53dbf5cb5ea4c22aa49bdf514e0342d"
+        },
+        {
+          "name": "cooling",
+          "sha256": "935014223dbfd9057de378ed7589e9e9ccdad9a0b29b9bd9fb5a4ec35b2f09a5"
+        },
+        {
+          "name": "cover",
+          "sha256": "757635489a03cbe2cdfacdf5f729e7ce34e50b32f87fd5cbd2a56a6ab684d369"
+        },
+        {
+          "name": "crank",
+          "sha256": "fcd3a5e5c500b8445102db7dd47f124321414af21525273384f6cb45f85961a5"
+        },
+        {
+          "name": "drive",
+          "sha256": "5ad9118b4cd0d63c8b949731fcdc9e3e1dc67aa080a4825224efc1b88bfc2580"
+        },
+        {
+          "name": "engine",
+          "sha256": "aa596f97af3d14955d6ca6f86593c654c2b610aeb2cf8999bd2e365d42bd566b"
+        },
+        {
+          "name": "gear",
+          "sha256": "f15edbba904576dbc87b774c6186f8e427cf42f4eca051e355762efb5f46d198"
+        },
+        {
+          "name": "head",
+          "sha256": "ac3b7e63dc94791f39430a23a82548e5130b5d6bcdba562c86ab6febe2971a0a"
+        },
+        {
+          "name": "mesh",
+          "sha256": "4a8aaa4e73cc82b6dcf8f33e2bd88e6d8684a5caca1ee3992753e2fe5380b3db"
+        },
+        {
+          "name": "mode",
+          "sha256": "4a775afc295086e7f418324096f1b4f4bd302c7713a003e13a6b02deca47c1b8"
+        },
+        {
+          "name": "motor",
+          "sha256": "bb7c28d187ee435a460b0b5d0b12a03d2af675be8c847a48f1f2eaa236c94985"
+        },
+        {
+          "name": "pump",
+          "sha256": "53687a8295f4497d9ec8eebf6ee0d6c2e317fdca254813806008b04ffe209a97"
+        },
+        {
+          "name": "result",
+          "sha256": "dd1a6b0f68f369f9418900af3c5898799642b5bbc231c36b863b131d38c13561"
+        },
+        {
+          "name": "shell",
+          "sha256": "3ce8b96515de64b6291a938ebccdd397bba734af5aa251ded9e911ebd41949bf"
+        },
+        {
+          "name": "thermal",
+          "sha256": "956e98ad872b7e2cd31077accea8737793c8b9b96ba9ae567fa0520d2388e223"
+        }
+      ]
+    },
+    {
+      "file": "frontend/src/v1/cae.js",
+      "sha256": "e093edf98d451703f42925530c45f0a939a3581c8ea9a6f34e235dfcec1fa510",
+      "first_commit": "6a6539b3dbff9ac1530dfff235e9cd4dcc224de8",
+      "git_author": "converged-today",
+      "source": "V2.7 手册正文未见单独授权，仅附 Three.js MIT、Lucide ISC 与 Feather MIT 声明",
+      "redistribution": null,
+      "fragment": "handbook27"
+    },
+    {
+      "file": "frontend/public/favicon.ico",
+      "sha256": "043f4d9fd0f4e27ee52dcd7254cf816d6b3f5fc33b0bdf6c452f60bca6733626",
+      "first_commit": "ba90fa07f5b71900941edc9d5416b59c27c2b945",
+      "git_author": "converged-today",
+      "source": "站点图标，未见单独署名及授权",
+      "redistribution": null
+    }
+  ]
+}

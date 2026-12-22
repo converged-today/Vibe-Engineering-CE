@@ -6,6 +6,7 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
+from sample_inputs import sample_file
 from test_device_restore import SCRIPT, Row
 from vibe_engineering.workspace.portable import Invalid
 
@@ -81,7 +82,7 @@ def test_native_draft_and_published_revisions(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     inspect = import_module("device_restore_cover").inspect_cover
     path = Path("frontend/src/v1/native-revision-A.json")
-    source = (SCRIPT.parents[1] / path).read_bytes().replace(b"\r\n", b"\n")
+    source = sample_file(SCRIPT.parents[1] / path).read_bytes().replace(b"\r\n", b"\n")
     assert sha256(source).hexdigest() == _SOURCE
     state = _system()
     roles: dict[int, str] = {}

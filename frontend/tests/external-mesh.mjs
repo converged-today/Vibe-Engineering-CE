@@ -1,5 +1,6 @@
 // node --test frontend/tests/external-mesh.mjs
 import {test} from 'node:test'
+import {sampleOptions} from './bundle/sample-input.js'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {inspectExternalMesh,maxBytes} from '../src/v1/external-mesh-check.js'
@@ -33,7 +34,7 @@ test('UTF-8 BOM、CRLF、D 指数、集合、单元面、单位及有向雅可�
   }
 })
 
-test('自带算例的 C3D8 可读取，保留材料或载荷卡片时禁止登记，仍拒绝 C3D6',()=>{
+test('自带算例的 C3D8 可读取，保留材料或载荷卡片时禁止登记，仍拒绝 C3D6',sampleOptions('axial.inp'),()=>{
   const text=readFileSync(new URL('../../examples/personal-v1/axial.inp',import.meta.url),'utf8').replaceAll('\r\n','\n')
   const result=check(text,'m')
   assert.equal(result.issues[0].line,18)

@@ -13,7 +13,11 @@ const source=name=>readFile(root+'src/v1/'+name+'.js','utf8')
 test('生产构建独立资源保留原字节、相对路径、手册完整性和所有异步分块',async()=>{
  const images=await source('assets'),cae=await source('cae')
  const previews=JSON.parse(images.slice(images.indexOf('{'),images.lastIndexOf('}')+1))
- const handbook=Buffer.from(cae.match(/const handbook27="([^"]+)"/)[1],'base64')
+ const handbook=cae.match(/const handbook27="([^"]+)"/)
+ const native=await readFile(root+'src/v1/native-revision-A.json').catch(e=>{
+  if(e.code!=='ENOENT')throw e
+  return null
+ })
  const result=await build({root,base:'./',logLevel:'error',build:{write:false}})
  const files=new Map(result.output.map(item=>[item.fileName,item.type==='chunk'?item.code:item.source]))
  const index=files.get('index.html'),manifest=files.get('ve-build.json')
@@ -23,6 +27,23 @@ test('生产构建独立资源保留原字节、相对路径、手册完整性�
  assert.deepEqual(Object.keys(assets).sort(),paths.sort())
  for(const path of paths)assert.equal(digest(files.get(path)),assets[path],path)
  const js=files.get(index.match(/src="\.\/(assets\/index-[\w-]+\.js)"/)[1])
+ const scripts=result.output.filter(item=>item.type==='chunk').map(item=>item.code).join('\n')
+ const revisionPaths=paths.filter(p=>p.includes('native-revision-A-'))
+ if(native){
+  assert.equal(revisionPaths.length,1)
+  assert.deepEqual(Buffer.from(files.get(revisionPaths[0])),native)
+ }else{
+  assert.equal(revisionPaths.length,0)
+  assert.match(scripts,/未附 A 前端盖 R04 源件/)
+ }
+ if(!handbook){
+  assert.match(cae,/^const handbook27=null$/m)
+  assert.deepEqual(previews,{})
+  assert.ok(!paths.some(p=>p.includes('ve-preview-')||p.includes('ve-handbook-')))
+  assert.ok(['示例图未提供',encodeURIComponent('示例图未提供')].some(text=>scripts.includes(text)))
+  assert.match(scripts,/未附参数手册/)
+  return
+ }
  function assertResource(relative,original){
   assert.ok(js.includes('./assets/'+relative),relative)
   assert.deepEqual(Buffer.from(files.get('assets/'+relative)),original)
@@ -33,7 +54,8 @@ test('生产构建独立资源保留原字节、相对路径、手册完整性�
   const bytes=Buffer.from(content,'base64')
   assertResource('ve-preview-'+name+'-'+digest(bytes)+'.'+kind,bytes)
  }
- assertResource('ve-handbook-'+digest(handbook)+'.bin',handbook)
- assert.ok(js.includes('sha256-'+digest(handbook,'base64')))
+ const bytes=Buffer.from(handbook[1],'base64')
+ assertResource('ve-handbook-'+digest(bytes)+'.bin',bytes)
+ assert.ok(js.includes('sha256-'+digest(bytes,'base64')))
  assert.ok(js.includes('sandbox="allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"'))
 })

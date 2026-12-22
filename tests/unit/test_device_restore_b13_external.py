@@ -5,6 +5,7 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
+from sample_inputs import sample_file
 from test_device_restore import (
     ARCHIVE,
     DEST,
@@ -63,7 +64,7 @@ def _example(
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     name = "external-dual" + suffix + ".inp"
     raw = (
-        (SCRIPT.parents[1] / "examples/personal-v1" / name)
+        sample_file(SCRIPT.parents[1] / "examples/personal-v1" / name)
         .read_bytes()
         .replace(b"\r\n", b"\n")
     )

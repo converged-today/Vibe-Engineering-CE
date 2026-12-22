@@ -4,7 +4,8 @@ const $=id=>document.getElementById(id), root=$("shell"),dlg=$("vedlg"), assets=
 const esc=t=>(''+(t??'')).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const aliases={'fold-vertical':'chevrons-down-up','unfold-vertical':'chevrons-up-down','circle-help':'circle-question-mark','history':'rotate-ccw-clock','rotate-ccw':'rotate-ccw','list-checks':'list-checks'}
 const ico=(k,w=16)=>`<svg class="ve-ico" width="${+w||16}" height="${+w||16}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${window.VE_ICONS[k]||window.VE_ICONS[aliases[k]]||window.VE_ICONS.box}</svg>`
-const uid=(p='v')=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6), img=k=>assets[k]||assets.block
+const uid=(p='v')=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,6), img=k=>assets[k]||assets.block||
+ 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><text x="60" y="35" font-size="14" fill="#627292" text-anchor="middle">示例图未提供</text></svg>')
 const V=window.VE={ico,esc,uid,img}
 const logo=`<svg viewBox="0 0 32 30"><path d="M1 4h7l9 16 8-16h6L17 29z" fill="#315df6"/><path d="M11 4h11l-5.4 11z" fill="#789aff"/></svg>`
 let timer,small=innerWidth<941,side=!small,agent=!small,cat=0,projects=false,db,projectScope='',q='',views=[]

@@ -1,5 +1,5 @@
 import {putBytes,putCAD} from './portable.js'
-import {checkIndex,drive,loadKernel,preview,readSource,savedFiles,verify} from './native-revision-model.js'
+import {checkIndex,drive,loadKernel,preview,readSource,requireSource,savedFiles,verify} from './native-revision-model.js'
 import './native-revision.css'
 
 export function openNativeRevision(view,useStep) {
@@ -145,6 +145,7 @@ function bind(body,view,useStep) {
     rev=target
     await run(api?'正在重建并核对 '+rev:'正在打开 SolidCraft',async()=>{
       const saved=record(rev)
+      if (!saved) requireSource()
       if (!saved && rev==='R05' && !cover().draft) await persist({...cover(),draft:{...drive}})
       guard()
       api??=await loadKernel(view,frame)

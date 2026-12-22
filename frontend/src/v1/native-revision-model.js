@@ -1,5 +1,13 @@
-import sourceURL from './native-revision-A.json?url&no-inline'
 import {fingerprint, getBytes, getCAD} from './portable.js'
+
+// 干净源码包不随附 R04，保持用户导入和受管历史可独立打开。
+const sourceURL=import.meta.glob('./native-revision-A.json',{
+  eager:true,query:'?url&no-inline',import:'default'
+})['./native-revision-A.json']
+
+export function requireSource() {
+  if(!sourceURL)throw Error('此构建未附 A 前端盖 R04 源件。可使用自有模型，或在有权使用原件的环境重新构建。')
+}
 
 // scripts/m0_solidcraft.mjs 生成的公开 A 件。只带 R04 源码，摘要限制适配器的
 // 适用范围。R05 与两份 STEP 均由当前编辑器生成，不能用摘要代替读回测量。
@@ -32,6 +40,7 @@ export async function loadKernel(view,frame) {
 }
 
 export async function readSource() {
+  requireSource()
   const response = await fetch(sourceURL,{cache:'no-store'})
   if (!response.ok) throw Error('缺少公开 A 前端盖 R04 源件，请检查工作台安装。')
   // Windows 检出可能使用 CRLF，SolidCraft JSON 导出固定为 LF。

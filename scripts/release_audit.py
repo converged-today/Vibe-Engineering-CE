@@ -1,6 +1,7 @@
 """AC-074。仅读取 Git 索引中的对象，输出离线清单和待复核项，不生成发行包。"""
 
 import argparse
+import base64
 import json
 import os
 import re
@@ -21,7 +22,13 @@ from typing import Any
 type Data = dict[str, Any]
 type Entries = dict[str, tuple[str, bytes]]
 ROOT = Path(__file__).resolve().parents[1]
+REGISTER = "scripts/release-samples.json"
+PREVIEWS = "frontend/src/v1/assets.js"
+CAE = "frontend/src/v1/cae.js"
+HANDBOOK = re.compile(rb'^const handbook27="([a-zA-Z0-9+/=]+)"$', re.MULTILINE)
+_REGISTER_SHA = "4b2d318bb94a178208a53a94db9abeec51525226145beeb2d523957758c0c903"
 _REQUIRED = {
+    REGISTER,
     "LICENSE",
     "README.md",
     "pyproject.toml",
@@ -175,6 +182,92 @@ def _installed(name: str, version: str) -> Data:
         "installation": "matched",
         **_license(matches[0].metadata, "importlib.metadata"),
     }
+
+
+def sample_path(key: str) -> bool:
+    return key == _NATIVE or key.startswith("examples/personal-v1/")
+
+
+def register(files: Entries) -> Data:
+    """登记表和原件分别锁定，不能通过自填许可声明更改审计结论。"""
+    data = files[REGISTER][1]
+    if sha256(data).hexdigest() != _REGISTER_SHA:
+        raise ValueError("样件来源或授权登记未复核")
+    rows: Data = json.loads(data)
+    return rows
+
+
+def handbook(body: bytes) -> bytes:
+    [encoded] = HANDBOOK.findall(body)
+    return base64.b64decode(encoded, validate=True)
+
+
+def preview_images(body: bytes) -> dict[str, bytes]:
+    match = re.fullmatch(rb"window\.VE_ASSETS=(\{.*\});\s*", body)
+    if not match:
+        raise ValueError("无法核对预览图")
+    return {
+        key: base64.b64decode(url.split(",", 1)[1], validate=True)
+        for key, url in json.loads(match[1]).items()
+    }
+
+
+def _check_register(files: Entries, history: bool) -> Data:
+    rows = register(files)
+    if [row["file"] for row in rows["samples"]] != sorted(
+        k for k in files if sample_path(k)
+    ):
+        raise ValueError("样件范围与登记不符")
+    entries = rows["samples"] + rows["assets"]
+    if history:
+        # 不把提交署名、视图工具或 STEP 导出器当作权利人。
+        lines = (
+            _git(
+                "log",
+                "--diff-filter=A",
+                "--format=@%H %an",
+                "--name-only",
+                "--",
+                *(item["file"] for item in entries),
+            )
+            .decode()
+            .splitlines()
+        )
+        first = {}
+        origin = ""
+        for line in lines:
+            if line.startswith("@"):
+                origin = line[1:]
+            elif line:
+                first[line] = origin
+    for item in entries:
+        key = item["file"]
+        body = files[key][1]
+        original = handbook(body) if key == CAE else body
+        if (
+            sha256(original).hexdigest() != item["sha256"]
+            or item["redistribution"] is not None
+        ):
+            raise ValueError("原件或许可状态未复核")
+        if (
+            key == PREVIEWS
+            and [
+                {"name": name, "sha256": sha256(data).hexdigest()}
+                for name, data in sorted(preview_images(body).items())
+            ]
+            != item["images"]
+        ):
+            raise ValueError("预览图与登记不符")
+        if item.get("generator") and item["generator"] not in files:
+            raise ValueError("登记的生成工具缺失")
+        if history:
+            commit = item["first_commit"]
+            if first.get(key) != commit + " " + item["git_author"]:
+                raise ValueError("首次提交信息不符")
+            raw = _git("cat-file", "blob", commit + ":" + key)
+            if (handbook(raw) if key == CAE else raw) != original:
+                raise ValueError("首次提交内容不符")
+    return rows
 
 
 def _license(info: Any, source: str) -> Data:
@@ -442,6 +535,7 @@ def audit(
     installed: bool = False,
     summary: bool = False,
     wheels: Path | None = None,
+    history: bool = False,
 ) -> Data:
     blocked = []
     fixtures = []
@@ -475,7 +569,7 @@ def audit(
             ):
                 fixtures.append(key)
                 reasons = []
-        if key == _NATIVE or key.startswith("examples/personal-v1/"):
+        if sample_path(key):
             samples.append(f"{key}:{digest}\n")
         if reasons:
             blocked.append(
@@ -496,6 +590,14 @@ def audit(
         blocked.append({"reasons": ["sample-inventory-changed"]})
     if samples:
         review.append("confirm-sample-redistribution")
+    evidence: Data = {}
+    if not blocked and REGISTER in files:
+        try:
+            evidence = _check_register(files, history)
+            if evidence["assets"]:
+                review.append("confirm-preview-redistribution")
+        except (ValueError, KeyError, subprocess.SubprocessError):
+            blocked.append({"reasons": ["unverified-origin-register"]})
     deps = []
     if not _REQUIRED <= files.keys():
         blocked.append(
@@ -526,6 +628,8 @@ def audit(
         ).hexdigest(),
         "sample_count": len(samples),
         "sample_sha256": model_hash,
+        "origin_register": REGISTER,
+        "history_verified": bool(evidence and history),
         "redaction_tests": fixtures,
         "dependencies_by_source": dict(Counter(r["source"] for r in deps)),
         "licenses": dict(Counter(r.get("license", "unknown") for r in deps)),
@@ -535,7 +639,7 @@ def audit(
         "missing_licenses": missing,
     }
     if not summary:
-        report.update(files=manifest, dependencies=deps)
+        report.update(files=manifest, dependencies=deps, origins=evidence)
     return report
 
 
@@ -548,13 +652,20 @@ def main() -> int:
     )
     parser.add_argument("--summary", action="store_true", help="省略逐文件与逐依赖明细")
     parser.add_argument(
+        "--history", action="store_true", help="核对样件首次 Git 提交、署名与原件内容"
+    )
+    parser.add_argument(
         "--wheels", type=Path, help="仅从指定目录核对 uv.lock 中的原始 wheel 许可"
     )
     parser.add_argument("--strict", action="store_true", help="有待复核项时也退出失败")
     args = parser.parse_args()
     try:
         result = audit(
-            index(), installed=args.installed, summary=args.summary, wheels=args.wheels
+            index(),
+            installed=args.installed,
+            summary=args.summary,
+            wheels=args.wheels,
+            history=args.history,
         )
         if args.strict and result["review"]:
             result["ok"] = False

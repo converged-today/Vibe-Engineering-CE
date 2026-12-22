@@ -1,4 +1,5 @@
 import {test} from 'node:test'
+import {sampleOptions} from './bundle/sample-input.js'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -69,7 +70,7 @@ test('C3D10 四面各六节点固定，均布面力只加载该面的三个中�
   }
 })
 
-test('不同命名单元集也必须完全覆盖且无交集，内部面和重复展开拒绝',async()=>{
+test('不同命名单元集也必须完全覆盖且无交集，内部面和重复展开拒绝',sampleOptions('external-dual.inp'),async()=>{
   const extra='\n*ELSET,ELSET=PART\n5,6,7,8,9\n*ELSET,ELSET=ALL,GENERATE\n1,10\n'+
     '*SURFACE,NAME=INNER\n5,S2\n*ELSET,ELSET=TAIL\n10\n*SURFACE,NAME=TWICE\n10,S2\nTAIL,S2'
   const {solve,modes,modal}=setup(fixture('external-dual')+extra)
@@ -91,7 +92,7 @@ test('不同命名单元集也必须完全覆盖且无交集，内部面和重�
   assert.equal(single.content.match(/\*MATERIAL,/g).length,1)
 })
 
-test('混合网格逐体支承、面积和单位，票据单元族须与原件一致',async()=>{
+test('混合网格逐体支承、面积和单位，票据单元族须与原件一致',sampleOptions('external-dual-mixed.inp'),async()=>{
   const {mesh,statics,solve,modes}=setup(fixture('external-dual-mixed')+'\n*NSET,NSET=ONE\n1,2,3,4',dual,'m')
   await assert.rejects(modes({fixed:'NSET:ONE'}),/支承不足/)
   const deck=await solve()
