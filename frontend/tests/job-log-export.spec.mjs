@@ -35,6 +35,9 @@ async function fixture(page,{enabled=true,respond=()=>result}={}) {
       if(path===detail)return route.fulfill({headers,json:ticket})
       logs.push(path)
       if(path===detail+'/log/pages/latest')return route.fulfill({headers,json:latest})
+      if(path===detail+'/log/pages/2')return route.fulfill({headers,json:latest})
+      if(path===detail+'/log/pages/1')return route.fulfill({headers,json:{...latest,page:1,
+        lines:rows.slice(0,50).map((text,i)=>({text,line:i+1,offset:16*i,level:'info'}))}})
       if(path===endpoint)return route.fulfill({headers,json:await respond()})
     }
     unexpected.push(request.method()+' '+path)
@@ -90,7 +93,57 @@ test('AC-042 身份不符或收起后迟到的归档不下载',async({page})=>{
 })
 
 test('AC-042 仅支持分页的旧服务无导出入口',async({page})=>{
-  const {button,unexpected}=await fixture(page,{enabled:false})
+  const {log,button,unexpected}=await fixture(page,{enabled:false})
   await expect(button).toHaveCount(0)
+  await expect(log.locator('[data-log-find]')).toHaveCount(0)
+  expect(unexpected).toEqual([])
+})
+
+test('AC-042 跨页查找只读脱敏原文，核对目标页后按行循环定位',async({page})=>{
+  const {log,logs,downloads,unexpected}=await fixture(page)
+  const search=log.locator('[data-log-search]'),find=log.locator('[data-log-find]')
+  const hit=log.locator('[data-log-hit]'),status=log.locator('[data-log-match]')
+  await search.fill('合成行 5')
+  await log.locator('[data-log-level]').selectOption('error')
+  await expect(find).toBeDisabled()
+  await log.locator('[data-log-level]').selectOption('')
+  await search.press('Enter')
+  for(const [index,line] of [5,50,51,52,5].entries()){
+    if(index)await find.click()
+    await expect(status).toContainText('第 '+(index%4+1)+' / 4 处')
+    await expect(hit).toHaveAttribute('data-log-line',String(line))
+    await expect(hit).toContainText('合成行 '+line)
+  }
+  await search.fill('没有这行')
+  await find.click()
+  await expect(status).toContainText('没有匹配行')
+  expect(logs.filter(s=>s.includes('/pages/'))).toEqual(['latest',1,2,1].map(s=>detail+'/log/pages/'+s))
+  expect(await page.evaluate(()=>VE.s.chatDraft)).toBe('未发送日志备注')
+  expect(downloads).toEqual([])
+  expect(unexpected).toEqual([])
+})
+
+test('AC-042 丢弃查找条件变更后的回执，拒绝与归档分页矛盾的行',async({page})=>{
+  let release,first=true
+  const delayed=new Promise(resolve=>{release=resolve})
+  const {log,logs,downloads,unexpected}=await fixture(page,{respond:()=>{
+    if(!first)return {...result,text:result.text.replace('合成行 2\n','另一条合成行 2\n')}
+    first=false
+    return delayed
+  }})
+  const search=log.locator('[data-log-search]'),find=log.locator('[data-log-find]')
+  await search.fill('合成行 1')
+  await find.click()
+  await expect.poll(()=>logs.length).toBe(2)
+  await search.fill('合成行 2')
+  const response=page.waitForResponse(r=>r.url().endsWith(endpoint))
+  release(result)
+  await (await response).finished()
+  await expect(log.locator('[data-log-match]')).toHaveText('')
+  await find.click()
+  await expect(log.locator('pre')).toContainText('查找结果与归档页不匹配')
+  await expect(log.locator('[data-log-hit]')).toHaveCount(0)
+  expect(logs).toEqual([detail+'/log/pages/latest',endpoint,endpoint,detail+'/log/pages/1'])
+  expect(downloads).toEqual([])
   expect(unexpected).toEqual([])
 })

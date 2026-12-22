@@ -79,7 +79,7 @@ export function checkedLogPage(identity,record,wanted,previous) {
   return record
 }
 
-function checkedExport(identity,page,data) {
+function checkedExport(identity,page,data,visit) {
   if (!data||data.live||Object.keys(identity).some(k=>data[k]!==identity[k])||data.source!==page.source||
       data.parser_version!==page.parser_version||data.total_lines!==page.total_lines)
     throw Error('日志导出与当前运行不匹配。')
@@ -95,6 +95,7 @@ function checkedExport(identity,page,data) {
     if (end<0||end-start>2*2048+8)throw Error('日志导出行无效。')
     if (line>=first&&line<first+page.lines.length&&text.slice(start,end)!==page.lines[line-first].text)
       throw Error('日志导出与当前页不匹配。')
+    if (visit)visit(line,text.slice(start,end))
     start=end+1
   }
   if (start!==text.length)throw Error('日志导出行数不一致。')
@@ -109,8 +110,10 @@ const controls=canExport=>`<div data-log-tools hidden>
       <option value="error">错误</option><option value="warning">警告</option><option value="info">信息</option>
     </select>
     <input class="ve-fill" type="search" aria-label="查找本页" placeholder="查找本页" data-log-search>
+    ${canExport?`<button class="btn" type="button" data-log-find disabled>跨页查找</button>`:''}
     <button class="btn" type="button" data-log-first>跳到首错</button>
   </div>
+  ${canExport?`<div class="ve-sub" data-log-match role="status"></div>`:''}
   <div class="ve-row" style="margin-top:8px">
     <span class="ve-sub ve-fill" data-log-page aria-live="polite"></span>
     <button class="btn" type="button" data-log-prev>上一页</button>
@@ -137,7 +140,62 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
   let record,serial=0
   const active=token=>token===serial&&log.open&&log.isConnected&&target.dataset.id===identity.job_id&&
     view.session===session&&session.workspace===workspace&&session.hasJobLogs&&same(identity,logIdentity(job))
+  let match,revision=0
+  function resetFind(found) {
+    if (!canExport)return
+    ++revision
+    match=found
+    field('find').textContent=found?'下一处':'跨页查找'
+    field('find').disabled=!search.value.trim()||!!level.value
+    field('match').textContent=found?'脱敏归档 · 第 '+found.index+' / '+found.total+' 处 · 第 '+found.line+' 行':
+      level.value?'跨页查找请先选择全部级别。':''
+  }
   if (canExport) {
+    const find=field('find')
+    const archivePath=path+'/log/export/'+identity.run_id+'/'+identity.log_sha256
+    find.onclick=async()=>{
+      const token=serial,version=revision,query=search.value.toLowerCase()
+      const current=()=>active(token)&&version===revision&&session.hasJobLogExport===true&&
+        !tools.hidden&&log.closest?.('dialog')?.open!==false&&query===search.value.toLowerCase()&&!level.value
+      if (find.disabled||!record||!current()||!query.trim())return
+      find.disabled=true
+      field('match').textContent='正在查找全部脱敏日志…'
+      try {
+        const data=await request(archivePath)
+        if (!current())return
+        // 只记录目标行和首次命中，循环定位时仍按原运行重新核对。
+        let first,next,total=0
+        checkedExport(identity,record,data,(line,value)=>{
+          if (!value.toLowerCase().includes(query))return
+          ++total
+          first??={line,value,index:total}
+          if (line>(match?.line||0))next??={line,value,index:total}
+        })
+        if (!first) {
+          resetFind()
+          field('match').textContent='全部脱敏日志中没有匹配行。'
+          return
+        }
+        const found={...(next||first),total}
+        const page=Math.ceil(found.line/size)
+        if (record.page!==page)return load(page,found.line,found)
+        resetFind(found)
+        render(found.line)
+      } catch {
+        if (current()) {
+          resetFind()
+          field('match').textContent='无法跨页查找，请核对归档日志与当前运行。'
+        }
+      } finally {
+        if (current())find.disabled=false
+      }
+    }
+    search.onkeydown=event=>{
+      if (event.key==='Enter'&&!event.isComposing&&!find.disabled) {
+        event.preventDefault()
+        find.click()
+      }
+    }
     const button=field('export'),note=field('export-note')
     button.onclick=async()=>{
       const token=serial
@@ -146,7 +204,7 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
       button.disabled=true
       note.textContent='正在核对全部日志…'
       try {
-        const data=await request(path+'/log/export/'+identity.run_id+'/'+identity.log_sha256)
+        const data=await request(archivePath)
         if (!current())return
         const content=checkedExport(identity,record,data)
         view.download(content,'ccx-'+identity.run_id+'.txt','text/plain;charset=utf-8')
@@ -219,7 +277,7 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
     text.scrollTop=0
     if (jump)hit?.scrollIntoView({block:'nearest'})
   }
-  async function load(wanted,jump=0) {
+  async function load(wanted,jump=0,found) {
     const token=++serial
     if (!active(token))return
     tools.hidden=true
@@ -232,7 +290,11 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
       const data=await request(path+'/log/pages/'+wanted)
       if (!active(token))return
       if (data?.live)throw Error('实时日志不能作为归档读取。')
-      record=checkedLogPage(identity,data,wanted,record)
+      const page=checkedLogPage(identity,data,wanted,record)
+      if (found&&page.lines.find(row=>row.line===found.line)?.text!==found.value)
+        throw Error('查找结果与归档页不匹配。')
+      record=page
+      resetFind(found)
       const {total_lines,error_count,warning_count,first_error:first}=record
       field('summary').textContent='ccx.log · 解析器 v1 · 共 '+total_lines+' 行 · 错误 '+error_count+' · 警告 '+warning_count+
         (first?'。首错在第 '+first.line+' 行，字节偏移 '+first.offset+'，同文共 '+first.count+' 次。':'')
@@ -248,12 +310,13 @@ export function mountJobLog({view,target,job,log,path,request,firstError=false})
       if (active(token))text.textContent='无法读取归档日志。'+error.message+' 请收起后重新展开。'
     }
   }
-  level.onchange=search.oninput=()=>render()
+  level.onchange=search.oninput=()=>{resetFind();render()}
   field('prev').onclick=()=>load(record.page-1)
   field('next').onclick=()=>load(record.page+1)
   field('latest').onclick=()=>load('latest')
   function jumpTo(line) {
     level.value=search.value=''
+    resetFind()
     const page=Math.ceil(line/size)
     if (record.page===page)render(line)
     else return load(page,line)
