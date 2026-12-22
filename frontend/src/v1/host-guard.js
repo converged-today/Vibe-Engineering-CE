@@ -2,10 +2,11 @@
 // 不把运行状态写入工程或浏览器存储。重新打开后只接受本机服务的原票据。
 const guards=new WeakMap()
 export const live=job=>['queued','starting','running'].includes(job.status)
-export const hostHint='浏览器无系统托盘，请保持本机服务运行。关闭页面不会停止实算，重新打开后按原票据核对。'
+export const hostHint=globalThis.window?.__VE_MAC__?'可收起至菜单栏继续运行。退出前请先核对本机作业。':'浏览器无系统托盘，请保持本机服务运行。关闭页面不会停止实算，重新打开后按原票据核对。'
 export const isolatedHint='原作业待核实。请先核对本机执行记录，不能接管、停止或重派该作业。'
 
 export function startupHint(status) {
+  if (status?.measurements?.pressure)return '受管进程常驻内存持续超过预算，已暂停新派发。请打开实算调度核对。'
   const hold=status?.startup_hold
   if (!hold)return ''
   return (hold==='unreadable'?'服务启动时无法读取旧票据。':'服务启动时发现旧作业待核实。')+

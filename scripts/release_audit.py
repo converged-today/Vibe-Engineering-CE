@@ -507,6 +507,8 @@ def _permitted(key: str) -> bool:
         "backend/vibe_engineering/workspace/"
     ):
         return False
+    if key == "scripts/MacWorkbench.swift":
+        return True
     if key == _ICON or key.startswith("examples/personal-v1/"):
         return True
     if p.suffix in {".json", ".txt", ".lock"}:

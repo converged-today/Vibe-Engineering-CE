@@ -271,3 +271,70 @@ def test_invalid_identity_is_never_listed_and_anonymous_work_has_no_identifier(
         assert queue.state().queued == 1 and not queue.state().pending
         queue.configure(paused=False)
         assert a.started.wait(3)
+
+
+def test_desktop_services_share_limits_and_release_on_completion(
+    tmp_path: Path,
+) -> None:
+    from vibe_engineering.solver.desktop_budget import DesktopBudget
+
+    db = tmp_path / "调度 记录.sqlite3"
+    first, second = [
+        LocalScheduler(
+            max_running=2, desktop=DesktopBudget(db), disk_recheck_seconds=0.05
+        )
+        for _ in range(2)
+    ]
+    a, b, c = [Task(tmp_path, n) for n in range(3)]
+    try:
+        a.send(first, A)
+        assert a.started.wait(2)
+        b.send(second, B)
+        c.send(second, C)
+        assert c.started.wait(2) and not b.started.is_set()
+        c.finish.set()
+        wait_for_running(second, 0)
+        until = time.monotonic() + 3
+        while "尚缺 2 个线程" not in second.state().pending[0].reason:
+            assert time.monotonic() < until
+            time.sleep(0.01)
+        first.configure(max_running=1)
+        second.configure(cpu_threads=12)
+        assert not b.started.wait(0.12)
+        a.finish.set()
+        assert b.started.wait(2)
+    finally:
+        for t in a, b, c:
+            t.finish.set()
+        first.shutdown(wait=True)
+        second.shutdown(wait=True)
+
+
+def test_desktop_reservations_are_atomic_and_fail_closed(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from vibe_engineering.solver.desktop_budget import DesktopBudget
+
+    db = tmp_path / "desktop.sqlite3"
+    clients = [DesktopBudget(db) for _ in range(5)]
+    scheduler = LocalScheduler()
+    try:
+        state = scheduler.state()
+
+        def reserve(n: int) -> str:
+            return clients[n].claim(str(n), C, state, 1000)
+
+        with ThreadPoolExecutor(5) as pool:
+            results = list(pool.map(reserve, range(5)))
+        assert results.count("") == 1
+        idx = results.index("")
+        other = clients[(idx + 1) % 5]
+        other.release(str(idx))
+        assert "上限" in other.claim("new", C, state, 1000)
+        clients[idx].release(str(idx))
+        assert not other.claim("new", C, state, 1000)
+        db.rename(tmp_path / "original")
+        DesktopBudget(db)
+        assert "无法核实" in reserve(0)
+    finally:
+        scheduler.shutdown()

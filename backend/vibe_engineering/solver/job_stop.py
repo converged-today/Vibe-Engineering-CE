@@ -17,6 +17,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from .job_summary import JobStatus
+from .job_usage import Monitor
 
 if TYPE_CHECKING:
     from .job_live_log import LiveLog, LivePage
@@ -305,6 +306,7 @@ class Controller:
                 raise ValueError
             self._active[key] = active
         begin = time.monotonic()
+        monitor = Monitor()
         # 回收与发送信号互斥，避免在检查和投递之间回收进程并复用其编号。
         try:
             while True:
@@ -314,8 +316,10 @@ class Controller:
                     if timeout is not None and time.monotonic() - begin >= timeout:
                         del self._active[key]
                         raise subprocess.TimeoutExpired(process.args, timeout)
+                    monitor.check(process)
                 time.sleep(0.05)
         finally:
+            monitor.clear()
             with self._lock:
                 self._active.pop(key, None)
         return process.wait(timeout=timeout)

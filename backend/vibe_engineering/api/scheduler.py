@@ -2,7 +2,6 @@
 
 from threading import Lock
 from typing import Annotated, Literal
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -16,6 +15,7 @@ from vibe_engineering.solver.scheduler import (
     MAX_RUNNING,
     LocalScheduler,
     SchedulerState,
+    StaleSettings,
 )
 
 
@@ -60,14 +60,9 @@ def scheduler_router(
         scheduler.configure(paused=True)
     router = APIRouter(prefix="/api/personal/scheduler")
     lock = Lock()
-    token = uuid4().hex
-
-    def check(command: Command) -> None:
-        if command.token != token:
-            raise HTTPException(409, "调度设置或队列顺序已变化，请重新核对。")
 
     def status(state: SchedulerState) -> Status:
-        return Status(**state.model_dump(), token=token, startup_hold=hold)
+        return Status(**state.model_dump(), token=state.revision, startup_hold=hold)
 
     @router.get("")
     def read() -> Status:
@@ -76,7 +71,7 @@ def scheduler_router(
 
     @router.patch("")
     def update(payload: _payload) -> Status:
-        nonlocal token, hold
+        nonlocal hold
         try:
             settings = _settings.validate_python(payload)
         except ValidationError as exc:
@@ -84,19 +79,18 @@ def scheduler_router(
                 422, "请核对并发上限、暂停状态和完整的资源预算。"
             ) from exc
         with lock:
-            check(settings)
-            state = scheduler.state()
-            values = settings.model_dump(exclude={"token"})
-            if any(getattr(state, key) != value for key, value in values.items()):
-                state = scheduler.configure(**values)
-                if not state.paused:
-                    hold = None
-                token = uuid4().hex
+            try:
+                state = scheduler.configure(
+                    expected=settings.token, **settings.model_dump(exclude={"token"})
+                )
+            except StaleSettings as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if not state.paused:
+                hold = None
             return status(state)
 
     @router.post("/priority")
     def prioritize(payload: _payload) -> Status:
-        nonlocal token
         try:
             item = Priority.model_validate(payload)
         except ValidationError as exc:
@@ -104,16 +98,19 @@ def scheduler_router(
                 422, "请核对调度版本、作业号、票据号和排序操作。"
             ) from exc
         with lock:
-            check(item)
             try:
                 state = scheduler.prioritize(
-                    job_id=item.job_id, ticket_id=item.ticket_id, action=item.action
+                    job_id=item.job_id,
+                    ticket_id=item.ticket_id,
+                    action=item.action,
+                    expected=item.token,
                 )
+            except StaleSettings as exc:
+                raise HTTPException(409, str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(
                     409, "该票据已不在等待队列，请刷新后核对。"
                 ) from exc
-            token = uuid4().hex
             return status(state)
 
     return router

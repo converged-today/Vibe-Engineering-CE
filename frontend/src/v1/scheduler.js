@@ -1,6 +1,7 @@
 // 调度预算属于当前服务。恢复工程、演示时钟与查看历史都不能修改预算或排序。
 import {hostGuard,hostHint,startupHint} from './host-guard.js'
 const endpoint = '/api/personal/scheduler'
+const scope=globalThis.window?.__VE_MAC__?'同一用户的桌面服务共用资源，按活动任务和当前设置中较低的上限派发。此处仅统计当前服务。':'此服务的所有工程共用预算。'
 const fields = [
   ['max_running','同时运行上限',1,8],
   ['cpu_threads','CPU 线程上限',1,1024],
@@ -10,7 +11,19 @@ const fields = [
 const integer = (n, min=0, max=Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(n) && n >= min && n <= max
 
+export function measurementHint(data) {
+  const m=data.measurements
+  if (!m) return '尚无受管进程实测数据。'
+  if (!integer(m.sampled,0,data.running)||!integer(m.peak_rss_mib,1)||typeof m.pressure!=='boolean'||
+      (m.pressure&&!data.paused)||(m.sampled?(!integer(m.threads,m.sampled)||!integer(m.rss_mib,1,m.peak_rss_mib)):
+        m.threads!==null||m.rss_mib!==null)) throw Error('进程采样无效。')
+  const latest=m.sampled?'已采样 '+m.sampled+' 个受管主进程 · 常驻内存 '+m.rss_mib+' MiB · '+m.threads+' 个线程。':'暂无实时样本。'
+  return (m.pressure?'常驻内存持续超过预算，已暂停新派发。请核对后手动恢复。':'')+
+    latest+'本次服务采样峰值 '+m.peak_rss_mib+' MiB。线程数含空闲线程，未统计子进程。'
+}
+
 function validResources(data) {
+  measurementHint(data)
   if (!fields.every(([key,,min,max]) => integer(data[key],min,max)) ||
       !integer(data.used_cpu_threads) || !integer(data.used_memory_mib) ||
       !Array.isArray(data.pending) || data.pending.length !== data.queued) return false
@@ -102,11 +115,11 @@ export function connectScheduler(view) {
         (current.startup_hold?'<div class="ve-note" data-startup-hold>'+startupHint(current)+'</div>':'') +
         '<p class="ve-sub">'+hostHint+'</p>' +
         (hasSchedulerResources?'<p class="ve-sub">已领取任务申请了 '+current.used_cpu_threads+' 个线程、'+
-          current.used_memory_mib+' MiB 内存。预算用于派发，实际占用由外部程序决定。</p>':'') +
+          current.used_memory_mib+' MiB 内存。预算用于派发，外部程序没有硬限制。</p><p class="ve-sub" data-measurements>'+measurementHint(current)+'</p>':'') +
         inputs.map(([key,label,min,max])=>'<label class="ve-field">'+label+
           '<input required type="number" name="'+key+'" min="'+min+'" max="'+max+'" value="'+current[key]+'"></label>').join('') +
         '<p><label><input type="checkbox" ' + (current.paused ? 'checked' : '') + '> 暂停派发新作业</label></p>' +
-        '<div class="ve-note">此服务的所有工程共用预算。暂停或调低预算不会中断运行。恢复派发或放宽预算可能立即启动排队作业。服务重启后恢复默认串行，旧票据不会自动重派。</div>' +
+        '<div class="ve-note">'+scope+'暂停或调低预算不会中断运行。恢复派发或放宽预算可能立即启动排队作业。服务重启后恢复默认串行，旧票据不会自动重派。</div>' +
         '<p role="alert"></p><div class="ve-act"><button class="btn primary">确认应用</button></div>'
       const pause = body.querySelector('[type=checkbox]')
       const button = body.querySelector('button')

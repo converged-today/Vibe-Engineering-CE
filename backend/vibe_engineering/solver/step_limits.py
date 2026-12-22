@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import uuid4
@@ -32,7 +33,7 @@ class _Limits(ctypes.Structure):
 
 @contextmanager
 def worker_job() -> Iterator[str]:
-    if os.name != "nt":
+    if sys.platform != "win32":
         raise OSError("该版本仅支持已核验的 Windows Gmsh 环境。")
     name = "Local\\VE-Step-" + uuid4().hex
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -62,6 +63,8 @@ def worker_job() -> Iterator[str]:
 
 
 def restrict_worker() -> None:
+    if sys.platform != "win32":
+        raise OSError("该版本仅支持已核验的 Windows Gmsh 环境。")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.OpenJobObjectW.restype = ctypes.c_void_p
     handle = ctypes.c_void_p(

@@ -7,12 +7,17 @@ import tempfile
 from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from threading import Lock, Timer, current_thread
 from typing import Literal, NamedTuple
+from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from .desktop_budget import DesktopBudget
+from .job_usage import Measurements, Reading, Tracker, observe
 
 MAX_RUNNING = 8
 MAX_CPU_THREADS = 1024
@@ -65,7 +70,15 @@ class _Budget(BaseModel):
     reserve_disk_mib: int = Field(default=0, ge=0, le=MAX_RESERVE_DISK_MIB)
 
 
+class StaleSettings(ValueError):
+    pass
+
+
 class SchedulerState(_Budget):
+    revision: str = Field(exclude=True, default="")
+    measurements: Measurements | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     running: int
     queued: int
     used_cpu_threads: int = 0
@@ -80,12 +93,15 @@ class _Task:
     key: DispatchKey | None
     resources: Resources
     bypasses: int = 0
+    slot: str = field(default_factory=lambda: uuid4().hex)
+    waiting: str = ""
 
 
 class _Decision(NamedTuple):
     reason: str = ""
     temporary: bool = False
     retry_disk: bool = False
+    free_mib: int | None = None
 
 
 def _disk_free_mib(folder: Path) -> int:
@@ -105,6 +121,7 @@ class LocalScheduler:
         reserve_disk_mib: int = 0,
         disk_free_mib: Callable[[Path], int] | None = None,
         disk_recheck_seconds: float = 2.0,
+        desktop: DesktopBudget | None = None,
     ):
         self._budget = _Budget(
             max_running=max_running,
@@ -115,6 +132,7 @@ class LocalScheduler:
         )
         if not math.isfinite(disk_recheck_seconds) or disk_recheck_seconds <= 0:
             raise ValueError("磁盘复查间隔必须为正数。")
+        self._desktop = desktop
         self._probe = disk_free_mib or _disk_free_mib
         self._recheck = disk_recheck_seconds
         self._timer: Timer | None = None
@@ -122,6 +140,8 @@ class LocalScheduler:
         self._pending: deque[_Task] = deque()
         self._running: set[_Task] = set()
         self._workers = 0
+        self._revision = uuid4().hex
+        self._usage = Tracker()
         self._closed = False
         self._pool = ThreadPoolExecutor(
             max_workers=MAX_RUNNING, thread_name_prefix="ve-job"
@@ -139,8 +159,9 @@ class LocalScheduler:
         if budget.paused:
             return _Decision("已暂停派发。")
         # 每次领取前重新探测。保守地扣除工作区内已领取任务的全部磁盘申请量。
+        available = None
         if task.key is not None and (
-            need.disk_mib or budget.reserve_disk_mib or need.uses_temp
+            self._desktop or need.disk_mib or budget.reserve_disk_mib or need.uses_temp
         ):
             try:
                 paths = [task.key[0]]
@@ -181,7 +202,7 @@ class LocalScheduler:
             return _Decision("，".join(shortage) + "。", temporary=True)
         if len(self._running) >= budget.max_running:
             return _Decision("已达到同时运行数上限。")
-        return _Decision()
+        return _Decision(free_mib=available)
 
     def _decisions(self) -> Iterator[tuple[_Task, _Decision]]:
         # 只有后面的任务实际获得资源才算一次跳过。查询和定时复查均不改变顺序。
@@ -196,18 +217,26 @@ class LocalScheduler:
 
     def _state(self) -> SchedulerState:
         pending = [
-            PendingJob.describe(t.key, t.resources, decision.reason)
+            PendingJob.describe(t.key, t.resources, decision.reason or t.waiting)
             for t, decision in self._decisions()
             if t.key is not None
         ]
         return SchedulerState(
             **self._budget.model_dump(),
+            revision=self._revision,
+            measurements=self._usage.state(),
             running=len(self._running),
             queued=len(self._pending),
             pending=pending,
             used_cpu_threads=sum(t.resources.cpu_threads for t in self._running),
             used_memory_mib=sum(t.resources.memory_mib for t in self._running),
         )
+
+    def share_desktop_budget(self, budget: DesktopBudget) -> None:
+        with self._lock:
+            if self._running or self._pending or self._desktop:
+                raise RuntimeError("只允许在服务启动时接入共享调度。")
+            self._desktop = budget
 
     def state(self) -> SchedulerState:
         with self._lock:
@@ -221,12 +250,14 @@ class LocalScheduler:
         cpu_threads: int | None = None,
         memory_mib: int | None = None,
         reserve_disk_mib: int | None = None,
+        expected: str | None = None,
     ) -> SchedulerState:
         with self._lock:
             if self._closed:
                 raise RuntimeError("调度器已关闭。")
+            self._check(expected)
             prior = self._budget
-            self._budget = _Budget(
+            proposed = _Budget(
                 max_running=prior.max_running if max_running is None else max_running,
                 paused=prior.paused if paused is None else paused,
                 cpu_threads=prior.cpu_threads if cpu_threads is None else cpu_threads,
@@ -235,8 +266,46 @@ class LocalScheduler:
                 if reserve_disk_mib is None
                 else reserve_disk_mib,
             )
-            self._dispatch()
+            if proposed != prior:
+                if self._desktop and self._running:
+                    try:
+                        self._desktop.update(
+                            proposed, proposed.paused and self._usage.pressure
+                        )
+                    except ValueError as exc:
+                        raise StaleSettings(str(exc)) from exc
+                self._budget = proposed
+                self._revision = uuid4().hex
+                self._usage.since = None
+                if not self._budget.paused:
+                    self._usage.pressure = False
+                self._dispatch()
             return self._state()
+
+    def _check(self, expected: str | None) -> None:
+        if expected is not None and expected != self._revision:
+            raise StaleSettings("调度设置或队列顺序已变化，请重新核对。")
+
+    def _record(self, task: _Task, reading: Reading | None) -> None:
+        with self._lock:
+            if (
+                self._usage.record(task, reading, self._budget.memory_mib)
+                and not self._budget.paused
+            ):
+                self._budget = self._budget.model_copy(update={"paused": True})
+                self._usage.pressure = True
+                if self._desktop:
+                    try:
+                        self._desktop.update(self._budget, True)
+                    except ValueError:
+                        logging.getLogger(__name__).warning(
+                            "暂停派发，无法同步桌面服务内存告警。"
+                        )
+                self._revision = uuid4().hex
+                self._dispatch()
+                logging.getLogger(__name__).warning(
+                    "受管进程常驻内存持续超过预算，已暂停新派发。"
+                )
 
     def submit(
         self,
@@ -263,9 +332,15 @@ class LocalScheduler:
                 raise
 
     def prioritize(
-        self, *, job_id: str, ticket_id: str, action: Literal["top", "up"]
+        self,
+        *,
+        job_id: str,
+        ticket_id: str,
+        action: Literal["top", "up"],
+        expected: str | None = None,
     ) -> SchedulerState:
         with self._lock:
+            self._check(expected)
             if action not in ("top", "up"):
                 raise ValueError("只支持置顶或上移。")
             for index, task in enumerate(self._pending):
@@ -273,6 +348,7 @@ class LocalScheduler:
                     if index:
                         del self._pending[index]
                         self._pending.insert(0 if action == "top" else index - 1, task)
+                    self._revision = uuid4().hex
                     self._dispatch()
                     return self._state()
             raise ValueError("未找到匹配的等待票据，作业可能已领取。")
@@ -325,6 +401,13 @@ class LocalScheduler:
             return None
         skipped = []
         for task, decision in self._decisions():
+            task.waiting = ""
+            if not decision.reason and self._desktop:
+                task.waiting = self._desktop.claim(
+                    task.slot, task.resources, self._budget, decision.free_mib
+                )
+                if task.waiting:
+                    decision = _Decision(task.waiting, temporary=True, retry_disk=True)
             if decision.retry_disk and not self._timer:
                 self._timer = Timer(self._recheck, self._retry_disk)
                 self._timer.daemon = True
@@ -347,13 +430,17 @@ class LocalScheduler:
                     self._workers -= 1
                     return
             try:
-                task.execute()
+                with observe(partial(self._record, task)):
+                    task.execute()
             except Exception:
                 task.abandon()
                 logging.getLogger(__name__).exception("本机作业执行异常，未重复派发。")
             finally:
                 with self._lock:
+                    if self._desktop:
+                        self._desktop.release(task.slot)
                     self._running.remove(task)
+                    self._usage.samples.pop(task, None)
                     # 释放大任务可能同时满足多个小任务的预算。
                     self._dispatch()
 

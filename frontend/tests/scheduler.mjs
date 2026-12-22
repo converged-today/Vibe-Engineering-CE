@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {connectScheduler} from '../src/v1/scheduler.js'
+import {connectScheduler,measurementHint} from '../src/v1/scheduler.js'
 
 const session = {workspace:'workspace', hasScheduler:true}
 const state = {running:1, queued:2, paused:false, max_running:1, token:'a'.repeat(32)}
@@ -94,4 +94,12 @@ test('排序只发送票据、作业、操作与当前调度版本，过期请�
     {job_id:job.job_id,ticket_id:job.ticket_id,token:budget.token,action:'top'},
     {job_id:entry(1).job_id,ticket_id:entry(1).ticket_id,token:next.token,action:'up'},
   ])
+})
+
+test('实测单列受管范围，过量需重新确认，缺测不补零',()=>{
+  const m={sampled:1,threads:3,rss_mib:8,peak_rss_mib:9,pressure:true}
+  const hint=changes=>measurementHint({...state,paused:true,measurements:{...m,...changes}})
+  assert.match(hint(),/暂停新派发.*常驻内存 8 MiB.*峰值 9 MiB/)
+  assert.match(hint({sampled:0,rss_mib:null,threads:null}),/暂无实时样本/)
+  for (const bad of [{sampled:0},{sampled:2},{rss_mib:10},{threads:'3'},{pressure:1}]) assert.throws(()=>hint(bad))
 })
