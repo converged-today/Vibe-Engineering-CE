@@ -226,6 +226,7 @@ if __name__ == "__main__":
         "v1-flow",
         "v1-trials",
         "v1-session",
+        "v1-project-activity",
         "v1-panes",
         "v1-recovery",
         "v1-handbook",

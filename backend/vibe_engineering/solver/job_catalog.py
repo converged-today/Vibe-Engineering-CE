@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from . import contact_jobs, jobs, mechanics_jobs, model_jobs
 from .job_summary import JobSummary, ModelJobSummary, TicketSummary
+from .model_extraction import Extraction
 
 type Ticket = (
     jobs.Ticket | model_jobs.ModelTicket | contact_jobs.Ticket | mechanics_jobs.Ticket
@@ -50,6 +51,7 @@ class Registration:
     event: dict[str, str] | None
     started_at: str | None = None
     finished_at: str | None = None
+    extractions: tuple[Extraction, ...] = ()
 
     def timeline(self) -> list[dict[str, str]]:
         ticket = self.ticket
@@ -69,6 +71,43 @@ class Registration:
                 events.append(_event(self.source, ticket, "stop_requested", stop))
         if self.event is not None:
             events.append(self.event.copy())
+        return events
+
+    def evidence(self) -> list[dict[str, str]]:
+        """只读原执行与提取尝试。重读成功不改写求解结束时的首次提取结论。"""
+        events = self.timeline()
+        if not self.extractions:
+            return events
+        if not self.finished_at or not self.ticket.get("run_id") or not self.event:
+            raise ValueError("提取记录缺少原运行或终态")
+        events[-1] = _event(
+            self.source, self.ticket, self.extractions[0].status, self.finished_at
+        )
+        before = timestamp(self.started_at or self.ticket["submitted_at"])
+        for item in self.extractions:
+            start, end = timestamp(item.started_at), timestamp(item.finished_at)
+            if not before <= start <= end:
+                raise ValueError("提取尝试时间顺序异常")
+            before = end
+            kind = "interrupted" if item.interrupted else item.status
+            event_id = sha256(
+                "\0".join(
+                    (
+                        self.ticket["ticket_id"],
+                        item.extraction_id,
+                        kind,
+                        item.finished_at,
+                    )
+                ).encode()
+            ).hexdigest()
+            events.append(
+                {
+                    "id": event_id,
+                    "kind": "result." + kind,
+                    "at": item.finished_at,
+                    "extraction_id": item.extraction_id,
+                }
+            )
         return events
 
     @classmethod
@@ -124,7 +163,7 @@ class Registration:
         started = record.started_at if summary.run_id else None
         finished = record.finished_at if summary.status in TERMINAL else None
         event = _event(source, ticket, summary.status, finished) if finished else None
-        return cls(source, ticket, event, started, finished)
+        return cls(source, ticket, event, started, finished, tuple(record.extractions))
 
 
 def registrations(

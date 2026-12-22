@@ -51,12 +51,12 @@ def capabilities(
             features[name] = Feature(available=not missing, missing=missing)
 
     register(
-        "assistant assistant-receipts analysis-bench analysis-trials document-pdf cleanup object-transactions object-history object-patch session-patch session-events session-receipts recovery material-library"
+        "assistant assistant-receipts analysis-bench analysis-trials document-pdf cleanup object-transactions object-history object-patch session-patch session-events project-activity blob-chunks session-receipts recovery material-library"
     )
     register("kit", "personal-kit")
     register("archive", "modal-archive")
     register(
-        "models model-batches job-browser model-stress model-summaries model-reports model-extraction scheduler scheduler-resources job-cancel job-stop job-logs job-live-logs job-log-export",
+        "models model-batches job-browser model-stress model-summaries model-reports model-extraction scheduler scheduler-resources restart-drill job-cancel job-stop job-logs job-live-logs job-log-export",
         "calculix",
     )
     register("deck-summaries deck-extraction", "calculix", "modal-deck")
@@ -66,7 +66,7 @@ def capabilities(
         "gmsh",
     )
     register(
-        "mechanics mechanics-v2 mechanics-v3 mechanics-v4 contact job-summaries mesh-extraction",
+        "mechanics mechanics-v2 mechanics-v3 mechanics-v4 contact job-summaries mesh-extraction mesh-plans",
         "gmsh",
         "calculix",
     )

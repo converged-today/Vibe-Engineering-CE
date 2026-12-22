@@ -9,6 +9,7 @@ import {bindQuality,refusedQuality} from './quality-request.js'
 import {bindCaseCopy,bindCaseHistory,guardMesh,stepCaseView,meshTemplate} from './step-cases.js'
 import {bindMeshActions,compatibleIndex} from './mesh-actions.js'
 import {replayCover,replayHistory} from './cover-replay.js'
+import {bindMeshPlan,canPlan} from './step-plan.js'
 
 const endpoint='/api/personal/step-mesh'
 const originalProfiles=[['gap-refined','曲面接触加密'],['clamp-refined','螺栓圆边加密']]
@@ -38,7 +39,7 @@ async function exchange(view,suffix,options) {
     }
     throw failure
   }
-  if (response.headers.get('X-VE-Workspace')!==workspace) throw Error('工作区已切换，请重新打开。')
+  if (response.headers.get('X-VE-Workspace')!==workspace||view.session.workspace!==workspace) throw Error('工作区已切换，请重新打开。')
   return response
 }
 
@@ -47,21 +48,34 @@ async function generate(view,bytes,settings,signal) {
   const params=new URLSearchParams(settings)
   const headers=view.session.hasMeshQuality?{'X-VE-Mesh-Quality':'1'}:{}
   const info=await (await exchange(view,'?'+params,{method:'POST',body:bytes,signal,headers})).json()
+  return collectMesh(view,bytes,settings,signal,info,workspace)
+}
+
+async function collectMesh(view,bytes,settings,signal,info,workspace=view.session.workspace) {
+  function guard(){
+    signal.throwIfAborted()
+    if(view.session.workspace!==workspace)throw Error('工作区已切换，请重新打开。')
+  }
+  guard()
   if ((settings.profile||refinements.has(info.strategy)) && (info.strategy!==settings.profile||info.solids!==2)) throw Error('局部加密设置与网格回执不符。')
   if (!info.mesh_id || info.input_sha256!==await fingerprint(bytes)) throw Error('输入文件摘要不匹配。')
+  guard()
   const download=await exchange(view,'/'+encodeURIComponent(info.mesh_id)+'/mesh.inp',{signal})
   const inp=await download.arrayBuffer()
   if (info.mesh_sha256!==await fingerprint(inp)) throw Error('网格文件损坏，请重新生成。')
+  guard()
   const sidecar=await exchange(view,'/'+encodeURIComponent(info.mesh_id)+'/topology.json',{signal})
   const bytesMap=await sidecar.arrayBuffer()
   if (info.topology_sha256!==await fingerprint(bytesMap)) throw Error('面映射摘要不一致，已停止绑定。')
   decodeMesh(reader.decode(inp),info,JSON.parse(reader.decode(bytesMap)))
-  signal.throwIfAborted()
+  guard()
   // 用与原生文档相同的不可变存储，版本之间共享源件，备份不依赖原机生成目录。
   const source=await putBytes(workspace,bytes)
+  guard()
   const mesh=await putBytes(workspace,inp)
+  guard()
   const topology=await putBytes(workspace,bytesMap)
-  signal.throwIfAborted()
+  guard()
   const {mesh_id,nodes,elements,solids,element_type,size_mm,min_quality,quality_metric,source_unit,gmsh_version}=info
   return {source,version:{mesh_id,mesh,topology,strategy:info.strategy,nodes,elements,solids,element_type,size_mm,
     min_quality,quality_metric,source_unit,gmsh_version,settings,worst_element:info.worst_element,
@@ -682,6 +696,7 @@ async function showMesh(view,el,id,statics=false) {
         ${record.versions.map((item,i)=>`<button type="button" class="ve-q ${i===record.selected?'ve-on':''}" data-mesh-index="${i}" aria-pressed="${i===record.selected}">
           <span>M${i+1} · ${E(item.element_type)}<br><small>${numberText(item.size_mm)} mm</small></span></button>`).join('')}
         ${topology?`<button type="button" class="ve-q" data-reuse-mesh>${view.ico('layers')}复用网格</button>`:''}
+        ${topology&&canPlan(view,node)?'<button type="button" class="ve-q" data-mesh-plan>'+view.ico('git-fork')+'多分析准备</button>':''}
         ${topology&&session.hasMesh?`<button type="button" class="ve-q" data-mesh-copy="case">${view.ico('copy')}复制工况</button>
         <button type="button" class="ve-q" data-mesh-copy="strategy">${view.ico('git-compare')}新增对算方案</button>
         <p class="ve-sub">工况 ${E(node.meshCaseId||node.id)}<br>方案 ${E(node.meshStrategyId||node.id)}</p>`:''}
@@ -756,6 +771,7 @@ async function showMesh(view,el,id,statics=false) {
   el._dispose=renderer.dispose
   bindQuality(view,el,node,version,inp,exchange)
   bindMeshActions(view,el,node,record,version,mesh)
+  bindMeshPlan(view,el,node,current,collectMesh)
   bindCaseCopy(view,el,node,compatibleIndex,current)
   bindCaseHistory(scoped,el,node,current)
   el.querySelector('[data-file=step]').onclick=async()=>{

@@ -1,15 +1,22 @@
 """本机 STEP 实体网格。仅接收原始字节和尺寸参数，不启动求解。"""
 
 import re
+import sqlite3
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
+from typing import Annotated, Any
 
 import anyio
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import ValidationError
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
+from vibe_engineering.api.job_request import workspace_command
+from vibe_engineering.application.mesh_plans import MeshPlans
+from vibe_engineering.solver import mesh_plans
+from vibe_engineering.solver.scheduler import LocalScheduler
 from vibe_engineering.solver.step_mesh import (
     REFINED,
     CancelledMesh,
@@ -23,6 +30,8 @@ from vibe_engineering.solver.step_mesh import (
     read_topology,
 )
 from vibe_engineering.solver.step_source import MAX_STEP, InvalidStep
+from vibe_engineering.workspace.portable import CorruptBlob, MissingBlob
+from vibe_engineering.workspace.project import ResyncRequired
 
 __all__ = ["check_gmsh", "step_mesh_router"]
 
@@ -68,11 +77,65 @@ async def _upload(request: Request) -> bytes:
     return bytes(source)
 
 
-def step_mesh_router(workspace: Path, gmsh: Path) -> APIRouter:
+def step_mesh_router(
+    workspace: Path, gmsh: Path, *, scheduler: LocalScheduler | None = None
+) -> APIRouter:
     router = APIRouter(prefix="/api/personal/step-mesh")
     root = mesh_root(workspace)
     gmsh = gmsh.absolute()
     active = Lock()
+    if scheduler is not None:
+        plans = MeshPlans(workspace, gmsh, scheduler, active)
+        commands: dict[str, type[mesh_plans.History]] = {
+            "preview": mesh_plans.Preview,
+            "submit": mesh_plans.Confirm,
+            "read": mesh_plans.Read,
+            "history": mesh_plans.History,
+            "cancel": mesh_plans.Cancel,
+            "retry": mesh_plans.Retry,
+        }
+
+        @router.post("/plans/{operation}")
+        def plan(
+            operation: str,
+            request: Request,
+            data: Annotated[dict[str, object], Depends(workspace_command)],
+        ) -> dict[str, Any]:
+            projects = request.headers.getlist("x-ve-project-id")
+            if operation not in commands:
+                raise HTTPException(404, "未知准备操作。")
+            if (
+                len(projects) != 1
+                or not projects[0]
+                or ("confirmed" in data and data["confirmed"] is not True)
+            ):
+                raise HTTPException(422, "请核对工程标识与明确确认。")
+            try:
+                command = commands[operation].model_validate(data)
+            except ValidationError as exc:
+                raise HTTPException(422, "请核对准备要求、尺寸和请求号。") from exc
+            try:
+                return plans.control(projects[0], command)
+            except (
+                KeyError,
+                IndexError,
+                TypeError,
+                AttributeError,
+                ResyncRequired,
+                ValidationError,
+                MissingBlob,
+                CorruptBlob,
+                DamagedMesh,
+            ) as exc:
+                raise HTTPException(
+                    409, "请核对原工程、网格版本与 STEP 原件。"
+                ) from exc
+            except LookupError as exc:
+                raise HTTPException(404, "未找到网格计划或网格资料。") from exc
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except (OSError, sqlite3.Error) as exc:
+                raise HTTPException(503, "请检查 Gmsh 环境与网格准备记录。") from exc
 
     @router.post("", response_model=MeshSummary)
     async def generate(request: Request) -> MeshSummary | JSONResponse:

@@ -9,6 +9,7 @@ import {logIdentity,mountJobLog} from './job-log.js'
 import {jobBrowser} from './job-browser.js'
 import {modelBatches} from './model-batches.js'
 import {jobInbox} from './job-inbox.js'
+import {restartDrill,restartLimit} from './restart-drill.js'
 import {hostGuard,hostHint,isolatedHint,live} from './host-guard.js'
 import {liveLogIdentity,mountLiveLog} from './job-live-log.js'
 import {mountJobStop,stopped,stopRequested} from './job-stop.js'
@@ -86,6 +87,7 @@ export function connectTickets(view) {
   const browser=jobBrowser(view,item=>monitor(item.job_id,item))
   const batches=modelBatches(view,item=>monitor(item.job_id,item),refresh,describe)
   const inbox=jobInbox(view,()=>jobs,describe,item=>monitor(item.job_id,item))
+  const drill=restartDrill(view)
   const busy = () => sending || jobs.some(live)
   const launchState=previous=>disabled()?'disabled title="'+disabledHint+'"':blocked(previous)?'disabled':''
   const blocked = previous => {
@@ -309,6 +311,7 @@ export function connectTickets(view) {
       const actions = `${paged&&!showLog&&job.run_id&&(['completed','failed','incomplete'].includes(job.status)||stopped(job))?'<p class="ve-sub">缺少可核实的运行信息或日志摘要，无法读取求解日志。</p>':''}
         ${stopRequested(job)?'<p class="ve-sub" data-stop-time>停止请求已登记　'+esc(job.stop_requested_at)+(job.status==='running'?' · 等待进程退出':'')+'</p>':''}
         ${live(job)||job.status==='unknown'?'<p class="ve-note" data-host-notice>'+esc(live(job)?hostHint:isolatedHint)+'</p>':''}
+        ${restartLimit(job)?'<p class="ve-sub" data-restart-limit>'+esc(restartLimit(job))+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
         ${finished(job) && !disabled() && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
@@ -714,7 +717,7 @@ export function connectTickets(view) {
     confirmMechanics:(kind,frozen,source,link)=>submit(mechanicsItem(kind,frozen),null,source,link),
     confirmContact:(frozen,source,link)=>submit(contactItem(frozen),null,source,link),
     confirmModel:(model,source,link)=>submit(model,null,source,link),
-    launch:()=>browser.launch()+batches.launch()+button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',launchState(retry?.requestId)):'')+
+    launch:()=>browser.launch()+batches.launch()+drill.launch()+button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',launchState(retry?.requestId)):'')+
       (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',launchState(pending)):''),
     count:status=>jobs.filter(j=>j.status===status).length,
     get unavailable(){return unavailable},

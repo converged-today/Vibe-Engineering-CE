@@ -46,6 +46,34 @@ def test_same_port_after_workspace_switch(tmp_path: Path) -> None:
         assert not (tmp_path / "b").exists()
 
 
+def test_ambiguous_command_headers_never_create_a_project(tmp_path: Path) -> None:
+    work = tmp_path / "duplicate"
+    with TestClient(create_app(work), base_url="http://localhost") as client:
+        key = client.get(URL).headers["x-ve-workspace"]
+        body = {"expected_revision": 0, "state": _state()}
+        for name, value in (
+            ("X-VE-Workspace", key),
+            ("X-VE-Project-Id", "a" * 32),
+            ("Idempotency-Key", "one"),
+            ("Content-Type", "application/json"),
+        ):
+            for second in (value, "different"):
+                headers = [(name, value), (name.lower(), second)]
+                result = client.put(URL, json=body, headers=headers)
+                assert result.status_code == 422 and "重复" in result.json()["detail"]
+        for name in ("Origin", "Sec-Fetch-Site"):
+            assert (
+                client.put(
+                    URL,
+                    json=body,
+                    headers=[(name, "http://localhost"), (name.lower(), "other")],
+                ).status_code
+                == 403
+            )
+        assert client.get(URL).json() == EMPTY
+        assert not work.exists()
+
+
 def test_personal_kit_only_exposes_editor_and_manual(tmp_path: Path) -> None:
     kit = tmp_path / "kit"
     (kit / "SolidCraft").mkdir(parents=True)

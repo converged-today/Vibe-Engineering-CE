@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import NamedTuple, Self
 from uuid import UUID, uuid4
 
+from vibe_engineering.workspace.project_activity import check_available
 from vibe_engineering.workspace.project_events import (
     EventLog,
     ResyncRequired,
@@ -194,6 +195,7 @@ class _Project:
         patch_sha256: str | None = None,
     ) -> int:
         revision = self.revision + 1
+        check_available(self.db, request_id)
         stamp = datetime.now(UTC).isoformat()
         if patch_sha256 is None:
             self.register(revision, body, stamp, request_id)

@@ -18,6 +18,7 @@ from vibe_engineering.application.objects import (
     ProjectId,
     RelationChange,
 )
+from vibe_engineering.workspace import project_activity
 from vibe_engineering.workspace.portable import (
     BlobStore,
     CorruptBlob,
@@ -37,14 +38,11 @@ class DamagedCAD(Exception):
     pass
 
 
-class RequestIdReused(Exception):
-    pass
-
-
 class MissingReceipt(Exception):
     pass
 
 
+RequestIdReused = project_activity.RequestIdReused
 RequestId = Annotated[str, Field(pattern=r"^[!-~]{1,128}$")]
 
 

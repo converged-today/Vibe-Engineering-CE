@@ -24,6 +24,8 @@ from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
 from vibe_engineering.api.personal import personal_router
 from vibe_engineering.api.portable import portable_router
+from vibe_engineering.api.project_events import project_events_router
+from vibe_engineering.api.restart_drill import restart_drill_router
 from vibe_engineering.api.scheduler import scheduler_router
 from vibe_engineering.core.errors import Refused
 from vibe_engineering.core.tool_result import ToolResult
@@ -78,10 +80,14 @@ def create_app(
     app = FastAPI(
         title="Vibe Engineering CE", docs_url=None, redoc_url=None, lifespan=lifespan
     )
+    app.state.scheduler = scheduler
     workspace = workspace.resolve()
     project = sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
     archive = ModalArchive(modal_archive) if modal_archive is not None else None
     app.include_router(personal_router(workspace))
+    app.include_router(
+        project_events_router(workspace, solver=solver, deck=deck, gmsh=gmsh)
+    )
     app.include_router(analysis_bench_router)
     app.include_router(trials_router(workspace))
     app.include_router(document_router(workspace))
@@ -107,7 +113,7 @@ def create_app(
         from vibe_engineering.solver.cover_replay import REPLAY_SOURCES
 
         check_gmsh(gmsh)
-        app.include_router(step_mesh_router(workspace, gmsh))
+        app.include_router(step_mesh_router(workspace, gmsh, scheduler=scheduler))
         app.include_router(step_edit_router(workspace, gmsh))
         app.include_router(quality_router(workspace))
         app.include_router(mapping_router(workspace, gmsh))
@@ -126,7 +132,14 @@ def create_app(
         r05.check_solver(solver)
         assert scheduler is not None
         hold = startup_hold(workspace, solver, deck=deck, mesh=gmsh is not None)
+        if gmsh is not None:
+            from vibe_engineering.solver.mesh_plans import startup_hold as mesh_hold
+
+            preparation = mesh_hold(workspace)
+            if preparation == "unreadable" or not hold:
+                hold = preparation
         app.include_router(scheduler_router(scheduler, hold))
+        app.include_router(restart_drill_router(workspace))
         app.include_router(job_browser_router(workspace, solver, deck=deck, gmsh=gmsh))
         app.include_router(model_router(workspace, solver, scheduler=scheduler))
         if gmsh is not None:
@@ -179,7 +192,11 @@ def create_app(
         host = request.headers.get("host", "").lower()
         origin = request.headers.get("origin")
         if (
-            not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d{1,5})?", host)
+            any(
+                len(request.headers.getlist(name)) > 1
+                for name in ("host", "origin", "sec-fetch-site")
+            )
+            or not re.fullmatch(r"(127\.0\.0\.1|localhost)(:\d{1,5})?", host)
             or (origin is not None and origin.lower() != "http://" + host)
             or request.headers.get("sec-fetch-site") == "cross-site"
         ):
@@ -190,6 +207,20 @@ def create_app(
             )
         path = request.url.path
         personal = path.startswith("/api/personal/")
+        if personal:
+            # 同一标识即使取值相同也不可重复，避免代理、框架和业务入口各取不同值。
+            controls = [
+                name.lower()
+                for name, _ in request.scope["headers"]
+                if name.lower().startswith(b"x-ve-")
+                or name.lower()
+                in (b"idempotency-key", b"content-type", b"content-length")
+            ]
+            if len(controls) != len(set(controls)):
+                return JSONResponse(
+                    {"detail": "工作区、操作标识或请求头重复，请重新核对。"},
+                    status_code=422,
+                )
         if personal and request.headers.get("x-ve-workspace", project) != project:
             return JSONResponse({"detail": "本机工作区已切换。"}, status_code=409)
         if (

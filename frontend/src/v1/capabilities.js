@@ -1,11 +1,11 @@
 // 仅映射工作台已支持的能力。旧服务仍通过会话响应头提供开关。
 const features = [
   'assistant', 'assistant-receipts', 'object-transactions', 'analysis-bench', 'analysis-trials', 'document-pdf', 'cleanup', 'kit', 'archive', 'recovery', 'step-edit', 'step-replay', 'topology-mapping',
-  'mesh', 'mesh-quality', 'balanced-mesh', 'graded-mesh', 'material-library',
+  'mesh', 'mesh-plans', 'mesh-quality', 'balanced-mesh', 'graded-mesh', 'material-library',
   'mechanics', 'mechanics-v2', 'mechanics-v3', 'mechanics-v4', 'connectors',
   'contact', 'models', 'model-batches', 'job-browser', 'job-summaries', 'model-summaries', 'deck-summaries', 'deck-extraction', 'model-reports', 'model-extraction', 'model-stress', 'mesh-extraction',
-  'object-history', 'object-patch', 'scheduler', 'scheduler-resources', 'job-cancel', 'job-stop', 'job-logs', 'job-live-logs', 'job-log-export',
-  'session-patch', 'session-events', 'session-receipts',
+  'object-history', 'object-patch', 'scheduler', 'scheduler-resources', 'restart-drill', 'job-cancel', 'job-stop', 'job-logs', 'job-live-logs', 'job-log-export',
+  'session-patch', 'session-events', 'project-activity', 'blob-chunks', 'session-receipts',
 ]
 
 export async function readCapabilities(headers, workspace) {

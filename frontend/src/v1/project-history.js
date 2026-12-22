@@ -1,4 +1,6 @@
 // 第 08、09 章。独立游标只读保存事件，历史标识不映射到可能已被替换的当前节点。
+import {projectActivity} from './project-activity.js'
+
 const labels={'design.promoted':'设计升版','assembly.adopted':'装配采用','result.accepted':'结果采信','report.locked':'报告锁定'}
 const size=30
 export function operation(row,systems){
@@ -15,11 +17,13 @@ export function projectHistory(view){
   const {session,esc}=view,project=session.projectId
   if(!session.hasSessionEvents||!project)return view.toast('请先保存工程后再查阅记录。')
   view.modal('工程变更',`<div class="ve-note">按保存点查阅各系统，最新记录在前。采信记录只表示当时的选择，运行原件需单独核验。</div>
+    ${session.hasProjectActivity?'<div class="ve-act"><button class="btn" data-stream>工程事件</button></div>':''}
     <div data-events></div><div class="ve-act">
       <button class="btn" data-prev>更早</button><span role="status"></span>
       <button class="btn" data-next>更新</button></div>`,body=>{
     const list=body.querySelector('[data-events]'),status=body.querySelector('[role=status]')
     const prev=body.querySelector('[data-prev]'),next=body.querySelector('[data-next]')
+    body.querySelector('[data-stream]')?.addEventListener('click',()=>projectActivity(view))
     async function load(after){
       prev.disabled=next.disabled=true
       list.replaceChildren()

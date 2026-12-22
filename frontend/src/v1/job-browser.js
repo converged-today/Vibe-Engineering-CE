@@ -1,6 +1,7 @@
 // 本机登记仅用于定位。详情、运行输出和日志必须走原票据核验。
 import {kinds,mechanicsName,same} from './mechanics-state.js'
 import {fingerprint} from './portable.js'
+import {projectActivity} from './project-activity.js'
 
 const states={queued:'排队',running:'运行中',completed:'执行完成',failed:'失败',
   incomplete:'输出不完整',canceled:'已取消',unknown:'待核实'}
@@ -170,7 +171,8 @@ export function jobBrowser(view,open){
       '<select aria-label="查询范围" name="mode">'+options({jobs:'已关联作业',timeline:'作业时间线',events:'终态事件',unassigned:'工作区未关联'})+'</select>'+
       '<select aria-label="事件阶段" name="stage" hidden disabled>'+option('','全部阶段')+options(stages)+'</select>'+
       '<select aria-label="作业状态" name="status">'+option('','全部状态')+options(states)+'</select>'+
-      '<button class="btn" type="submit">刷新</button></div>'+
+      '<button class="btn" type="submit">刷新</button>'+
+      (view.session.hasProjectActivity?'<button class="btn" type="button" data-stream>工程事件</button>':'')+'</div>'+
       '<div class="ve-row" data-scope style="flex-wrap:wrap;margin-top:8px">'+
       '<select aria-label="目录项目" name="catalog">'+option('','所有项目')+db.catalog.map(([id,name])=>option(id,name+' · '+id)).join('')+'</select>'+
       '<select aria-label="所属系统" name="system"></select>'+
@@ -179,6 +181,7 @@ export function jobBrowser(view,open){
       '<p class="ve-sub" data-summary></p><div data-results></div>'+
       '<div class="ve-act"><button class="btn" data-prev>上一页</button><button class="btn" data-next>下一页</button></div>',body=>{
         const el=k=>body.querySelector('[data-'+k+']'),form=el('job-browser'),fields=form.elements
+        el('stream')?.addEventListener('click',()=>query.active()&&projectActivity(view))
         const systems=()=>{
           fields.system.innerHTML=option('','全部系统')+db.systems.filter(xs=>!fields.catalog.value||xs[1]===fields.catalog.value)
             .map(([id,,name])=>option(id,name+' · '+id)).join('')

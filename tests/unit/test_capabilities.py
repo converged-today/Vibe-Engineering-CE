@@ -23,6 +23,8 @@ def test_get_capabilities_is_read_only_and_scoped(tmp_path: Path) -> None:
         assert headers["x-ve-workspace"] == response.headers["x-ve-workspace"]
         assert headers["x-ve-capabilities"] == str(catalog["schema_version"]) == "1"
         assert headers["x-ve-session-patch"] == headers["x-ve-object-patch"] == "1"
+        assert headers["x-ve-blob-chunks"] == "1"
+        assert headers["x-ve-project-activity"] == "1"
         assert headers["x-ve-session-events"] == headers["x-ve-session-receipts"] == "1"
         assert catalog["features"]["deck-summaries"]["missing"] == [
             "calculix",
@@ -58,6 +60,7 @@ def test_features_require_all_dependencies(gmsh: bool, solver: bool) -> None:
         "deck-extraction",
         "scheduler",
         "scheduler-resources",
+        "restart-drill",
         "job-cancel",
         "job-stop",
         "job-logs",
@@ -65,7 +68,13 @@ def test_features_require_all_dependencies(gmsh: bool, solver: bool) -> None:
         "job-log-export",
     ):
         assert catalog.features[name].available is solver
-    for name in ("contact", "mechanics-v4", "job-summaries", "mesh-extraction"):
+    for name in (
+        "contact",
+        "mechanics-v4",
+        "job-summaries",
+        "mesh-extraction",
+        "mesh-plans",
+    ):
         assert catalog.features[name].available is (gmsh and solver)
     headers = catalog.legacy_headers()
     assert ("X-VE-Replay-Sources" in headers) is gmsh
