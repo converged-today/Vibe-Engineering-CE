@@ -17,6 +17,14 @@ uv run --locked --no-dev vibe-ce-api --workspace ./workspace/preview
 
 打开 [本机工作台](http://127.0.0.1:8765/)。首次启动进入发动机示例。浏览项目、建节点、切换方案无需安装 CAD、求解器或外部助手。
 
+已安装 Xcode 命令行工具的 Mac 还可在前端构建后用下方命令启动菜单栏工作台。同一工作区选一个启动方式即可。
+
+```sh
+uv run --locked --no-dev python -I -B scripts/start_macos.py --workspace ./workspace/preview
+```
+
+关闭窗口会收起到菜单栏。要结束本机服务，请在菜单栏选择「退出」，先处理未保存的编辑和运行中的作业。
+
 ## 从自己的项目开始
 
 1. 点左上角「项目中心 → 新建项目」，填写名称和编号，例如“工装设计”和 `FIXTURE`。

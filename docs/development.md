@@ -33,7 +33,7 @@
 - **外部网格**　自建分析在「核对结果 → 核验归档」复查网格、输入、票据和输出。正式版首份合格结果按工况采信，重试列为候选，更换须填写理由，重开须再核验。静力绑定时显式勾选应力输出，重新预检与冻结后，需求和文档可分别引用最大位移（mm）和全模型节点 Mises 峰值（MPa）。`{{分析结果:load#fixed#mises}}` 按 FRD 的节点平均分量计算，保留节点号、单元和摘要。模态可引用原始第 N 阶频率（Hz）。例如 `{{分析结果:modes#fixed#2}}` 取第二阶。省略阶次默认首阶，缺阶提示待核验。
 - **STEP**　网格页复制工况或新增对算方案只带入当前网格和已应用条件，须分别复核。「工况运行记录」只列本工况、方案、网格与条件匹配的票据。旧票据在本机作业回看。重算须回原网格页。
 - **验证算例**　八类分析可选第 10 或 12 章参数，冻结 SI 输入并计算解析参考。独立回读保留 JSON 的 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。[算例接口](../backend/vibe_engineering/api/analysis_bench.py)用 `X-VE-Workspace` 和 `/api/personal/analysis-bench/{kind}`，支持取参、冻结和核对。
-- **工况模拟**　自建系统打开谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力分析。选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。可按票据提取和对比，导出记录 JSON 与逐点 CSV。改参须重新预检。模拟使用独立 SI 小模型，不派发工程作业，不参与采信。
+- **工况模拟**　自建系统打开谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力分析。选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。按原票据回读两次模拟，导出双记录 JSON、逐点 CSV 和 SVG 曲线。仅在采样、单位和物理量一致时求差，未配对振型只并列展示。改参须重新预检。模拟使用独立 SI 小模型，不派发工程作业，不参与采信。
 - **工况组**　预检后「保存工况参数」或「另存为新工况」。在关系图右键分析，选「按工况打组」，至少选两项。逐项核对参数、冻结和确认，未收到回执时重送原请求。组外工况保持原样。
 - **装配与质量**　同一父装配可复用零件，按位置核对固定配合、平移和转角，再明确采用正式版。按各位置所选版本核对体积、密度和设计质量。附加质量按工况单列，登记值不写入求解输入。
 
@@ -47,6 +47,8 @@
 
 ### 批量实算与监控 · 第 05、09 章
 
+在自建系统的 STEP 网格页选择「多分析准备」。预览静力与模态的配方，确认后同源同配方只准备一次。取消前先查看剩余使用者。失败只重试对应任务，重开按原计划回查。网格完成后仍须分别指派材料、选面、预检、冻结并确认运行。
+
 1. 在自建系统为静力、模态工况分别绑定外部 INP 网格并冻结。回到可编辑 Flow，点「本机作业 → 批量实算」。选 1–8 个目标，复核网格、材料、支承、载荷和输入摘要后再确认。相同设计、原件和单位共用一次网格检查，各工况独立登记票据。单项与批次共用活动作业检查。同一设计与工况的相同输入重新冻结，仍须先核对排队、运行或状态不明的原票据。
 2. 在同一浏览器标签页刷新后，先回查待核实批次。只有本机确认未登记、工程修订未变时，才可手动重送原请求。临时索引最多保存 20 条，存储不可用时仅在当前页面保留。重算使用新号。撤销本批排队前先查看影响，已启动作业逐项处理。
 3. 「作业查询」按目录、系统、分析、工况和状态筛选。查询快照保留 5 分钟，失效后刷新。来源不能确认的作业单列。双击当前系统的外部网格作业，按提交时的原件与票据只读回看。
@@ -56,7 +58,6 @@
 在「本机作业 → 作业查询 → 作业时间线」按提交、启动、请求停止或终态筛选。每行分别显示发生过的事件和查询时的状态。排队撤销没有启动记录，请求停止也可能以正常完成结束。点「原票据」核对原运行。缺少提交时间或证据矛盾时拒绝生成时间线，其他未记录的阶段留空。
 
 [批次接口](../backend/vibe_engineering/api/models.py)在 `/api/personal/model-batches/` 下，`plan` 预览，`submit` 登记，`history` 和 `read` 回查，`cancel` 撤销排队。POST 须带 `X-VE-Workspace` 和 `X-VE-Project-Id`。分页用 GET `/api/personal/job-browser`。仅 `mode=timeline` 接受 `stage=submitted|started|stop_requested|terminal`，按事件分页。`mode=events` 保留原终态查询。查询不写入工程。
-
 
 服务声明 `job-stop` 且原作业详情返回 `can_stop: true` 时，在「监控 → 请求停止」核对工况、耗时和影响。确认后向详情路径追加 `/stop`，用 POST 提交 `X-VE-Workspace` 头和原 `ticket_id`、`request_id`、`run_id`、`input_sha256`。同一运行重送只查回执。
 
@@ -86,7 +87,13 @@
 
 隔离回归可执行 `uv run --locked pytest -q tests/unit/test_{model,r05,contact,mechanics}_extraction.py`。
 
+实时日志跨页断线后用「续读新增」按行号接续。归档可导出当前脱敏片段。片段按 500 行划分，核对字节范围、原文摘要与前段摘要，拒绝截断和同名替换。服务诊断日志独立轮换，不改写求解器原件。
+
 ## 增量保存与变更查询
+
+「本地存储与恢复 → 工程变更 → 工程事件」按工程序号续读。查询 `GET /api/personal/project-events` 携带工作区、工程、`after` 和 `anchor`。点「登记执行记录」先校验当前修订，再用同一请求号登记票据、网格准备与结果提取。重连只读，缺失的阶段不补写。
+
+大附件按摘要请求 `blobs/{sha256}/chunks`，按清单和 `X-VE-Blob-Snapshot` 读取编号块，每块最多 1 MiB。恢复预检按引用去重并逐块核对。打开完整原件时再组装与校验，过期或换件需重读清单。
 
 `GET /api/personal/session` 同时读取快照、工程 UUID 与事件游标。后续请求用 `X-VE-Project-Id` 绑定工程。工作台在重新联网或窗口获得焦点时检查 `session.saved`，提示其他窗口的变更，保留本地草稿。旧工程从首次新保存开始记录事件。
 
@@ -127,7 +134,7 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 }
 ```
 
-在「自由模态分析 → 工程助手 → CLI」选择已连接的示例，输入“改为 8 阶”。外发确认只允许这次咨询。模态设置另行授权，5 分钟内可逐步应用或暂停、撤回连续操作。调整后原运行保留，须独立预检并确认计算。第三方 CLI 需实现[示例协议](../examples/agent/cli/main.py)，每个进程以一行 JSON 处理一次 `probe` 或 `ask`。模型只能提出建议。
+在「自由模态分析 → 工程助手 → CLI」选择已连接的示例，输入“改为 8 阶”。外发确认只允许这次咨询。谐响应仅支持在已选单频的工况建议修改激励频率。两种设置都须另行授权，5 分钟内可逐步应用或暂停、撤回连续操作。调整后原运行保留，须独立预检并确认计算。第三方 CLI 需实现[示例协议](../examples/agent/cli/main.py)，每个进程以一行 JSON 处理一次 `probe` 或 `ask`。模型只能提出建议。
 
 有已登记的映射歧义时，在 CLI 点「解释映射歧义」，确认外发范围。换网格或来源变化后需重新咨询。映射由用户复核，助手只给建议。
 
@@ -136,6 +143,12 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 构建后运行 `node tests/live/v1-assistant.cjs`。脚本自动创建临时服务、插件目录和合成输入，使用已安装的 Playwright Chromium 或 Chrome，无需修改个人配置。后端专项运行 `.venv/bin/python -B -m pytest -q tests/unit/test_agent*.py`。
 
 ## macOS 日常开发
+
+**菜单栏工作台**　按 [README](../README.md#本地启动) 构建后启动。Swift 宿主使用系统 WebKit。再次运行原命令按工作区、工具、服务和构建身份重连。先从菜单栏退出，再换版本或改启动参数。若窗口异常关闭后已换版，在原启动命令后加 `--quit-idle`，仅可退出同工作区、同端口、无窗口且无写入或作业的服务。失败提醒默认关闭，启用时由系统授权。服务诊断日志每 1 MiB 轮换，保留 3 份归档。
+
+同一用户的桌面服务共用调度预算，按活动任务和新请求中较低的上限领取。浏览器单独启动的服务只协调本工作区。调度页区分申请量、受管主进程常驻内存、线程数与采样峰值。持续超过内存上限时仅暂停新派发。工作进程失联后不凭 PID 回收，服务异常退出的占位在本次系统启动期间保守保留。
+
+「本机作业 → 断点演练」使用独立振子。确认中断，重开后选第 100 或 250 步，复核原尝试、输入、运行环境与校验值，再确认派生新尝试。真实 CalculiX 尚无受支持的检查点。状态未知时禁止重算。
 
 在仓库根目录执行。前端热更新可在本机服务运行时另开终端执行 `npm --prefix frontend run dev`。以下测试使用隔离工作区。先停止同一环境中正在运行的服务，避免更新依赖时影响它。
 
@@ -155,12 +168,15 @@ uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-work
 cd frontend
 npx playwright install chromium
 node --test tests/{support-check,condition-page,decision-page,flow-review}.mjs
+# 使用本机 Chrome 可改用 V1_CHROME=1 npm test -- --workers=1
 npm test -- --workers=1
 cd ..
 node tests/live/v1-assistant.cjs
 # 批次演练使用内存生成的单元和合成进程。使用已安装的 Chrome 时在命令前加 V1_CHROME=1
 .venv/bin/python -B tests/live/v1_model_batches.py
-VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-handbook v1-assembly-positions v1-solver-review v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
+.venv/bin/python -B tests/live/v1_mesh_plans.py
+.venv/bin/python -I -B scripts/start_macos.py --self-test
+VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-handbook v1-assembly-positions v1-solver-review v1-flow v1-trials v1-session v1-project-activity v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )
 ```
 
@@ -173,6 +189,18 @@ out=$(mktemp -d /private/tmp/ve-preview.XXXXXXXX)
 V1_SHOTS="$out" VE_PERSONAL_KIT="$out/no-kit" \
   VE_PREVIEW_DIR="$HOME/code/vibe-engineering-docs/docs/personal-v1/预览" \
   .venv/bin/python -B tests/live/v1-suite.py v1-preview-check
+```
+
+完整比对用 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)，ZIP 的 SHA-256 为 `2f6b5d0e6d7f47ff6486dd7e61c54279c6e4667708295ce097c9900d09356616`。解压到仓外，保留同级 SolidCraft 与原型源码。会话用例对同一浏览器内的四屏逐像素核对。下例用已安装的 Chrome 整帧软件渲染。去掉 `V1_RASTER=software` 可复核默认渲染，门槛相同。其余截图仅报告测量值，CAD 分屏分别记录主编辑器和历史视图就绪的状态。
+
+```sh
+(
+export V1_CHROME=1 V1_RASTER=software
+export VE_PERSONAL_KIT="/path/to/Vibe-Engineering-开源个人版V1文档"
+for scene in v1-interface v1-portable v1-session; do
+  V1_SHOTS="$(mktemp -d /private/tmp/ve-ui.XXXXXXXX)" .venv/bin/python -B tests/live/v1-suite.py "$scene" || exit 1
+done
+)
 ```
 
 ## 迁移与开源检查
@@ -210,12 +238,10 @@ uv sync --locked --group release
 
 ```powershell
 $env:VE_PERSONAL_KIT = (Resolve-Path '.\kit\personal-v1').Path
-$env:V1_SHOTS = Join-Path $env:TEMP 'ce-v1-shots'
+$env:V1_SHOTS = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName
 uv run --locked python -X utf8 tests/live/v1-suite.py
 uv run --locked vibe-ce-api --workspace ./workspace/win-test --personal-kit $env:VE_PERSONAL_KIT
 ```
-
-完整比对还需要 `01-交互原型.html`、`05-界面核对.html` 和 `原型源码`。按第 11 章同视口、同顺序核对截图和状态。缺包时记录跳过。真实工具仅在 Windows 测试环境显式配置。
 
 | 服务启动参数 | 测试环境变量 | 用途 |
 | --- | --- | --- |
