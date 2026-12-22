@@ -17,7 +17,7 @@ const pos=V.selectedPosition?.(s)
 if(pos){pane.innerHTML='<div class="ve-note">'+E(pos.name)+' · '+E(pos.rev)+'<br>装配引用只读 · 选择设计节点后可继续使用工程助手</div>';return}
 let auth=granted===V.sys(),cli=panel.online()
 const mode=cli?'<span class="ve-tag">'+I(panel.authorized()?'shield-check':'lock-keyhole')+(panel.authorized()?'本次授权':'只读')+'</span>':B('allow',auth?'已授权 · 当前会话':'只读',auth?'shield-check':'lock-keyhole','ve-tag')
-const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal','ve-sub ve-ellipsis',panel.available()&&!cli?'title="点击 CLI 选择服务"':'')
+const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal',cli?'ve-sub ve-ellipsis':'ve-sub',panel.available()&&!cli?'title="点击 CLI 选择服务"':'')
 const hint=cli?'只读咨询 · 发送前确认外发范围':'离线规则演示 · 未接入模型或命令行'
 pane.innerHTML=`<div class="ve-row"><h3 class="ve-row">${I('sparkles',18)} 工程助手</h3><div class="ve-fill"></div>${B('memory','','notebook-pen','','title="工程记忆"')}${B('chats','','history','','title="会话记录"')}${B('newchat','','plus','','title="新会话"')}</div>
 <div class="ve-row"><span class="ve-tag ve-ellipsis">${I(V.typeIcon[n?.type])}${E(n?.name||'未选择对象')}</span><span class="ve-sub">${E(n?.rev)}</span></div>

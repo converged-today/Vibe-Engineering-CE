@@ -11,7 +11,7 @@ mkdirSync(new URL("./test-results/", import.meta.url), { recursive: true });
 export default defineConfig({
   testDir: "./tests",
   outputDir: "./test-results/preview",
-  use: { baseURL, locale: "zh-CN" },
+  use: { baseURL, locale: "zh-CN", ...(process.env.V1_CHROME === "1" ? { channel: "chrome" } : {}) },
   webServer: [
     {
       command: `${api} --port 18765 --workspace test-results/flow-${randomUUID()}`,

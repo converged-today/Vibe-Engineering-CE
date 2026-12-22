@@ -236,6 +236,8 @@ if __name__ == "__main__":
     ]
     if KIT.is_dir():
         scripts.append("v1-portable")
+        if (KIT / "05-界面核对.html").is_file():
+            scripts.append("v1-interface")
     if CCX:
         scripts.extend(["v1-models", "v1-analysis-external"])
     if CCX and GMSH:

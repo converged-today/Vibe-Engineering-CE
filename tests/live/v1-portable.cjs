@@ -9,7 +9,7 @@ const archive = join(dirname(work),'test-cad.zip')
 const hash = bytes=>createHash('sha256').update(bytes).digest('hex')
 const summary = join(dirname(work),'cad-receipt.json')
 async function main() {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch(process.env.V1_CHROME==='1'?{channel:'chrome'}:{})
   const errors = []
   try {
     const page = await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900}})

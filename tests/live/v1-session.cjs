@@ -70,7 +70,12 @@ async function compare(browser,page) {
   return differences
 }
 async function main() {
-  const browser = await chromium.launch({...(process.env.V1_CHROME==='1'?{channel:'chrome'}:{}),args:['--enable-unsafe-swiftshader']})
+  const args=['--enable-unsafe-swiftshader']
+  // 同一进程中的原型和工作台都重绘整帧，避免分块重绘带来的边缘差异。
+  if(process.env.V1_RASTER==='software') {
+    args.push('--disable-partial-raster','--disable-partial-swap','--run-all-compositor-stages-before-draw','--disable-gpu')
+  }
+  const browser = await chromium.launch({...(process.env.V1_CHROME==='1'?{channel:'chrome'}:{}),args})
   try {
     const page = await load(browser)
     if(shots) mkdirSync(shots,{recursive:true})
