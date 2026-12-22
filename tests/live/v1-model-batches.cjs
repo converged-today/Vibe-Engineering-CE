@@ -215,6 +215,36 @@ scenario('model-batches',async({page,act,flush})=>{
   await dialog.locator('[name=mode]').selectOption('events')
   await dialog.locator('[data-job]').nth(2).waitFor()
   assert.equal(await dialog.locator('[data-job]').count(),3)
+  // 两次排队撤销没有启动记录。只有实际领取的合成进程有运行号和启动事件。
+  const timeline=async(stage,count)=>{
+    const [response]=await Promise.all([
+      page.waitForResponse(r=>{
+        const url=new URL(r.url())
+        return url.pathname==='/api/personal/job-browser'&&url.searchParams.get('mode')==='timeline'&&
+          url.searchParams.get('stage')===(stage||null)
+      }),
+      stage?dialog.locator('[name=stage]').selectOption(stage):dialog.locator('[name=mode]').selectOption('timeline'),
+    ])
+    assert.ok(response.ok(),await response.text())
+    const {items}=await response.json()
+    assert.equal(items.length,count)
+    const rows=dialog.locator('[data-job][data-event]')
+    if(count)await rows.nth(count-1).waitFor()
+    else await dialog.locator('[data-summary]').filter({hasText:/保存点/}).waitFor()
+    assert.deepEqual(await rows.evaluateAll(lines=>lines.map(el=>[el.dataset.job,el.dataset.event])),
+      items.map(({ticket,event})=>[ticket.job_id,event.kind]))
+    return items.map(({event})=>event.id)
+  }
+  const all=await timeline('',7)
+  assert.equal(new Set(all).size,7)
+  const submits=await timeline('submitted',3)
+  const finishes=await timeline('terminal',3)
+  assert.deepEqual(await timeline('stop_requested',0),[])
+  const starts=await timeline('started',1)
+  assert.deepEqual([...submits,...finishes,...starts].sort(),all.sort())
+  await dialog.locator('[data-event="job.started"] [data-ticket]').click()
+  await dialog.locator('#ticket-monitor').filter({hasText:queued.ticket_id}).waitFor()
+  console.log('PASS · AC-037/040/042 三次提交、一次启动、三次结束，分阶段定位原票据，撤销排队不生成启动或停止请求')
   await close()
   const before=await page.evaluate(()=>VE.s.nodes.flatMap(n=>n.externalSubmissions||[]))
   for(const job of terminal){

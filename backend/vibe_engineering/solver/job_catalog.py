@@ -26,14 +26,57 @@ def timestamp(value: str) -> datetime:
     return stamp
 
 
+def _event(source: str, ticket: dict[str, Any], kind: str, at: str) -> dict[str, str]:
+    # 与原终态事件共用同一编码。提交时尚无运行号，后续补写运行信息不改变提交事件。
+    key = "\0".join(
+        (
+            source,
+            ticket["job_id"],
+            ticket["ticket_id"],
+            ticket["request_id"],
+            ticket["input_sha256"],
+            "" if kind == "submitted" else ticket.get("run_id") or "",
+            kind,
+            at,
+        )
+    )
+    return {"id": sha256(key.encode()).hexdigest(), "kind": "job." + kind, "at": at}
+
+
 @dataclass(frozen=True)
 class Registration:
     source: str
     ticket: dict[str, Any]
     event: dict[str, str] | None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+    def timeline(self) -> list[dict[str, str]]:
+        ticket = self.ticket
+        run, status = ticket.get("run_id"), ticket["status"]
+        stop = ticket.get("stop_requested_at")
+        if (
+            (not run and (stop or status in {"running", "completed", "incomplete"}))
+            or (run and status == "queued")
+            or (run and status == "canceled" and not stop)
+        ):
+            raise ValueError("作业阶段与运行证据不符")
+        events = [_event(self.source, ticket, "submitted", ticket["submitted_at"])]
+        if run:
+            if self.started_at:
+                events.append(_event(self.source, ticket, "started", self.started_at))
+            if stop:
+                events.append(_event(self.source, ticket, "stop_requested", stop))
+        if self.event is not None:
+            events.append(self.event.copy())
+        return events
 
     @classmethod
     def from_ticket(cls, source: str, record: Ticket) -> "Registration":
+        # 四类票据在新建时都用当前时间作默认值。读库缺字段时这个默认值不是提交证据，
+        # 也不能用于将旧作业关联到当前保存点。
+        if "submitted_at" not in record.model_fields_set:
+            raise ValueError("原票据缺少提交时间")
         fields: type[TicketSummary] = (
             TicketSummary
             if source == "r05"
@@ -43,7 +86,7 @@ class Registration:
         )
         summary = fields.model_validate(record)
         ticket = summary.model_dump()
-        timestamp(summary.submitted_at)
+        previous = timestamp(summary.submitted_at)
         if (
             not re.fullmatch("job-[a-f0-9]{32}", summary.job_id)
             or not re.fullmatch("ticket-[a-f0-9]{32}", summary.ticket_id)
@@ -69,29 +112,19 @@ class Registration:
             or not re.fullmatch("[a-f0-9]{64}", summary.normalized_sha256)
         ):
             raise ValueError("模型票据身份异常")
-        event = None
-        # 历史票据可能没有结束时间。待核实不是执行终态，不用提交时间代填。
-        if record.status in TERMINAL and record.finished_at:
-            stamp = record.finished_at
-            timestamp(stamp)
-            key = "\0".join(
-                (
-                    source,
-                    record.job_id,
-                    record.ticket_id,
-                    record.request_id,
-                    record.input_sha256,
-                    record.run_id or "",
-                    record.status,
-                    stamp,
-                )
-            )
-            event = {
-                "id": sha256(key.encode()).hexdigest(),
-                "kind": "job." + record.status,
-                "at": stamp,
-            }
-        return cls(source, ticket, event)
+        # 旧票据可缺时间，原始精度和时区不改写；相同时刻按执行次序排列。
+        for value in (record.started_at, summary.stop_requested_at, record.finished_at):
+            if value is None:
+                continue
+            stamp = timestamp(value)
+            if stamp < previous:
+                raise ValueError("作业票据时间顺序异常")
+            previous = stamp
+        # unknown 的 finished_at 可能只是宿主写入异常的时间，不能推断进程已退出。
+        started = record.started_at if summary.run_id else None
+        finished = record.finished_at if summary.status in TERMINAL else None
+        event = _event(source, ticket, summary.status, finished) if finished else None
+        return cls(source, ticket, event, started, finished)
 
 
 def registrations(

@@ -6,6 +6,7 @@ import sqlite3
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
@@ -15,7 +16,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vibe_engineering.application.objects import Identifier, ProjectId
-from vibe_engineering.solver.job_catalog import registrations, timestamp
+from vibe_engineering.solver.job_catalog import TERMINAL, registrations, timestamp
 from vibe_engineering.solver.job_summary import JobStatus
 from vibe_engineering.workspace.job_origins import associate
 from vibe_engineering.workspace.project import (
@@ -24,10 +25,19 @@ from vibe_engineering.workspace.project import (
     ResyncRequired,
 )
 
+_STAGES = {
+    "job.submitted": "submitted",
+    "job.started": "started",
+    "job.stop_requested": "stop_requested",
+    **{"job." + status: "terminal" for status in TERMINAL},
+}
+_ORDER = {"submitted": 0, "started": 1, "stop_requested": 2, "terminal": 3}
+
 
 class BrowserQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["jobs", "events", "unassigned"] = "jobs"
+    mode: Literal["jobs", "events", "timeline", "unassigned"] = "jobs"
+    stage: Literal["submitted", "started", "stop_requested", "terminal"] | None = None
     catalog: Identifier | None = None
     system: Identifier | None = None
     node: Identifier | None = None
@@ -40,6 +50,8 @@ class BrowserQuery(BaseModel):
 
     @model_validator(mode="after")
     def check(self) -> "BrowserQuery":
+        if self.stage and self.mode != "timeline":
+            raise ValueError("阶段筛选只适用于作业时间线")
         if self.mode == "unassigned" and (
             self.catalog or self.system or self.node or self.case_id
         ):
@@ -87,20 +99,31 @@ def job_browser_router(
             ):
                 continue
             item = {"source": job.source, "ticket": job.ticket, "origin": origin}
+            if q.mode == "timeline":
+                # 先按原请求关联唯一保存点，再展开已有时间证据，分页不得按票据去重。
+                item["ticket"] = {
+                    **job.ticket,
+                    "started_at": job.started_at,
+                    "finished_at": job.finished_at,
+                }
+                for event in job.timeline():
+                    stage = _STAGES[event["kind"]]
+                    if not q.stage or q.stage == stage:
+                        items.append({**item, "event": event})
+                continue
             if q.mode == "events":
                 item["event"] = job.event
             items.append(item)
-        items.sort(
-            key=lambda r: (
-                timestamp(
-                    r["event"]["at"]
-                    if q.mode == "events"
-                    else r["ticket"]["submitted_at"]
-                ),
-                r["ticket"]["job_id"],
-            ),
-            reverse=True,
-        )
+
+        def order(row: dict[str, Any]) -> tuple[datetime, str, int]:
+            event = row.get("event")
+            ticket = row["ticket"]
+            if event:
+                stage = _STAGES[event["kind"]]
+                return timestamp(event["at"]), ticket["job_id"], _ORDER[stage]
+            return timestamp(ticket["submitted_at"]), ticket["job_id"], 0
+
+        items.sort(key=order, reverse=True)
         return _Snapshot(project, revision, filters, items, time.monotonic() + 300)
 
     @router.get("/job-browser")
