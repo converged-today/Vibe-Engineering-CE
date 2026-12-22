@@ -1,21 +1,21 @@
 # 当前进度与原型核对
 
-2026-12-22 · 个人版开发预览 · 产品代码 `35b3c6b` · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
+2026-12-22 · 个人版开发预览 · 产品代码 `1d359e6` · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
 
 **五个架构阶段均可运行，V1 仍有缺口。** 第 10 章矩阵共 75 项，含 57 项 P0、17 项 P1 和 1 项 P2。以下是分项证据，尚无整项工程放行记录。
 
 ## macOS 验证范围 · 第 02–10、12 章
 
-[隔离回归](development.md#macos-日常开发)通过 Python 3,608 项、Node 303 项、Chrome 70 项，另通过 4 组浏览器组件、1 项资源构建、10 组构建产物场景、批次断线重送与助手联测。缺工具、实机归档或指定环境，跳过 Python 258 项、Chrome 5 项。未调用真实 CAD、网格工具或工程求解器。
+[隔离回归](development.md#macos-日常开发)通过 Python 3,647 项、Node 308 项、Chrome 70 项，另通过 4 组浏览器组件、1 项资源构建、10 组构建产物场景、批次断线重送与助手联测。缺工具、实机归档或指定环境，跳过 Python 258 项、Chrome 5 项。另在 macOS 清空 `TMPDIR` 后复验接触与静力的临时目录和停止流程。未调用真实 CAD、网格工具或工程求解器。
 
-**精简源码包**在中文及含空格的临时路径复建，Python 3,538 项、Node 292 项、Chrome 70 项通过，分别跳过 328、11、5 项。缺件与实机限制单列，不与完整仓累加。
+**精简源码包**在中文及含空格的临时路径复建，Python 3,577 项、Node 297 项、Chrome 70 项通过，分别跳过 328、11、5 项。缺件与实机限制单列，不与完整仓累加。
 
 | AC | 已验证的操作与边界 |
 | --- | --- |
 | 007–017 | [项目中心](../frontend/tests/personal.spec.mjs)隔离示例和自建项目。[标签](../frontend/tests/tab-menu.spec.mjs)支持关闭其他页、关闭右侧、溢出搜索和本次会话重开，草稿与历史分开。[密集关系图](../frontend/tests/flow-density.spec.mjs)和[工况分组](../frontend/tests/trial-groups.spec.mjs)覆盖图上定位与重送。 |
 | 013–017、021、023 | [两个装配位置](../tests/live/v1-assembly-positions.cjs)分别引用 V9 与 V8，图树表单独定位。只读查看不改变采用，不启动总成求解。[工程事件](../tests/unit/test_project_domain.py)按保存点记录升版、采用、采信和报告锁定。配合、基准和刚体变换由用户复核。 |
 | 027、030、033、041 | [外部网格](../tests/live/v1-analysis-external.cjs)迟到回执只回原方案。[STEP 工况](../frontend/tests/step-cases.mjs)复制不带确认或结果。[票据](../frontend/tests/step-submissions.mjs)按工况、方案、网格及条件核对。使用合成网格和票据。 |
-| 037–043 | [演示任务](../tests/live/v1-job-paths.cjs)和[本机批次](../tests/live/v1-model-batches.cjs)分开验证。外部网格静力和模态复用原件检查，分票据执行。[单项与批次](../tests/unit/test_model_batches.py)双向去重。合成进程覆盖刷新回查、撤销、局部重试与双击回看。[作业查询](../tests/unit/test_job_browser.py)区分工程与未关联记录。[停止](../frontend/tests/job-stop.spec.mjs)超时须再次确认。[脱敏日志](../frontend/tests/job-log-export.spec.mjs)可跨页定位。 |
+| 037–043 | [演示任务](../tests/live/v1-job-paths.cjs)和[本机批次](../tests/live/v1-model-batches.cjs)分开验证。外部网格静力和模态复用原件检查，分票据执行。[单项与批次](../tests/unit/test_model_batches.py)双向去重。合成进程覆盖刷新回查、撤销、局部重试与双击回看。[作业查询](../tests/unit/test_job_browser.py)区分工程与未关联记录。[时间线](../tests/unit/test_job_catalog_timeline.py)按提交、启动、请求停止和终态回查原票据，排队撤销无启动事件。[停止](../frontend/tests/job-stop.spec.mjs)超时须再次确认。[脱敏日志](../frontend/tests/job-log-export.spec.mjs)可跨页定位。 |
 | 044–051、053 | [八类独立模型](../frontend/tests/analysis-trials.spec.mjs)支持工况预检、冻结、确认、回读、逐点 CSV 和运行对比。[缺采样或摘要错误](../tests/unit/test_trial_models.py)拒绝提取。模拟不能采信。[求解器切换](../tests/live/v1-solver-review.cjs)展示差异，隔离专属参数。 |
 | 052、055–059 | [静力报告](../frontend/tests/static-report.spec.mjs)按同份合成 FRD 分别引用位移和节点 Mises 峰值，保留单位、节点、单元和平均方法。[静力双视口](../frontend/tests/statics-comparison.spec.mjs)对照同工况、同输入的两次运行，独立探针、剖面与 CSV。模态按原始阶次核对，保留零频与重根。[质量明细](../frontend/tests/mass-ledger.spec.mjs)区分实例、缺项与附加质量。 |
 | 060–062 | [资料](../frontend/tests/document-files.spec.mjs)支持附件换版、外链核对、两版并列锁定、PDF 原文定位、单位冲突处理及导出。[单系统迁移](../tests/unit/test_device_restore_documents.py)复核受管副本，未收存的外链仍需处理。 |
