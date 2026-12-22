@@ -1164,7 +1164,11 @@ W.flow=(el,id)=>{
  view.addEventListener('dblclick',e=>{if(g.m==='graph'&&e.target===view&&!preview)execute('add')});
  view.addEventListener('wheel',e=>{if(g.m!=='graph'||e.target.closest('.fl-menu'))return;e.preventDefault();zoom(e.deltaY>0?.91:1.1,[e.clientX,e.clientY])},{passive:false});
  function key(e){
-   if(!el.isConnected||e.defaultPrevented||e.target.closest('input,select,textarea,[contenteditable="true"]')||document.querySelector('dialog[open]'))return;
+   if(!el.isConnected||e.defaultPrevented||e.isComposing||e.altKey||e.target.isContentEditable||
+      e.target.closest('input,select,textarea,[role=textbox]')||document.querySelector('dialog[open]'))return;
+   if(s.split&&s.active!==el.dataset.pane)return;
+   if((e.ctrlKey||e.metaKey)&&!['z','g'].includes(e.key.toLowerCase()))return;
+   if(e.repeat&&!e.key.startsWith('Arrow'))return;
    const visiting=e.target.closest('.ve-pane');if(visiting&&!visiting.contains(el)&&visiting!==el)return;
    if(!e.target.closest('button')&&(e.key==='ArrowRight'||e.key==='ArrowLeft'||g.m==='table'&&['ArrowUp','ArrowDown','Enter'].includes(e.key)))return arrows(e);
    if(g.m!=='graph'){if(e.key==='Escape')$('.fl-menu')?.remove();return}

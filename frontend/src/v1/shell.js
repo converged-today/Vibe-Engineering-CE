@@ -265,7 +265,22 @@ function useSystem(id){
 }
 function finder(split=false){
 let arr=split?V.s.tabs.filter(t=>t.key!==V.s.active).map(t=>[t.key,label(t)]):V.s.nodes.map(n=>[n.id,n.name+' '+n.rev])
-modal(split?'选择左侧工作页':'工程对象搜索',`<input id="vsearch" style="width:100%" placeholder="输入名称或编号"><div id="vlist">${arr.map(([id,n])=>button((split?'left:':'goto:')+id,esc(n),'arrow-up-right','ve-q')).join('')}</div>${!arr.length?'<p>请先打开另一个工作页。</p>'+button('plus','新建工作页','plus','btn'):''}`,()=>{$('vsearch').oninput=e=>{$('vlist').querySelectorAll('button').forEach(b=>b.hidden=!(b.innerText+b.dataset.ve).toLowerCase().includes(e.target.value.toLowerCase()))}})
+modal(split?'选择左侧工作页':'工程对象搜索',`<input id="vsearch" style="width:100%" placeholder="输入名称或编号"><div id="vlist">${arr.map(([id,n])=>button((split?'left:':'goto:')+id,esc(n),'arrow-up-right','ve-q')).join('')}</div>${!arr.length?'<p>请先打开另一个工作页。</p>'+button('plus','新建工作页','plus','btn'):''}`,()=>{
+ const field=$('vsearch'),buttons=[...$('vlist').querySelectorAll('button')]
+ const labels=buttons.map(b=>(b.textContent+' '+b.dataset.ve.split(':').slice(1).join(':')).toLowerCase())
+ field.oninput=()=>{
+  const query=field.value.trim().toLowerCase()
+  buttons.forEach((b,i)=>{b.hidden=!labels[i].includes(query)})
+ }
+ field.onkeydown=e=>{
+  if(e.isComposing||e.repeat||e.altKey||e.metaKey||e.ctrlKey)return
+  const first=buttons.find(b=>!b.hidden)
+  if(!first)return
+  if(e.key==='Enter'){e.preventDefault();first.click()}
+  else if(e.key==='ArrowDown'){e.preventDefault();first.focus()}
+ }
+ field.focus()
+})
 }
 let lastPick='',pickTime=0,beforeSplit
 function restorePanels(){if(beforeSplit){[side,agent]=beforeSplit;beforeSplit=null}}
@@ -325,7 +340,22 @@ root.addEventListener('drop',e=>{
  e.preventDefault()
  tabs.splice(from,1);tabs.splice(to,0,source.tab);render()
 })
-window.addEventListener('keydown',e=>{if(dlg.open)return;if(e.key==='Escape'&&V.jobsShown){V.jobs();return}if(e.ctrlKey&&(e.key==='k'||e.key==='s')){e.preventDefault();if(e.key==='s'){if(active()?.vtLook||['cadHistory','caeHistory','archive'].includes(active()?.k))return toast('当前为历史只读');if(active()?.k==='cad'&&V.persistCAD)return V.persistCAD(active().id);if(['evidence','staticResult'].includes(active()?.k))return toast('实机归档只读');V.session.flush().then(ok=>{if(ok)toast('已保存工作草稿')})}else finder()}})
+window.addEventListener('keydown',e=>{
+ if(!V.s||e.defaultPrevented||e.isComposing||document.querySelector('dialog[open]'))return
+ if(e.key==='Escape'&&V.jobsShown){V.jobs();return}
+ const key=e.key.toLowerCase()
+ if(projects||!(e.ctrlKey||e.metaKey)||e.altKey||e.shiftKey||!['k','s'].includes(key))return
+ if(e.target.isContentEditable||e.target.closest?.('input,textarea,select,[role=textbox]'))return
+ e.preventDefault()
+ if(e.repeat)return
+ if(key==='k')return finder()
+ const tab=active()
+ if(tab?.vtLook||tab?.readOnly||['cadHistory','caeHistory','archive'].includes(tab?.k))return toast('当前为历史只读')
+ if(tab?.k==='cad'&&V.persistCAD)return V.persistCAD(tab.id)
+ if(['evidence','staticResult'].includes(tab?.k))return toast('实机归档只读')
+ const current=V.s
+ V.session.flush().then(ok=>{if(ok&&current===V.s)toast('已保存工作草稿')})
+})
 function actionsList(title,items){
  if(title==='新建与打开'&&V.tabMenu)items=[...items,...V.tabMenu.choices()]
  modal(title,items.map(([key,n,ic,tip])=>button(key,`<div><strong>${esc(n)}</strong><small>${esc(tip)}</small></div>`,ic,'ve-choice','style="width:100%;margin-bottom:7px"')).join(''))}
