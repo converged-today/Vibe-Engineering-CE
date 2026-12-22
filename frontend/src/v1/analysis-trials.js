@@ -1,5 +1,6 @@
 // 第 04、05、12 章。与正式工作页共用对象身份，模拟票据仅存在于本机试验归档。
 import {benchKind,comparison,download,parameterFields,preview,readParameters} from './analysis-bench.js'
+import {samples,compareReadings} from './trial-points.js'
 import {same} from './mechanics-state.js'
 
 const keys=['freeze_id','input_sha256','request_id','ticket_id','run_id','output_sha256']
@@ -7,7 +8,7 @@ const identity=ticket=>Object.fromEntries(keys.map(k=>[k,ticket[k]]))
 const version=scope=>[scope.revision||'未编号',scope.snapshot_id].filter(Boolean).join(' · ')
 
 export function canSimulate(view,node){
-  return !!view.session?.hasAnalysisTrials&&['harmonic','steady_heat'].includes(benchKind(node.kind))&&
+  return !!view.session?.hasAnalysisTrials&&!!benchKind(node.kind)&&
     !node.standalone&&!node.counterpart&&!view.s.systemKey&&!view.s.recoveredFrom&&
     view.db().systems.some(row=>row[0]===view.sys()&&row[6]==='user')
 }
@@ -41,19 +42,15 @@ function records(rows,E){
   }).join('')||'<p>当前工况还没有模拟票据。</p>'
 }
 
-function samples(record,label){
-  const r=record.observed,harmonic=r.kind==='harmonic'
-  const fields=harmonic?['frequency_hz','force_n','real_m','imag_m','amplitude_m','phase_deg']:['x_m','temperature_k']
-  const rows=harmonic?r.curve.map(point=>fields.map(k=>point[k])):
-    r.field.x_m.map((x,i)=>[x,r.field.temperature_k[i]])
-  if(!rows.length||rows.some(row=>!row.every(Number.isFinite)))throw Error('模拟采样点不完整。')
-  const table='<details><summary>逐点读数 · '+rows.length+' 点</summary><div class="vs-table" style="max-height:270px;overflow:auto">'+
-    '<table><thead><tr>'+fields.map(k=>'<th>'+label(k)+'</th>').join('')+'</tr></thead><tbody>'+
-    rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></details>'
-  const csv=()=>[['source','run_id','input_sha256','output_sha256',...fields],
-    ...rows.map(row=>['simulation',record.run_id,record.input_sha256,record.output_sha256,...row])]
-    .map(row=>row.join(',')).join('\r\n')+'\r\n'
-  return {table,csv}
+const descriptions={
+  harmonic:'单自由度沿 X 接地 · 余弦力峰值 · 相位 0° · 激励表线性插值。',
+  transient:'无阻尼单自由度振子 · 固定时间步 · 记录位移、速度和机械能。',
+  plastic:'等截面杆 · 理想弹塑性 · 分步加载与卸载，按增量核对残差。',
+  buckling:'两端铰支压杆 · 核对预应力来源 · 线性临界力不代表极限载荷。',
+  fatigue:'单轴载荷 · 无均值修正 · 按载荷级或雨流循环累计损伤。',
+  steady_heat:'等截面一维杆 · 四个单元 · 两端恒温、侧面绝热、无热源。轴向取 +X，两端按外法线计。',
+  transient_heat:'核对热源开关、温升与储能，或复核正弦温度场的衰减。',
+  thermal_stress:'一维杆 · 核对输入温度场的区域、时刻和来源。分别计算自由膨胀与两端轴向固定。'
 }
 
 export function openSimulation(view,node){
@@ -108,21 +105,37 @@ export function openSimulation(view,node){
       list.replaceChildren()
       const {tickets}=await request('history')
       list.innerHTML=records(tickets,E)
+      async function read(prior){
+        const record=await request('extract',identity(prior))
+        if(!same(identity(prior),identity(record))||!same(prior.scope,record.scope)||
+           record.observed.kind!==kind||!same(record.params.values,record.observed.input))
+          throw Error('模拟回读的原始输入或运行身份不匹配。')
+        return record
+      }
       for(const button of list.querySelectorAll('[data-extract]')){
         button.onclick=()=>action(async()=>{
           reset()
-          const prior=tickets[Number(button.dataset.extract)]
-          const record=await request('extract',identity(prior))
-          if(!same(identity(prior),identity(record))||!same(prior.scope,record.scope)||
-             record.observed.kind!==kind||!same(record.params.values,record.observed.input))
-            throw Error('模拟回读的原始输入或运行身份不匹配。')
+          const index=Number(button.dataset.extract)
+          const record=await read(tickets[index])
           const out=find('[data-output]'),points=samples(record,label)
+          const options=tickets.map((row,i)=>i===index?'':'<option value="'+i+'">'+E(version(row.scope))+' · '+E(row.run_id)+'</option>').join('')
           out.innerHTML='<hr><h4>'+(record.prior?'旧版记录 · 只读':'本次模拟 · 只读')+' · '+E(version(record.scope))+'</h4>'+
             '<p>票据 '+E(record.ticket_id)+'<br>运行 '+E(record.run_id)+'<br>请求 '+E(record.request_id)+
             '<br>原始输出 SHA-256　'+E(record.output_sha256)+'</p>'+
             preview(record,label,E)+points.table+comparison(record.comparison,label,E)+
             '<div class="ve-act"><button data-export>导出模拟记录</button><button data-csv>导出读数 CSV</button>'+
-            '<button data-load>从原输入继续</button></div>'
+            '<button data-load>从原输入继续</button></div>'+
+            (options?'<div class="ve-act"><select aria-label="对比运行">'+options+'</select><button data-diff>对比运行</button></div><section data-delta></section>':'')
+          if(options){
+            const diff=find('[data-delta]'),select=out.querySelector('select')
+            select.onchange=()=>diff.replaceChildren()
+            find('[data-diff]').onclick=()=>action(async()=>{
+              diff.replaceChildren()
+              const other=await read(tickets[Number(select.value)])
+              diff.innerHTML=compareReadings(record,other,label,E)
+              diff.scrollIntoView({block:'nearest'})
+            })
+          }
           find('[data-export]').onclick=()=>download(record)
           find('[data-csv]').onclick=()=>view.download(points.csv(),record.run_id+'.csv','text/csv;charset=utf-8')
           find('[data-load]').onclick=()=>{fill(record.params.values);form.scrollIntoView({block:'nearest'})}
@@ -132,6 +145,7 @@ export function openSimulation(view,node){
     }
     function fill(values){
       reset()
+      defaults=values
       find('.ve-grid').innerHTML=parameterFields(values,label,E)
     }
     function draw(){
@@ -181,20 +195,24 @@ export function openSimulation(view,node){
       check()
       if(preset.kind!==kind)throw Error('模拟参数与当前分析类型不符。')
       labels=preset.labels
-      defaults=preset.params
+      if(kind==='fatigue'){
+        const {levels,...rest}=preset.chapter12
+        preset.history={...rest,history:[[0,100e6],[1,-100e6],[2,100e6]]}
+      }
       const context=[view.node(scope.object_id).name,node.name,view.flowCases(node)[0].name,version(scope)]
       box.innerHTML='<h4>'+E(context.join(' · '))+'</h4>'+
         '<p>本机合成验证 · SI 单位。使用独立小模型，不读取 CAD，不启动工程求解。模拟记录不参与采信。</p>'+
-        '<p>'+ (kind==='harmonic'?'单自由度沿 X 接地 · 余弦力峰值 · 相位 0° · 激励表线性插值。':
-          '等截面一维杆 · 四个单元 · 两端恒温、侧面绝热、无热源。轴向取 +X，两端按外法线计。')+'</p>'+
+        '<p>'+descriptions[kind]+'</p>'+
         '<form><div class="ve-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:0 12px"></div>'+
         '<div class="ve-act"><button type="button" data-preset="params">第 10 章参数</button>'+
-        '<button type="button" data-preset="chapter12">第 12 章参数</button><button type="submit" class="primary">预检查</button></div></form>'+
+        '<button type="button" data-preset="chapter12">第 12 章参数</button>'+
+        (kind==='fatigue'?'<button type="button" data-preset="history">雨流计数</button>':'')+
+        '<button type="submit" class="primary">预检查</button></div></form>'+
         '<div role="alert" class="ve-red"></div><div class="ce-aux" data-stage aria-live="polite"></div>'+
         '<hr><h4>本工况模拟记录 · 最近 100 条</h4><div data-tickets class="ce-aux"></div>'+
         '<section data-output class="ce-aux" aria-live="polite"></section>'
       form=find('form')
-      fill(defaults)
+      fill(preset.params)
       for(const button of form.querySelectorAll('[data-preset]'))button.onclick=()=>fill(preset[button.dataset.preset])
       form.oninput=reset
       form.onsubmit=event=>{

@@ -1,4 +1,4 @@
-"""AC-044、049 的本机合成试验。归档与正式作业、工程证据及其数据库分离。"""
+"""AC-044–051 的本机合成试验。归档与正式作业、工程证据及其数据库分离。"""
 
 import re
 import sqlite3
@@ -10,6 +10,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
+
+from vibe_engineering.core.trial_kinds import NAMES
 
 from .project_files import (
     MAX_BODY_BYTES,
@@ -38,7 +40,7 @@ def _owner(scope: Data) -> bytes:
             not isinstance(v, str) or (k in _OWNER and not v.strip())
             for k, v in scope.items()
         )
-        or scope["analysis"] not in ("harmonic", "steady_heat")
+        or scope["analysis"] not in NAMES
     ):
         raise ValueError("模拟试验所属对象或工况无效。")
     return _canonical({k: scope[k] for k in _OWNER})

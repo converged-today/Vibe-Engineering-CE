@@ -31,7 +31,7 @@ class Workbench:
         self.root = root
         self.kind = kind
         self.params = (
-            structural_bench if kind == "harmonic" else thermal_bench
+            structural_bench if kind in structural_bench.MODELS else thermal_bench
         ).example(kind)
         self.system: Data = {
             "nodes": [
@@ -412,3 +412,20 @@ def test_damaged_archive_cannot_replay_or_extract(trial: Workbench) -> None:
     t.post("submit", command, 409)
     t.post("history", status=409)
     t.post("extract", ticket, 409)
+
+
+@pytest.mark.parametrize("kind", list(trial_models.NAMES))
+def test_full_trial_catalog(tmp_path: Path, kind: str) -> None:
+    with ExitStack() as stack:
+        t = Workbench(tmp_path, kind, stack)
+        bench = structural_bench if kind in structural_bench.MODELS else thermal_bench
+        for index, example in enumerate((bench.example, bench.example_ch12)):
+            t.params = example(kind)
+            ticket = t.run(t.freeze() | {"request_id": f"catalog-{index}"})
+            result = t.post("extract", ticket)
+            assert result["comparison"]["passed"] is True
+            assert result["observed"]["input"] == t.params
+            assert result["raw"]["adapter"] == trial_models.ADAPTERS[kind]
+            assert result["prior"] is False
+        assert len(t.post("history")["tickets"]) == 2
+        assert t.client.get(SESSION).json()["revision"] == 1

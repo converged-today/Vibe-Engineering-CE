@@ -1,4 +1,4 @@
-"""AC-044、049 本机小模型模拟。只产生独立的合成原始数据，永不登记工程结果。"""
+"""AC-044–051 本机小模型模拟。只产生独立的合成原始数据，永不登记工程结果。"""
 
 import json
 import math
@@ -6,11 +6,23 @@ from bisect import bisect_right
 from hashlib import sha256
 from typing import Any
 
-from vibe_engineering.solver import structural_bench, thermal_bench
+from vibe_engineering.core.trial_kinds import NAMES
+from vibe_engineering.solver import (
+    structural_bench,
+    structural_trials,
+    thermal_bench,
+    thermal_trials,
+)
+
+__all__ = ["ADAPTERS", "NAMES", "checked", "digest", "extract", "prepare", "simulate"]
 
 type Data = dict[str, Any]
-NAMES = {"harmonic": "谐响应分析", "steady_heat": "稳态传热"}
-ADAPTERS = {"harmonic": "sdof-real-pair-v1", "steady_heat": "bar-four-elements-v1"}
+ADAPTERS = {
+    **structural_trials.ADAPTERS,
+    **thermal_trials.ADAPTERS,
+    "harmonic": "sdof-real-pair-v1",
+    "steady_heat": "bar-four-elements-v1",
+}
 
 
 def digest(value: object) -> str:
@@ -31,8 +43,12 @@ def prepare(scope: Data, params: Data, binding: str) -> Data:
         values = structural_bench.harmonic_input(params)
     elif kind == "steady_heat":
         values = thermal_bench.steady_input(params)
+    elif kind in structural_trials.ADAPTERS:
+        values = structural_trials.prepare(kind, params)
+    elif kind in thermal_trials.ADAPTERS:
+        values = thermal_trials.prepare(kind, params)
     else:
-        raise ValueError("本机模拟仅支持谐响应与稳态传热。")
+        raise ValueError("不支持该分析类型。")
     deck = {
         "adapter": ADAPTERS[kind],
         "units": "SI",
@@ -89,7 +105,13 @@ def _conduction(p: Data) -> Data:
 
 def simulate(frozen: Data) -> Data:
     p = checked(frozen)
-    raw = _sweep(p) if frozen["scope"]["analysis"] == "harmonic" else _conduction(p)
+    kind = frozen["scope"]["analysis"]
+    if kind in structural_trials.ADAPTERS:
+        raw = structural_trials.simulate(kind, p)
+    elif kind in thermal_trials.ADAPTERS:
+        raw = thermal_trials.simulate(kind, p)
+    else:
+        raw = _sweep(p) if kind == "harmonic" else _conduction(p)
     return {
         "adapter": frozen["params"]["adapter"],
         "status": "completed",
@@ -174,13 +196,27 @@ def extract(record: Data) -> Data:
     if (
         digest(raw) != record["output_sha256"]
         or not isinstance(raw, dict)
-        or raw.keys() != fields
+        or not fields.issubset(raw)
         or raw["status"] != "completed"
         or raw["input_sha256"] != record["input_sha256"]
         or raw["adapter"] != record["params"]["adapter"]
         or not isinstance(raw["samples"], list)
     ):
         raise ValueError("原始输出、适配器或输入摘要不符。")
+    if kind in structural_trials.ADAPTERS:
+        observed = structural_trials.extract(kind, p, raw)
+        return {
+            "observed": observed,
+            "comparison": structural_bench.verify(kind, p, observed),
+        }
+    if kind in thermal_trials.ADAPTERS:
+        observed = thermal_trials.extract(kind, p, raw)
+        return {
+            "observed": observed,
+            "comparison": thermal_bench.verify(kind, p, observed),
+        }
+    if raw.keys() != fields:
+        raise ValueError("原始输出含未知字段。")
     if kind == "harmonic":
         observed = _response(p, raw)
         observed["converged"] = True

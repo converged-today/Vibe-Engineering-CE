@@ -101,3 +101,68 @@ test('自建分析经预检、冻结与确认模拟，重送幂等，按票据�
   expect(dispatched).toEqual([])
   expect(errors).toEqual([])
 })
+
+test('六类扩展模拟在自建工程独立冻结和提取，支持雨流、切换时程模式及逐点比较',async({page})=>{
+  test.setTimeout(90000)
+  const errors=[],dispatched=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('request',r=>{if(r.method()==='POST'&&/jobs/.test(r.url()))dispatched.push(r.url())})
+  await page.goto('/')
+  await page.locator('[data-ve=projects]').first().click()
+  await page.locator('[data-ve=newsys]').click()
+  await page.locator('#vname').fill('六类工况归档')
+  await page.locator('#vcode').fill('V1-CATALOG')
+  await page.locator('#vcreate').click()
+  await expect(page.locator('.fl-vt-rail')).toContainText('尚无模型')
+  await page.evaluate(()=>VE.newAnalysis('engine',[3,4,5,6,8,9]))
+  await page.locator('#amake').click()
+  const cases=await page.evaluate(()=>VE.s.nodes.filter(n=>n.type==='analysis').map(n=>[n.id,VE.benchKind(n.kind)]))
+  expect(cases).toHaveLength(6)
+  const box=page.locator('[data-simulation]'),output=box.locator('[data-output]'),read=box.locator('[data-extract]')
+  const run=async count=>{
+    await box.locator('[type=submit]').click()
+    await box.locator('[data-next]').click()
+    await box.locator('[data-next]').click()
+    await expect(read).toHaveCount(count)
+    await read.first().click()
+    await expect(output).toContainText('读数在算例容差内')
+  }
+  const series={transient:'energy_j',plastic:'residual_n',buckling:'critical_load_n',fatigue:'damage',
+    transient_heat:'energy_above_initial_j',thermal_stress:'fixed_pa'}
+  for(const [id,kind] of cases){
+    await page.evaluate(id=>VE.open('cae',id),id)
+    await page.locator('[data-ce=simulate]').click()
+    await expect(box).toContainText('没有模拟票据')
+    await run(1)
+    const pending=page.waitForEvent('download')
+    await output.locator('[data-csv]').click()
+    const csv=await readFile(await (await pending).path(),'utf8')
+    const [head,...rows]=csv.trim().split('\r\n')
+    expect(head.split(',')).toContain(series[kind])
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows[0]).toMatch(/^simulation,run-/)
+    if(kind==='fatigue'){
+      await box.locator('[data-preset=history]').click()
+      await run(2)
+      await expect(output).toContainText('0.5 次')
+      await box.locator('[data-load]').click()
+      await expect(box.locator('[name=history]')).toBeVisible()
+      await expect(box.locator('[name=levels]')).toHaveCount(0)
+    }
+    if(kind==='transient'||kind==='transient_heat'){
+      await box.locator('[data-preset=chapter12]').click()
+      await run(2)
+      await output.locator('[data-diff]').click()
+      await expect(output.locator('[data-delta]')).toContainText('仅并列展示')
+      await box.locator('[data-preset=params]').click()
+      await run(3)
+      await output.locator('select').selectOption('2')
+      await output.locator('[data-diff]').click()
+      await expect(output.locator('[data-delta]')).toContainText('逐点差值')
+    }
+    await page.keyboard.press('Escape')
+  }
+  expect(await page.evaluate(()=>[VE.s.jobs,VE.s.runs])).toEqual([[],[]])
+  expect(dispatched).toEqual([])
+  expect(errors).toEqual([])
+})

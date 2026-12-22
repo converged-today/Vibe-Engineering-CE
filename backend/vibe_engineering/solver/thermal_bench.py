@@ -300,24 +300,35 @@ def _safety(sn: Pairs, rows: list[Record], target: int, count: float) -> Record:
     }
 
 
-def _fatigue(p: Record) -> Record:
+def fatigue_input(p: Record) -> tuple[Pairs, Pairs, list[tuple[float, float, float]]]:
+    """核对谱、计数口径和材料有效域，预检不产生损伤与寿命。"""
     loading = "history" if "history" in p else "levels"
     _keys(p, {"sn_curve", "sn_revision", "mean_correction", "target_cycles", loading})
     _identifier(p["sn_revision"], "S-N 修订")
     if p["mean_correction"] != "none":
         raise ValueError("仅支持有符号单轴应力且关闭平均应力修正")
-    target = _integer(p, "target_cycles", 1, 10**12)
+    _integer(p, "target_cycles", 1, 10**12)
     sn = _pairs(p["sn_curve"], "sn_curve", 2, 128)
-    result: Record = {"interpolation": "log-log", "sn_stress_ratio": -1}
+    turns: Pairs = []
     if loading == "history":
         turns, cycles = _rainflow(_pairs(p["history"], loading, 2, 1024))
+    else:
+        levels = _pairs(p["levels"], loading, 1, 128)
+        cycles = [(-a, a, n) for a, n in levels]
+    if any(not sn[0][0] <= abs(b - a) / 2 <= sn[-1][0] for a, b, _ in cycles):
+        raise ValueError("应力幅超出 S-N 曲线有效域，禁止外推寿命")
+    return sn, turns, cycles
+
+
+def _fatigue(p: Record) -> Record:
+    sn, turns, cycles = fatigue_input(p)
+    result: Record = {"interpolation": "log-log", "sn_stress_ratio": -1}
+    if "history" in p:
         result.update(
             counting="三点雨流，余栈逐段计半循环",
             turning_points=[{"time_s": t, "stress_pa": s} for t, s in turns],
         )
     else:
-        levels = _pairs(p["levels"], loading, 1, 128)
-        cycles = [(-a, a, n) for a, n in levels]
         result["counting"] = "全反复显式计数"
     rows: list[Record] = []
     for a, b, n in cycles:
@@ -342,7 +353,7 @@ def _fatigue(p: Record) -> Record:
         result["safety_status"] = "零损伤，无法确定寿命及安全系数"
     else:
         result.update(life_blocks=1 / damage, life_cycles=count / damage)
-        result.update(_safety(sn, rows, target, count))
+        result.update(_safety(sn, rows, p["target_cycles"], count))
     return result
 
 
@@ -403,7 +414,8 @@ def _steady(p: Record) -> Record:
 _THERMAL = {"length_m", "area_m2", "mode", "density_kg_m3", "specific_heat_j_kgk"}
 
 
-def _transient(p: Record) -> Record:
+def transient_times(p: Record) -> list[float]:
+    """按事件和步长固定输出时刻。衰减模式按标称半衰期安排采样。"""
     if p.get("mode") == "adiabatic":
         _keys(
             p,
@@ -423,9 +435,8 @@ def _transient(p: Record) -> Record:
         )
     else:
         raise ValueError("瞬态模式须为 adiabatic（绝热开关）或 decay（正弦衰减）")
-    length, area = _geometry(p)
+    length, _ = _geometry(p)
     capacity = _positive(p, "density_kg_m3") * _positive(p, "specific_heat_j_kgk")
-    volume = area * length
     if p["mode"] == "adiabatic":
         initial = _positive(p, "initial_k", 1e5)
         source = _positive(p, "source_w_m3")
@@ -455,6 +466,29 @@ def _transient(p: Record) -> Record:
             (b - a) * slope <= 200 * resolution for a, b in pairwise(times) if a < off
         ):
             raise ValueError("单步温升低于斜率核验所需精度，请调整步长或热源")
+        return times
+    conductivity = _positive(p, "conductivity_w_mk")
+    base, amplitude = _positive(p, "boundary_k", 1e5), _positive(p, "amplitude_k", 1e5)
+    if base + amplitude > 1e5 or amplitude <= 1000 * math.ulp(base + amplitude):
+        raise ValueError("初始温升超出可分辨范围或温度上限")
+    _elements(p)
+    steps = _integer(p, "steps_per_half", 2, 1600)
+    half = length**2 / (math.pi**2 * (conductivity / capacity)) * math.log(2)
+    return [i / steps * half for i in range(2 * steps + 1)]
+
+
+def _transient(p: Record) -> Record:
+    times = transient_times(p)
+    length, area = _geometry(p)
+    capacity = float(p["density_kg_m3"]) * p["specific_heat_j_kgk"]
+    volume = area * length
+    if p["mode"] == "adiabatic":
+        initial, source, off = (
+            p["initial_k"],
+            float(p["source_w_m3"]),
+            p["switch_off_s"],
+        )
+        slope = source / capacity
         return {
             "time_s": times,
             "heating_slope_k_s": slope,
@@ -463,13 +497,9 @@ def _transient(p: Record) -> Record:
             "energy_above_initial_j": [source * volume * min(t, off) for t in times],
         }
 
-    conductivity = _positive(p, "conductivity_w_mk")
-    base, amplitude = _positive(p, "boundary_k", 1e5), _positive(p, "amplitude_k", 1e5)
-    if base + amplitude > 1e5 or amplitude <= 1000 * math.ulp(base + amplitude):
-        raise ValueError("初始温升超出可分辨范围或温度上限")
-    elements = _elements(p)
-    steps = _integer(p, "steps_per_half", 2, 1600)
-    diffusivity = conductivity / capacity
+    base, amplitude = float(p["boundary_k"]), float(p["amplitude_k"])
+    elements, steps = p["elements"], p["steps_per_half"]
+    diffusivity = p["conductivity_w_mk"] / capacity
     tau = length**2 / (math.pi**2 * diffusivity)
     half = tau * math.log(2)
     samples = [i / steps for i in range(2 * steps + 1)]
@@ -480,7 +510,7 @@ def _transient(p: Record) -> Record:
         "tau_s": tau,
         "half_life_s": half,
         "step_s": half / steps,
-        "time_s": [s * half for s in samples],
+        "time_s": times,
         "initial_field": {
             "x_m": [length * (i / elements) for i in range(elements + 1)],
             "temperature_k": [
@@ -498,7 +528,8 @@ def _transient(p: Record) -> Record:
     }
 
 
-def _stress(p: Record) -> Record:
+def stress_input(p: Record) -> tuple[float, float, int, float, float, float]:
+    """核对源温度场身份、区域和覆盖，未通过前不插值。"""
     _keys(
         p,
         {
@@ -560,6 +591,13 @@ def _stress(p: Record) -> Record:
         raise ValueError("源热场未覆盖整个结构区域")
     if left != right and (temps[0] - temps[-1]) * (left - right) <= 0:
         raise ValueError("源温度场温差方向错位或丢失")
+    return length, area, n, young, alpha, reference
+
+
+def _stress(p: Record) -> Record:
+    length, area, n, young, alpha, reference = stress_input(p)
+    field = p["source"]["field"]
+    xs, temps = field["x_m"], field["temperature_k"]
 
     # 一维同轴异网格，逐点留存插值区间。积分用源节点与目标节点的并集，
     # 不丢掉位于两个结构节点之间的热网格断点。
@@ -618,6 +656,11 @@ def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
         "thermal_stress": _stress,
     }
     values = calculate_case[kind](params)
+    return {**description(kind, params), **values}
+
+
+def description(kind: str, params: Record) -> Record:
+    """结果协议中的算例和冻结输入。无参考读数。"""
     model = {
         "fatigue": "单轴有符号应力，Miner 线性累积损伤",
         "steady_heat": STEADY_MODEL,
@@ -635,7 +678,6 @@ def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
         "revision": 1,
         "model": model[kind],
         "input": deepcopy(params),
-        **values,
     }
 
 

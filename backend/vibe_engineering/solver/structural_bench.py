@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from itertools import pairwise
 from typing import Any
 
@@ -210,6 +211,65 @@ def harmonic_input(params: dict[str, Any]) -> dict[str, Any]:
     return p
 
 
+def validated_input(kind: str, params: dict[str, Any]) -> dict[str, Any]:
+    """参考解和数值适配器共用输入域，不计算任何响应。"""
+    if kind == "harmonic":
+        return harmonic_input(params)
+    p = _standard(kind, params)
+    if kind == "transient":
+        w = math.sqrt(p["stiffness_n_m"] / p["mass_kg"])
+        if (
+            math.hypot(p["initial_displacement_m"], p["initial_velocity_m_s"] / w)
+            < 1e-12
+        ):
+            raise ValueError("初始振幅过小，不能核对相对能量和峰值")
+    elif kind == "plastic":
+        path, length = p["displacements_m"], p["length_m"]
+        yield_m = p["yield_pa"] / p["young_pa"] * length
+        if len(path) != 3 or not 0 < path[0] < yield_m < path[1] <= 0.05 * length:
+            raise ValueError(
+                "须依次给出弹性、超过屈服和卸载三步位移，最大应变不超过 5%"
+            )
+        if not path[1] - 2 * yield_m < path[2] < path[1]:
+            raise ValueError("第三步须为弹性卸载，不支持反向屈服")
+        if (
+            min(path[0], yield_m - path[0], path[1] - yield_m, path[1] - path[2])
+            < 1e-12 * length
+        ):
+            raise ValueError("加载或卸载应变间隔过小，无法分辨屈服转折和卸载斜率")
+    elif kind == "buckling":
+        length, side, load = p["length_m"], p["side_m"], p["reference_load_n"]
+        if p["load_version"] != p["prestress_version"]:
+            raise ValueError("预应力场引用的参考载荷版本已失效")
+        if not math.isclose(-p["prestress_pa"] * side**2, load, rel_tol=1e-10):
+            raise ValueError("预应力场与当前截面和参考载荷不平衡")
+        if length < 10 * side:
+            raise ValueError("本算例仅支持长度至少为边长十倍的细长柱")
+    return p
+
+
+def plastic_steps(p: dict[str, Any]) -> Iterator[tuple[int, int, float]]:
+    """位移控制的输出网格，第二加载步须准确抵达屈服点。"""
+    path, n = p["displacements_m"], p["increments_per_step"]
+    yield_m = p["yield_pa"] / p["young_pa"] * p["length_m"]
+    start = 0.0
+    for step, end in enumerate(path, 1):
+        targets = [start + (end - start) * i / n for i in range(1, n)] + [end]
+        # 屈服点显式分割增量，保留转折，不在读取结果时插值。
+        if step == 2:
+            nearest = min(range(len(targets)), key=lambda i: abs(targets[i] - yield_m))
+            if nearest < n - 1 and math.isclose(
+                targets[nearest], yield_m, rel_tol=1e-13
+            ):
+                targets[nearest] = yield_m
+            else:
+                targets.append(yield_m)
+                targets.sort()
+        for i, u in enumerate(targets, 1):
+            yield step, i, u
+        start = end
+
+
 def _harmonic(p: dict[str, Any]) -> dict[str, Any]:
     frequencies, table, forces = (
         p["frequencies_hz"],
@@ -254,8 +314,6 @@ def _transient(p: dict[str, Any]) -> dict[str, Any]:
         p["steps_per_period"],
     )
     w = math.sqrt(k / m)
-    if math.hypot(x0, v0 / w) < 1e-12:
-        raise ValueError("初始振幅过小，不能核对相对能量和峰值")
     period = math.tau / w
     curve = []
     for i in range(2 * n + 1):
@@ -287,53 +345,30 @@ def _plastic(p: dict[str, Any]) -> dict[str, Any]:
         p["young_pa"],
         p["yield_pa"],
     )
-    path, n = p["displacements_m"], p["increments_per_step"]
     yield_m = limit / young * length
-    if len(path) != 3 or not 0 < path[0] < yield_m < path[1] <= 0.05 * length:
-        raise ValueError("须依次给出弹性、超过屈服和卸载三步位移，最大应变不超过 5%")
-    if not path[1] - 2 * yield_m < path[2] < path[1]:
-        raise ValueError("第三步须为弹性卸载，不支持反向屈服")
-    if (
-        min(path[0], yield_m - path[0], path[1] - yield_m, path[1] - path[2])
-        < 1e-12 * length
-    ):
-        raise ValueError("加载或卸载应变间隔过小，无法分辨屈服转折和卸载斜率")
-    start = plastic = 0.0
+    plastic = 0.0
     curve = []
-    for step, end in enumerate(path, 1):
-        targets = [start + (end - start) * i / n for i in range(1, n)] + [end]
-        # 屈服点显式分割增量，保留转折，不在读取结果时插值。
-        if step == 2:
-            nearest = min(range(len(targets)), key=lambda i: abs(targets[i] - yield_m))
-            if nearest < n - 1 and math.isclose(
-                targets[nearest], yield_m, rel_tol=1e-13
-            ):
-                targets[nearest] = yield_m
-            else:
-                targets.append(yield_m)
-                targets.sort()
-        for i, u in enumerate(targets, 1):
-            strain = u / length
-            trial = young * (strain - plastic)
-            if trial > limit:
-                plastic = strain - limit / young
-                stress = limit
-            else:
-                stress = trial
-            curve.append(
-                {
-                    "step": step,
-                    "increment": i,
-                    "displacement_m": u,
-                    "strain": strain,
-                    "stress_pa": stress,
-                    "force_n": stress * area,
-                    "plastic_strain": plastic,
-                    "converged": True,
-                    "residual_n": 0.0,
-                }
-            )
-        start = end
+    for step, i, u in plastic_steps(p):
+        strain = u / length
+        trial = young * (strain - plastic)
+        if trial > limit:
+            plastic = strain - limit / young
+            stress = limit
+        else:
+            stress = trial
+        curve.append(
+            {
+                "step": step,
+                "increment": i,
+                "displacement_m": u,
+                "strain": strain,
+                "stress_pa": stress,
+                "force_n": stress * area,
+                "plastic_strain": plastic,
+                "converged": True,
+                "residual_n": 0.0,
+            }
+        )
     return {
         "curve": curve,
         "yield_displacement_m": yield_m,
@@ -347,12 +382,6 @@ def _plastic(p: dict[str, Any]) -> dict[str, Any]:
 def _buckling(p: dict[str, Any]) -> dict[str, Any]:
     length, side, count = p["length_m"], p["side_m"], p["elements"]
     load = p["reference_load_n"]
-    if p["load_version"] != p["prestress_version"]:
-        raise ValueError("预应力场引用的参考载荷版本已失效")
-    if not math.isclose(-p["prestress_pa"] * side**2, load, rel_tol=1e-10):
-        raise ValueError("预应力场与当前截面和参考载荷不平衡")
-    if length < 10 * side:
-        raise ValueError("本算例仅支持长度至少为边长十倍的细长柱")
     inertia = side**4 / 12
     first = math.pi**2 * p["young_pa"] * inertia / length**2
     curve = []
@@ -377,7 +406,7 @@ def _buckling(p: dict[str, Any]) -> dict[str, Any]:
 
 def calculate(kind: str, params: dict[str, Any]) -> dict[str, Any]:
     """生成规范输入副本与解析参考。converged 表示完整曲线应有的终态。"""
-    p = harmonic_input(params) if kind == "harmonic" else _standard(kind, params)
+    p = validated_input(kind, params)
     compute = {
         "harmonic": _harmonic,
         "transient": _transient,
