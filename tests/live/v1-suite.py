@@ -117,6 +117,7 @@ def run(script: str, work: str, /, *, restart: bool = False) -> None:
             raise TimeoutError(url)
         timeout = 300 if script in {"v1-materials", "v1-library"} else 180
         if script in {
+            "v1-interface",  # Load the editor twice and the independent history viewer.
             "v1-geometry-revision",
             "v1-support-mapping",
             "v1-mesh-reuse",
