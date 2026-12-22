@@ -1,0 +1,8 @@
+.ve-tab-list,.ve-tab-options{display:grid;gap:5px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ve-tab-list input{width:100%;margin-bottom:5px}
+.ve-tab-row{display:flex;align-items:center;gap:6px}
+.ve-tab-row [data-open]{flex:1;min-width:0}
+.ve-tab-row [data-manage]{flex:none;color:var(--sub)}
+.ve-tab-list .ve-q,.ve-tab-options .ve-q{justify-content:flex-start;margin:0}
+.ve-tab-row span,.ve-tab-options b{white-space:normal;overflow-wrap:anywhere;text-align:left}
+.ve-tab-options b{padding:4px 7px 10px;border-bottom:1px solid var(--line)}

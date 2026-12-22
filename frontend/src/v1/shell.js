@@ -83,12 +83,20 @@ function route(){
 }
 function label(t){
 if(t.k==='statics')return '静力分析 · '+(node(t.id)?.name||'STEP')
-if(t.k==='staticResult')return '静力结果 · '+t.id.split('~').at(-1).slice(0,12)
-if(t.k==='stepMesh')return '网格 · '+(node(t.id)?.name||'STEP');const vtitle=V.vt?.pageLabel?.(t);if(vtitle)return vtitle;if(['cadHistory','caeHistory'].includes(t.k))return V.historyLabel(t);if(t.k==='archive')return '只读 · '+(t.id.startsWith('cad-')?'气缸体 '+t.id.slice(4):t.id);const n=node(t.id);return ['cad','cae'].includes(t.k)?types[t.k][0]+' · '+(n?.name||'独立工作页')+(n?.rev?' '+n.rev:''):t.k==='docs'&&n?n.name:t.k==='compare'&&n?'运行对比 · '+n.name:types[t.k][0]}
+if(t.k==='staticResult')return '只读 · 静力结果 · '+t.id.split('~').at(-1).slice(0,12)
+if(t.k==='stepMesh')return '网格 · '+(node(t.id)?.name||'STEP')
+const vtitle=V.vt?.pageLabel?.(t)
+if(vtitle){
+ if(t.vtLook)return vtitle
+ const id=V.vt.owner(node(t.id))
+ return vtitle+(V.vt.current(id,t.vtPin||V.vt.part(id)?.view)?.dirty?' · 草稿':'')
+}
+if(['req','docs'].includes(t.k)&&node(t.id))return [node(t.id).name,node(t.id).rev].filter(Boolean).join(' · ')
+if(['cadHistory','caeHistory'].includes(t.k))return V.historyLabel(t);if(t.k==='archive')return '只读 · '+(t.id.startsWith('cad-')?'气缸体 '+t.id.slice(4):t.id);const n=node(t.id);return ['cad','cae'].includes(t.k)?types[t.k][0]+' · '+(n?.name||'独立工作页')+(n?.rev?' '+n.rev:''):t.k==='docs'&&n?n.name:t.k==='compare'&&n?'运行对比 · '+n.name:types[t.k][0]}
 function active(){return V.s.tabs.find(t=>t.key===V.s.active)||V.s.tabs[0]}
 function renderAgent(){
  const tab=active(),pane=$('veagent')
- if(pane&&['cadHistory','caeHistory','archive'].includes(tab.k)){
+ if(pane&&(tab.vtLook||['cadHistory','caeHistory','archive'].includes(tab.k))){
   pane.innerHTML=`<div class="ve-note">${esc(label(tab))}<br>历史只读 · 返回工作区后可继续使用工程助手</div>`
  }else V.agent?.()
 }
@@ -126,19 +134,28 @@ let tab=s.tabs.find(t=>t.key===key)||V.vt?.matchingPin(k,id)
 if(!tab){tab={k,id,key};s.tabs.push(tab)}
 activate(tab)
 }
-function closeTab(tk){
- const s=V.s,i=s.tabs.findIndex(t=>t.key===tk),tab=s.tabs[i]
- if(!tab||tab.k==='flow')return
- const finish=()=>{
-  if(s!==V.s||!s.tabs.includes(tab))return
-  if(tk===s.active){
-   focusTab(s.tabs.find(t=>t.key===s.split)||s.tabs[s.tabs.indexOf(tab)-1])
+function closeTabs(requested){
+ const s=V.s,original=[...s.tabs],keys=original.map(t=>t.key),scope=systemEpoch
+ const removed=original.filter(t=>t.k!=='flow'&&requested.includes(t))
+ if(!removed.length)return
+ const remaining=original.filter(t=>!removed.includes(t))
+ const source=s.active,other=s.split
+ // 逐页沿用 CAD 保存与 CAE 草稿确认。完成全部检查前不移除标签或切换焦点。
+ function check(i){
+  if(s!==V.s||projects||scope!==systemEpoch||s.active!==source||s.split!==other||original.length!==s.tabs.length||
+     original.some((t,j)=>s.tabs[j]!==t||t.key!==keys[j]))return
+  const tab=removed[i]
+  if(tab)return V.vt.beforeClose(tab,views.find(el=>el.dataset.pane===tab.key),()=>check(i+1))
+  V.tabMenu?.remember(removed)
+  if(removed.includes(active())){
+   const left=original.slice(0,keys.indexOf(source)).reverse().find(t=>remaining.includes(t))
+   focusTab(remaining.find(t=>t.key===other)||left||remaining[0])
    s.split=null
-  }else if(s.split===tk)s.split=null
-  s.tabs.splice(s.tabs.indexOf(tab),1)
+  }else if(!remaining.some(t=>t.key===other))s.split=null
+  s.tabs=remaining
   render()
  }
- V.vt.beforeClose(tab,views.find(el=>el.dataset.pane===tk),finish)
+ return check(0)
 }
 function select(id,positionKey=''){
  if(!node(id))return
@@ -185,6 +202,7 @@ else if(!beforeSplit&&(innerWidth<1500||/History:/.test(s.split)||/History:/.tes
 const t=active(), both=s.tabs.find(tab=>tab.key===s.split)
 const panes=s.activeLeft?[t,both]:[both,t]
 const nav=`<header class="ve-nav">${button('projects',`${logo}<span class="ve-word">Vibe <em>Engineering</em></span>`,'','ve-logo','title="项目中心"')}${button('projects','<span class="ve-optional">项目中心</span>','layout-grid','ve-hide-sm','title="项目中心"')}`
+V.tabMenu?.dispose()
 if(projects){center(nav);V.jobsShown=false;V.jobRender?.();V.session.status();return}
 const left=side&&!both&&!['cad','cae','cadHistory','caeHistory','evidence','stepMesh','statics','staticResult'].includes(t.k)||side&&s.showToolsSide
 root.innerHTML=nav+button('side','','panel-left','','title="切换工程目录"')+`<div class="ve-tabs">${s.tabs.map(a=>`<div data-key="${esc(a.key)}" class="ve-tab ${a.key===s.active?'ve-on':''}" draggable="${a.k!=='flow'}">${button('tab:'+a.key,`<span>${esc(label(a))}</span>`,types[a.k][1],'',`title="${esc(label(a))}"`)}${a.k==='flow'?'':button('remove:'+a.key,'','x','ve-close','title="关闭工作页"')}</div>`).join('')}</div>`+(node(t.id)?.standalone?button('join:'+t.id,'加入 Flow','link','btn'):'' )+button('plus','','plus','','title="新建或打开工作页"')+button('split','',both?'panel-left-close':'columns-2','','title="左右分屏"')+(V.session.hasKit?`<a href="02-开发文档.html" target="_blank" rel="noopener" class="ve-optional" title="开发文档">${ico('book-open')}</a>`:button('help','','book-open','ve-optional','title="使用说明"'))+button('agent','<span class="ve-hide-sm">Agent</span>','sparkles',agent&&(t.k!=='plugins'||s.pluginsAgent)?'ve-on':'','title="工程助手"')+button('help','','circle-help','','title="使用说明"')+`</header><main class="ve-middle">${left?'<aside id="veside" class="ve-side"></aside>':''}<div class="ve-panes">${panes.filter(Boolean).map(x=>`<div class="ve-pane">${both?`<div class="ve-line ve-pane-label ${x===t?'on':''}"><b class="ve-ellipsis">${esc(label(x))}</b><div class="ve-fill"></div>${button('tab:'+x.key,'激活','mouse-pointer-2')}${button('unsplit:'+x.key,'','maximize-2','','title="单页显示"')}</div>`:''}<section class="ve-view" data-pane="${esc(x.key)}"></section></div>`).join('')}</div>${agent&&(t.k!=='plugins'||s.pluginsAgent)?'<aside class="ve-agent" id="veagent"></aside>':''}</main><footer class="ve-foot">${button('jobs','本机作业','list-checks')}<span id="vejobstatus"></span><div class="ve-fill"></div><span class="ve-optional"><span id="save-state" aria-live="polite"></span> · 个人开源版</span>${button('help',V.isExample()?'离线演示':'使用说明','info')}${button('prefs','','settings-2','','title="运行偏好"')}</footer>`
@@ -198,6 +216,7 @@ let mount=a.k==='compare'?V.comparePage:V[a.k];if(mount&&!V.vt?.mount?.(el,a,mou
 V.vt.restoreView(el,a)
 })
 sidebar()
+V.tabMenu?.mount(root,{activate,closeTabs,label})
 root.querySelector('.ve-tab.ve-on')?.scrollIntoView({block:'nearest',inline:'nearest'})
 renderAgent();V.jobRender?.();save()
 }
@@ -228,10 +247,11 @@ if(sub){let id=uid('sys');db.systems.push([id,$('vowner').value,n,c,'blank',0,'u
 })
 }
 V.isExample=(id=db.index)=>db.systems.some(row=>row[0]===id&&row[6]==='builtin')
+let systemEpoch=0
 function useSystem(id){
  const row=db.systems.find(a=>a[0]===id)
  if(!row)return toast('当前工作区没有该系统')
- close();V.deauthorize?.();db.index=id
+ close();V.deauthorize?.();systemEpoch++;db.index=id
  V.s=db.states[id]??=V.projectCatalog.seed(row)
  V.hydrate(V.s,V.isExample()?id:null)
  if(db.config)V.s.jobsConfig=db.config
@@ -258,7 +278,7 @@ else if(k==='star'){const x=db.systems.find(x=>x[0]===id);x[5]=x[5]===1?0:1}
 else if(k==='newproj'||k==='newsys')return newProject(k==='newsys')
 else if(k==='pick'){if(small||lastPick===id&&Date.now()-pickTime<485){lastPick='';return selectTarget(id)}lastPick=id;pickTime=Date.now();select(id);if(active().k==='flow')V.locate?.(id);if(['doc','req'].includes(node(id)?.type))selectTarget(id);return}
 else if(k==='tab'){const a=s.tabs.find(t=>t.key===id);if(a)return activate(a)}
-else if(k==='remove')return closeTab(id)
+else if(k==='remove')return closeTabs(s.tabs.filter(t=>t.key===id))
 else if(k==='split'){if(s.split){s.split=null;restorePanels()}else return finder(true)}
 else if(k==='left'){if(id===s.active||!s.tabs.some(t=>t.key===id))return;s.split=id;s.activeLeft=false;close();V.deauthorize?.()}
 else if(k==='unsplit'){const tab=s.tabs.find(t=>t.key===id);if(!tab)return;focusTab(tab);s.split=null;restorePanels()}
@@ -275,12 +295,35 @@ render()
 function click(e){let b=e.target.closest('[data-ve]');if(b&&!b.disabled)cmd(b.dataset.ve)}
 root.addEventListener('click',click);dlg.addEventListener('click',click);$('jlayer').addEventListener('click',click)
 root.addEventListener('dblclick',e=>{const b=e.target.closest('[data-ve^="pick:"]');if(b)selectTarget(b.dataset.ve.slice(5))})
-matchMedia('(max-width:940px)').addEventListener('change',e=>{small=e.matches;side=agent=!small;render()})
+matchMedia('(max-width:940px)').addEventListener('change',e=>{
+ const target=document.activeElement?.closest('.ve-tab [data-ve]')?.dataset.ve
+ small=e.matches;side=agent=!small;render()
+ if(target&&!dlg.open){
+  const current=[...root.querySelectorAll('.ve-tab [data-ve]')].find(b=>b.dataset.ve===target)
+  current?.focus()
+ }
+})
 let drag
-root.addEventListener('dragstart',e=>{const a=e.target.closest('.ve-tab[data-key]');drag=a?.dataset.key})
-root.addEventListener('dragover',e=>{if(drag&&e.target.closest('.ve-tab'))e.preventDefault()})
-root.addEventListener('drop',e=>{let key=e.target.closest('.ve-tab')?.dataset.key;if(!drag||!key||key==='flow:'||drag===key)return;let a=V.s.tabs;const t=a.find(x=>x.key===drag);if(!t||t.k==='flow')return;a.splice(a.indexOf(t),1);a.splice(a.findIndex(x=>x.key===key),0,t);drag='';render()})
+root.addEventListener('dragstart',e=>{
+ const key=e.target.closest('.ve-tab[data-key]')?.dataset.key
+ const tab=V.s.tabs.find(t=>t.k!=='flow'&&t.key===key)
+ drag=tab?{tab,state:V.s,scope:systemEpoch}:null
+})
+root.addEventListener('dragend',()=>drag=null)
+root.addEventListener('dragover',e=>{if(drag?.state===V.s&&e.target.closest('.ve-tab'))e.preventDefault()})
+root.addEventListener('drop',e=>{
+ const source=drag
+ drag=null
+ if(!source||source.state!==V.s||source.scope!==systemEpoch)return
+ const key=e.target.closest('.ve-tab')?.dataset.key,tabs=V.s.tabs
+ const from=tabs.indexOf(source.tab),to=tabs.findIndex(t=>t.key===key)
+ if(from<=0||to<=0||from===to)return
+ e.preventDefault()
+ tabs.splice(from,1);tabs.splice(to,0,source.tab);render()
+})
 window.addEventListener('keydown',e=>{if(dlg.open)return;if(e.key==='Escape'&&V.jobsShown){V.jobs();return}if(e.ctrlKey&&(e.key==='k'||e.key==='s')){e.preventDefault();if(e.key==='s'){if(active()?.vtLook||['cadHistory','caeHistory','archive'].includes(active()?.k))return toast('当前为历史只读');if(active()?.k==='cad'&&V.persistCAD)return V.persistCAD(active().id);if(['evidence','staticResult'].includes(active()?.k))return toast('实机归档只读');V.session.flush().then(ok=>{if(ok)toast('已保存工作草稿')})}else finder()}})
-function actionsList(title,items){modal(title,items.map(([key,n,ic,tip])=>button(key,`<div><strong>${esc(n)}</strong><small>${esc(tip)}</small></div>`,ic,'ve-choice','style="width:100%;margin-bottom:7px"')).join(''))}
+function actionsList(title,items){
+ if(title==='新建与打开'&&V.tabMenu)items=[...items,...V.tabMenu.choices()]
+ modal(title,items.map(([key,n,ic,tip])=>button(key,`<div><strong>${esc(n)}</strong><small>${esc(tip)}</small></div>`,ic,'ve-choice','style="width:100%;margin-bottom:7px"')).join(''))}
 Object.assign(V,{node,select,selectTarget,active,sidebar,button,modal,close,toast,save,render,open,actionsList,start,cmd,all:()=>db.states,db:()=>db,views:()=>views,actions:{},typeIcon,sys:()=>db.index,refreshAgent:()=>{agent=true;render()}})
 })();
