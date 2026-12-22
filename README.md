@@ -32,4 +32,6 @@ uv run --locked --no-dev vibe-ce-api --workspace ./workspace/preview
 
 ## 许可与来源
 
-CE 使用 [AGPL-3.0-only](LICENSE)。V1 界面、示例和样式源自个人版原型，CE 接入了本机会话、工程备份和作业服务。保留 [Lucide 许可](frontend/public/Lucide-LICENSE.txt)。SolidCraft 由用户另行提供，保留原包许可和声明。PDF 取文与导出使用 PyMuPDF。示例输入见 [examples/personal-v1](examples/personal-v1)。[发布前检查](docs/development.md#迁移与开源检查)列出依赖和样件。样件再分发授权仍待核对。
+CE 使用 [AGPL-3.0-only](LICENSE)。V1 界面、示例和样式源自个人版原型，CE 接入了本机会话、工程备份和作业服务。保留 [Lucide 许可](frontend/public/Lucide-LICENSE.txt)。SolidCraft 由用户另行提供，保留原包许可和声明。PDF 取文与导出使用 PyMuPDF。
+
+精简源码包保留示例工程、自建入口及插件演练，移除了待核权的样件、预览图、手册正文和站点图标。缺少样件的功能可使用自己的受支持文件。来源和用途见[样件登记](scripts/release-samples.json)，构建与校验见[发布前检查](docs/development.md#迁移与开源检查)。完整仓样件再分发授权仍待核对。

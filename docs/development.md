@@ -28,6 +28,7 @@
 
 ### 工况与验证算例 · 第 04–06、10、12 章
 
+- **STEP 静力结果**　在原运行点「双视口」，选择同一工况、网格、冻结输入和求解器的另一次完成记录。两侧各自核对票据、FRD 摘要和节点值。相机可取消同步，图例、剖面、探针和 CSV 各自独立。
 - **外部网格**　自建分析在「核对结果 → 核验归档」复查网格、输入、票据和输出。正式版首份合格结果按工况采信，重试列为候选，更换须填写理由，重开须再核验。静力绑定时显式勾选应力输出，重新预检与冻结后，需求和文档可分别引用最大位移（mm）和全模型节点 Mises 峰值（MPa）。`{{分析结果:load#fixed#mises}}` 按 FRD 的节点平均分量计算，保留节点号、单元和摘要。模态可引用原始第 N 阶频率（Hz）。例如 `{{分析结果:modes#fixed#2}}` 取第二阶。省略阶次默认首阶，缺阶提示待核验。
 - **STEP**　网格页复制工况或新增对算方案只带入当前网格和已应用条件，须分别复核。「工况运行记录」只列本工况、方案、网格与条件匹配的票据。旧票据在本机作业回看。重算须回原网格页。
 - **验证算例**　八类分析可选第 10 或 12 章参数，冻结 SI 输入并计算解析参考。独立回读保留 JSON 的 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。[算例接口](../backend/vibe_engineering/api/analysis_bench.py)用 `X-VE-Workspace` 和 `/api/personal/analysis-bench/{kind}`，支持取参、冻结和核对。
@@ -43,11 +44,20 @@
 
 本机 POST `/api/personal/docs/text` 接收 `blob_sha256`，按页返回受管原件的文字。上限 16 MiB、200 页、50 万字符。`/api/personal/docs/pdf` 接收 `title` 和 `body`，最多 300 和 20 万字符。两者均使用 `X-VE-Workspace`。转换由 PyMuPDF 在独立短进程内完成。
 
-### 停止、日志与重提取 · 第 05、09 章
+### 批量实算与监控 · 第 05、09 章
+
+1. 在自建系统为静力、模态工况分别绑定外部 INP 网格并冻结。回到可编辑 Flow，点「本机作业 → 批量实算」。选 1–8 个目标，复核网格、材料、支承、载荷和输入摘要后再确认。相同设计、原件和单位共用一次网格检查，各工况独立登记票据。
+2. 在同一浏览器标签页刷新后，先回查待核实批次。只有本机确认未登记、工程修订未变时，才可手动重送原请求。临时索引最多保存 20 条，存储不可用时仅在当前页面保留。重算使用新号。撤销本批排队前先查看影响，已启动作业逐项处理。
+3. 「作业查询」按目录、系统、分析、工况和状态筛选。查询快照保留 5 分钟，失效后刷新。终态事件从带结束时间的原票据读取，来源不能确认的作业单列。双击当前系统的外部网格作业，按提交时的原件与票据只读回看。
+4. 停用 CalculiX 后不能登记新作业，原票据仍可回查和撤销。切换工程、系统或停用插件后需重新核对提交。
+5. 浏览器无系统托盘。关闭标签页后保持本机服务运行。服务重启发现未结束或无法读取的票据时会暂停派发。手动恢复只处理本次服务新收到的作业，旧进程仍需核对。
+
+[批次接口](../backend/vibe_engineering/api/models.py)在 `/api/personal/model-batches/` 下，`plan` 预览，`submit` 登记，`history` 和 `read` 回查，`cancel` 撤销排队。POST 须带 `X-VE-Workspace` 和 `X-VE-Project-Id`。分页用 GET `/api/personal/job-browser`，查询不写入工程。
+
 
 服务声明 `job-stop` 且原作业详情返回 `can_stop: true` 时，在「监控 → 请求停止」核对工况、耗时和影响。确认后向详情路径追加 `/stop`，用 POST 提交 `X-VE-Workspace` 头和原 `ticket_id`、`request_id`、`run_id`、`input_sha256`。同一运行重送只查回执。
 
-`stop_requested_at` 记录请求时间。等待退出时仍占用调度资源，确认停止后显示「已停止」。若求解正常结束，按原流程核验结果。共享报告、重启后失去进程句柄或 Windows 无控制台时，不提供整次运行停止。
+`stop_requested_at` 记录请求时间。等待退出时仍占用调度资源，确认停止后显示「已停止」。若求解正常结束，按原流程核验结果。共享报告、重启后失去进程句柄或 Windows 无控制台时，不提供整次运行停止。macOS 有序停止送达 10 秒后，若原进程仍受控，可继续等待或再次确认强制终止。原有运行时限保护独立生效。
 
 日志按原运行、输入和输出核验。以下 GET 路径追加到对应作业详情路径。每页 50 行，支持级别筛选、本页查找和错误首末定位。行号从 1 开始，字节偏移从 0 开始。
 
@@ -116,6 +126,8 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 
 在「自由模态分析 → 工程助手 → CLI」选择已连接的示例，输入“改为 8 阶”。外发确认只允许这次咨询。模态设置另行授权，5 分钟内可逐步应用或暂停、撤回连续操作。调整后原运行保留，须独立预检并确认计算。第三方 CLI 需实现[示例协议](../examples/agent/cli/main.py)，每个进程以一行 JSON 处理一次 `probe` 或 `ask`。模型只能提出建议。
 
+有已登记的映射歧义时，在 CLI 点「解释映射歧义」，确认外发范围。换网格或来源变化后需重新咨询。映射由用户复核，助手只给建议。
+
 助手写入超时先查 `GET /api/personal/agent/receipt`。请求绑定工作区、工程、目录项目、系统与原请求号。已应用时读回原对象、工况、来源消息和版本。只有明确未登记且原授权有效时才能手动重送。未知状态只允许查询。当前标签页刷新后仅保留核对字段，不能恢复写权限。
 
 构建后运行 `node tests/live/v1-assistant.cjs`。脚本自动创建临时服务、插件目录和合成输入，使用已安装的 Playwright Chromium 或 Chrome，无需修改个人配置。后端专项运行 `.venv/bin/python -B -m pytest -q tests/unit/test_agent*.py`。
@@ -130,6 +142,7 @@ set -e
 # 只在测试子进程中清除本机工具、样件和证据目录的配置
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
+npm --prefix frontend ci
 npm --prefix frontend run build
 node --test frontend/tests/bundle/production-assets.mjs
 node --test $(find frontend/tests -maxdepth 1 -name '*.mjs' ! -name '*.spec.mjs' \
@@ -142,6 +155,8 @@ node --test tests/{support-check,condition-page,decision-page,flow-review}.mjs
 npm test -- --workers=1
 cd ..
 node tests/live/v1-assistant.cjs
+# 批次演练使用内存生成的单元和合成进程。使用已安装的 Chrome 时在命令前加 V1_CHROME=1
+.venv/bin/python -B tests/live/v1_model_batches.py
 VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-handbook v1-assembly-positions v1-solver-review v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )
 ```
@@ -162,32 +177,31 @@ V1_SHOTS="$out" VE_PERSONAL_KIT="$out/no-kit" \
 第 08–10 章，AC-070–074。
 
 - 在「本地存储与恢复 → 预览清理」复核候选。确认时服务再次扫描所有保存点和传递引用。每次最多 256 个孤立对象。原始 CAD、运行、归档和暂存文件不在清理范围。
-- 旧工程升级仅支持已关闭、自包含的单库 `personal.sqlite3`，数据库不超过 16 MiB，单次导入内容不超过 1 MiB。使用两个不存在的目标目录。原库保留，失败时按输出步骤和备份摘要核对，使用原版本重新打开旧库。
-- 发布前核查 Git 暂存区。许可检查读取已锁定版本的本机元数据，跨平台缺包可用 `--wheels 目录` 指定与 `uv.lock` 同名同摘要的 wheel。省去 `--summary` 可查逐文件明细。样件授权仍需单独复核。
+- 资料附件缺失时，从启动保护页或「恢复为副本」核对原保存点。目录离线先接回原介质。选择原件补回时核对版本、字节数和摘要。已损坏文件保留，不会被替换。范围包括受管资料、历史修订和固定报告附件。
+- 关闭旧服务，给升级命令指定两个不存在的目标目录。支持 `personal.sqlite3`、`flow.sqlite3` 版本 1 及登记的 `evidence/` 合成档案。原件、备份与新工程分开保留。旧 Flow 判定与场只读，核验用 `--inspect`。搬迁时保留完整工程目录，单系统便携包不带独立旧档案。
+
+```sh
+.venv/bin/python -I -B scripts/upgrade_personal.py --source ./legacy --backup ./backup --workspace ./upgraded
+.venv/bin/python -I -B scripts/upgrade_personal.py --inspect --workspace ./upgraded
+```
+
+发布工具读取 **Git 暂存区**。先安装锁定依赖。跨平台缺包时给审计与打包命令附加 `--wheels 目录`，只接受与 `uv.lock` 同名同摘要的 wheel。完整仓严格检查遇到待授权素材会失败。精简源码包会逐项移除这些原件，保留来源、许可、依赖清单及重建说明。不要公开未核权的原件或 Git 历史。
 
 ```sh
 uv sync --locked --group release
-.venv/bin/python -I -B scripts/upgrade_personal.py --source ./legacy --backup ./backup --workspace ./upgraded
-.venv/bin/python -I -B scripts/release_audit.py --installed --summary --strict
+.venv/bin/python -I -B scripts/release_audit.py --installed --history --summary --strict
 ```
 
-同一台 Mac 的断网重建需先缓存依赖。在已核对的暂存区导出临时副本，验证入口与资源清单。
+单独构建精简包。校验时使用可信渠道另行取得的整包摘要。解压后按 README 启动，已缓存全部依赖时可给 `uv sync` 和 `npm ci` 加 `--offline`。仅需已剔除样件的测试会注明缺件，手册与原型图核对保留在完整仓。
 
 ```sh
-(
-set -e
-dest=$(mktemp -d /private/tmp/ve-rebuild.XXXXXXXX)
-git checkout-index --all --prefix="$dest/"
-cd "$dest"
-uv sync --locked --group release --offline
-npm --prefix frontend ci --offline --ignore-scripts --no-audit --no-fund
-npm --prefix frontend run build
-node --test frontend/tests/bundle/production-assets.mjs
-node tests/live/v1-assistant.cjs
-)
+.venv/bin/python -I -B scripts/export_source.py build ../CE-source.zip
+.venv/bin/python -I -B scripts/export_source.py verify ../CE-source.zip --sha256 "$CE_SOURCE_SHA256"
 ```
 
 ## Windows 开发机
+
+下文样件名对应完整仓的 `examples/personal-v1/`。精简包只保留[来源和摘要](../scripts/release-samples.json)。
 
 使用独立测试目录。完整离线包解压后，确认同一目录下有 `SolidCraft/embed.js` 和 `02-开发文档.html`。按实际路径设置。先在仓库根目录运行 `uv sync --locked`，再到 `frontend` 运行 `npx playwright install chromium`，最后回到根目录。
 
@@ -203,17 +217,17 @@ uv run --locked vibe-ce-api --workspace ./workspace/win-test --personal-kit $env
 | 服务启动参数 | 测试环境变量 | 用途 |
 | --- | --- | --- |
 | `--modal-archive` | `VE_CE_MODAL_ARCHIVE` | 只读 R04 / R05 归档，独立于工作区 |
-| `--ccx` | `VE_V1_CCX` | CalculiX 2.24 可执行文件。用[悬臂模态](../examples/personal-v1/cantilever.inp)或[轴向拉伸](../examples/personal-v1/axial.inp)检查自包含输入 |
-| `--gmsh-env` | `VE_V1_GMSH` | 已核验的 Gmsh 环境。用[带孔板](../examples/personal-v1/plate-hole.step)验网格与选面，配合求解器验[静力梁](../examples/personal-v1/statics-beam.step) |
+| `--ccx` | `VE_V1_CCX` | CalculiX 2.24 可执行文件。用悬臂模态 `cantilever.inp`或轴向拉伸 `axial.inp`检查自包含输入 |
+| `--gmsh-env` | `VE_V1_GMSH` | 已核验的 Gmsh 环境。用带孔板 `plate-hole.step`验网格与选面，配合求解器验静力梁 `statics-beam.step` |
 | `--modal-deck` | `VE_V1_DECK` | 配合求解器核对固定八孔输入 |
 
 设置 `VE_V1_CCX` 后，可单跑 `uv run --locked python -X utf8 tests/live/v1-suite.py v1-analysis-external` 验证自建静力分析、真实票据和重启回看。使用可信测试输入，保留原始归档。专用流程见[单系统恢复](v1-device-restore.md)和[独立见证的保存中断试验](v1-physical-power.md)。
 
 ### Windows 样例入口
 
-- 「＋ → 打开本地 STEP → 打开原生端盖」可核对 R04、R05 的筋厚和回读。选择「打开原生模型」可导入[原生拉杆](../examples/personal-v1/parametric-bar.native.json)，修改 `span` 后另存设计。用「使用此 STEP」进入网格页，复用网格时工况和结果保持独立。
-- [带孔板](../examples/personal-v1/plate-hole.step)可在「直接编辑」中依次偏移顶面 +3、−1 mm，核对厚度 6 → 9 → 8 mm 后另存副本。装配换版后逐实例复核支承映射，旧确认失效。
-- 为已保存版本的零件新建 CalculiX 静力或模态分析。在网格页导入[外部拉杆网格](../examples/personal-v1/external-bar.inp)，静力示例选择 mm 后手动绑定 BODY、FIXED 和 TIP。[混合网格](../examples/personal-v1/external-dual-mixed.inp)为 LEFT、RIGHT 分别指定材料。「复制工况」保留已应用的设置与原件摘要。重新绑定、冻结并确认后才能派发。用「实算记录」核验原工况和方案的票据，备份不携带本机请求。
+- 「＋ → 打开本地 STEP → 打开原生端盖」可核对 R04、R05 的筋厚和回读。选择「打开原生模型」可导入原生拉杆 `parametric-bar.native.json`，修改 `span` 后另存设计。用「使用此 STEP」进入网格页，复用网格时工况和结果保持独立。
+- 带孔板 `plate-hole.step`可在「直接编辑」中依次偏移顶面 +3、−1 mm，核对厚度 6 → 9 → 8 mm 后另存副本。装配换版后逐实例复核支承映射，旧确认失效。
+- 为已保存版本的零件新建 CalculiX 静力或模态分析。在网格页导入外部拉杆网格 `external-bar.inp`，静力示例选择 mm 后手动绑定 BODY、FIXED 和 TIP。混合网格 `external-dual-mixed.inp`为 LEFT、RIGHT 分别指定材料。「复制工况」保留已应用的设置与原件摘要。重新绑定、冻结并确认后才能派发。用「实算记录」核验原工况和方案的票据，备份不携带本机请求。
 
 ## 验收记录
 
