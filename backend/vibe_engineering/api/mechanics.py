@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import ValidationError
 
+from vibe_engineering.api.solver_access import solver_access
 from vibe_engineering.solver.contact_geometry import MeshRef
 from vibe_engineering.solver.convergence import Selection, compare
 from vibe_engineering.solver.job_summary import JobSummary
@@ -152,10 +153,14 @@ def mechanics_router(
 
     @router.post("/models/{model_id}/jobs")
     def submit(
-        model_id: str, request_id: Annotated[str, Depends(_request_id)]
+        request: Request,
+        model_id: str,
+        request_id: Annotated[str, Depends(_request_id)],
     ) -> Ticket:
         with _storage():
-            return queue.submit(model_id, request_id)
+            return queue.submit(
+                model_id, request_id, admission=solver_access(workspace, request)
+            )
 
     @router.get("/job-summaries")
     def job_summaries() -> dict[str, list[JobSummary]]:

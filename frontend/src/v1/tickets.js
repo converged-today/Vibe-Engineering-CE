@@ -22,6 +22,7 @@ const contactJob=j=>isContact(j)||isMechanics(j)
 const prefix=j=>isMechanics(j)?'/'+j.analysis:isContact(j)?'/contact':''
 const normalize=(item,raw)=>isMechanics(item)?mechanicsItem(item.analysis,raw):isContact(item)?contactItem(raw):raw
 const endpoint = '/api/personal'
+const disabledHint='当前工程已停用 CalculiX。已提交的作业继续执行，可按原票据查看。'
 const labels = {
   queued: '排队', running: '运行中', completed: '执行完成', failed: '失败',
   incomplete: '输出不完整', interrupted: '已中断', canceled: '已取消',
@@ -63,6 +64,7 @@ export function connectTickets(view) {
   const {deck,workspace,hasModels,hasContact,hasJobSummaries,hasDeckSummaries,hasModelSummaries} = view.session
   if (!deck && !hasModels) return null
   const host=hostGuard(view)
+  const disabled=()=>view.s?.enabled?.CalculiX===false
   const available=kinds.filter(k=>availableKind(view.session,k))
   const {esc,button} = view
   const key = 've.ccx.' + workspace + '.' + deck
@@ -85,6 +87,7 @@ export function connectTickets(view) {
   const batches=modelBatches(view,item=>monitor(item.job_id,item),refresh,describe)
   const inbox=jobInbox(view,()=>jobs,describe,item=>monitor(item.job_id,item))
   const busy = () => sending || jobs.some(live)
+  const launchState=previous=>disabled()?'disabled title="'+disabledHint+'"':blocked(previous)?'disabled':''
   const blocked = previous => {
     if (sending) return true
     if (!view.session.hasScheduler) return !previous && (busy()||host.active)
@@ -102,10 +105,20 @@ export function connectTickets(view) {
 
   async function request(suffix, json, timeoutMs=15000) {
     if (!host.current())throw Error('工作区已切换，请重新打开。')
+    const commandHeaders=json?{...headers,'Content-Type':'application/json'}:headers
+    // 仅新登记附加派发范围。冻结、读票、撤销和停止均按原作业身份办理。
+    if (json&&/\/(?:report-)?jobs$/.test(suffix)) {
+      if (disabled())throw Error(disabledHint)
+      const project=view.session.projectId,system=view.sys?.()
+      if (project&&system) {
+        commandHeaders['X-VE-Project-Id']=project
+        commandHeaders['X-VE-System-Id']=encodeURIComponent(system)
+      }
+    }
     const response = await fetch(endpoint+suffix, {
       cache:'no-store', signal:AbortSignal.timeout(timeoutMs),
       ...(json ? {method:'POST', body:JSON.stringify(json)} : {}),
-      headers: json ? {...headers, 'Content-Type':'application/json'} : headers,
+      headers:commandHeaders,
     })
     const data = await response.json()
     if (!response.ok) throw Error(typeof data.detail === 'string' ? data.detail : '本机作业请求失败，请核对输入和求解程序。')
@@ -298,7 +311,7 @@ export function connectTickets(view) {
         ${live(job)||job.status==='unknown'?'<p class="ve-note" data-host-notice>'+esc(live(job)?hostHint:isolatedHint)+'</p>':''}
         ${job.message?`<p class="ve-note">${esc(job.message)}</p>`:''}
         <div class="ve-act">${button('ccxMonitor:'+job.job_id,'刷新','refresh-cw','btn')}
-        ${finished(job) && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
+        ${finished(job) && !disabled() && !blocked() && !associated(job) && !contactJob(job) && (job.model_id || job.input_sha256===deck) ? button(job.model_id?'modelRerun:'+job.job_id:'ccxSubmit','主动重算','play','primary'):''}</div>`
       if (retain) {
         target.querySelector('[data-running-info]').innerHTML=info
         target.querySelector('[data-running-actions]').innerHTML=actions
@@ -475,6 +488,7 @@ export function connectTickets(view) {
 
   function input() {
     if (!hasModels) return
+    if (disabled())return view.toast(disabledHint)
     if (retry) submit(retry.model,retry.requestId,null,null,retry.plan)
     else selectModel(view,request,model=>submit(model))
   }
@@ -515,6 +529,11 @@ export function connectTickets(view) {
   }
 
   function submit(model,previous,source,link,savedPlan) {
+    if (disabled())return view.toast(disabledHint)
+    const {s}=view,project=view.session.projectId,system=view.sys?.()
+    const issue=()=>disabled()||s?.enabled?.CalculiX===false?disabledHint:
+      !host.current()||s!==view.s||project!==view.session.projectId||system!==view.sys?.()
+        ?'工程或系统已变化，请重新确认。':''
     if (savedPlan&&!view.session.hasModelReports) return view.toast('本机服务暂不支持重送报告计划。')
     try {checkMesh(model,source)} catch (error) {view.toast(error.message);return}
     if (blocked(previous)) {
@@ -537,6 +556,12 @@ export function connectTickets(view) {
         ? prepareReport(body,model,request,previous,savedPlan):null
       go.onclick = async () => {
         if (sending || go.disabled || body.isConnected===false) return
+        const reason=issue()
+        if (reason) {
+          go.disabled=true
+          body.querySelector('[role=alert]').textContent=reason
+          return
+        }
         if (blocked(requestId))return view.toast('请先到本机作业核对当前请求。')
         try {checkMesh(model,source)} catch (error) {body.querySelector('[role=alert]').textContent=error.message;return}
         sending = go.disabled = true
@@ -547,13 +572,16 @@ export function connectTickets(view) {
             await link.prepare()
             if (!body.isConnected) return
             checkMesh(model,source)
-          } else if (model) rememberModel({requestId,model,plan})
+          }
+          const problem=issue()
+          if (problem)throw Error(problem)
+          if (link)link.sending?.()
+          else if (model) rememberModel({requestId,model,plan})
           else remember(requestId)
           const path = model ? prefix(model)+'/models/'+encodeURIComponent(model.model_id)+(plan?'/report-jobs':'/jobs') : '/jobs'
           const data={request_id:requestId}
           if (plan) Object.assign(data,{input_sha256:model.input_sha256,normalized_sha256:model.normalized_sha256,
             plan_sha256:plan.plan_sha256,targets:plan.targets})
-          link?.sending?.()
           const raw = await request(path,data,model&&isMechanics(model)?90000:15000)
           const job = normalize(model,raw)
           if ((job.report_plan_sha256??null)!==(plan?.plan_sha256??null)||plan&&!same(job.report_targets,plan.targets))
@@ -567,9 +595,10 @@ export function connectTickets(view) {
           jobs = host.reconcile([job, ...jobs.filter(j=>j.job_id!==job.job_id)]).jobs
           if (body.isConnected && (!link?.visible||link.visible())) {view.close();view.jobsShown=true}
         } catch (error) {
-          body.querySelector('[role=alert]').textContent = error.message
-          go.textContent = '重送原请求'
-          go.disabled = false
+          const reason=issue()
+          body.querySelector('[role=alert]').textContent = reason||error.message
+          go.disabled=!!reason
+          if (!reason)go.textContent='重送原请求'
         } finally {
           sending = false
           host.submitting(false)
@@ -685,8 +714,8 @@ export function connectTickets(view) {
     confirmMechanics:(kind,frozen,source,link)=>submit(mechanicsItem(kind,frozen),null,source,link),
     confirmContact:(frozen,source,link)=>submit(contactItem(frozen),null,source,link),
     confirmModel:(model,source,link)=>submit(model,null,source,link),
-    launch:()=>browser.launch()+batches.launch()+button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',blocked(retry?.requestId)?'disabled':''):'')+
-      (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',blocked(pending)?'disabled':''):''),
+    launch:()=>browser.launch()+batches.launch()+button('jobInbox','通知','bell')+(hasModels?button('modelOpen',retry?(contactJob(retry.model)?'重送实算请求':'重送 INP 请求'):'打开 INP','file-input','btn',launchState(retry?.requestId)):'')+
+      (deck?button('ccxSubmit',pending?'重送原请求':'运行八孔模态','play','btn',launchState(pending)):''),
     count:status=>jobs.filter(j=>j.status===status).length,
     get unavailable(){return unavailable},
     get hasRows(){return unavailable || jobs.length>0},

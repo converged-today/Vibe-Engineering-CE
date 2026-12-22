@@ -5,7 +5,7 @@ import os
 import sqlite3
 import subprocess
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from threading import RLock
@@ -445,8 +445,9 @@ class ModelQueue:
         request_id: str,
         *,
         report: model_paths.Submission | None = None,
+        admission: AbstractContextManager[None] | None = None,
     ) -> ModelTicket:
-        with _lock:
+        with _lock, ExitStack() as guard:
             if not self.root.exists():
                 raise LookupError
             with self._db(write=True) as db:
@@ -461,6 +462,8 @@ class ModelQueue:
                 row = db.execute(
                     "SELECT * FROM tickets WHERE request_id=?", (request_id,)
                 ).fetchone()
+                if row is None and admission is not None:
+                    guard.enter_context(admission)
                 ticket = (
                     self._current(row)
                     if row

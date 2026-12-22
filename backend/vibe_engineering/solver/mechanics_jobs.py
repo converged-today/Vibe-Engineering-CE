@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import subprocess
+from contextlib import AbstractContextManager, ExitStack
 from functools import cached_property
 from hashlib import sha256
 from importlib import import_module
@@ -837,7 +838,13 @@ class MechanicsQueue:
             raise Conflict("同一请求号已用于其他输入，请核对原票据。")
         return self._checked(ticket)
 
-    def submit(self, model_id: str, request_id: str) -> Ticket:
+    def submit(
+        self,
+        model_id: str,
+        request_id: str,
+        *,
+        admission: AbstractContextManager[None] | None = None,
+    ) -> Ticket:
         folder = self.root / _job_id(self.kind, request_id)
         with _lock:
             if os.path.lexists(self.root):
@@ -849,10 +856,12 @@ class MechanicsQueue:
         # 结果读取器和输出清单缺失时禁止启动实际计算。
         outputs_mib = sum(self.outputs.values())
         self._solver()
-        with _lock:
+        with _lock, ExitStack() as guard:
             r05.check_path(self.root, directory=True)
             if _exists(folder):
                 return self._replay(folder, model_id, request_id)
+            if admission is not None:
+                guard.enter_context(admission)
             if sum(p.parent.parent == self.root.parent for p in _active) >= 8:
                 raise Conflict("本机队列已满，请稍后重试。")
             previous = next(

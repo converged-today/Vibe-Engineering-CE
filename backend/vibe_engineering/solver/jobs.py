@@ -6,7 +6,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, closing, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -432,7 +432,9 @@ class Queue:
         )
         return ticket
 
-    def submit(self, request_id: str) -> Ticket:
+    def submit(
+        self, request_id: str, *, admission: AbstractContextManager[None] | None = None
+    ) -> Ticket:
         existing = self.read(request_id=request_id)
         if existing:
             return self._replay(existing[0])
@@ -446,11 +448,13 @@ class Queue:
             frozen.write_bytes(data)
             if r05.digest(frozen) != self.snapshot:
                 raise OSError("冻结输入回读不一致")
-            with _dispatch:
+            with _dispatch, ExitStack() as guard:
                 with self._db(write=True) as db:
                     old = db.execute(
                         "SELECT * FROM tickets WHERE request_id=?", (request_id,)
                     ).fetchone()
+                    if old is None and admission is not None:
+                        guard.enter_context(admission)
                     ticket = (
                         self._current(old)
                         if old

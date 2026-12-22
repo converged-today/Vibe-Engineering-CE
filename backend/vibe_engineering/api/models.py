@@ -11,6 +11,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ValidationError
 
+from vibe_engineering.api.solver_access import solver_access
 from vibe_engineering.application.model_batches import BatchService
 from vibe_engineering.solver import model_batches as batches
 from vibe_engineering.solver import model_paths
@@ -159,10 +160,14 @@ def model_router(
 
     @router.post("/models/{model_id}/jobs")
     def submit(
-        model_id: str, request_id: Annotated[str, Depends(_request_id)]
+        request: Request,
+        model_id: str,
+        request_id: Annotated[str, Depends(_request_id)],
     ) -> ModelTicket:
         with _storage():
-            return queue.submit(model_id, request_id)
+            return queue.submit(
+                model_id, request_id, admission=solver_access(workspace, request)
+            )
 
     @router.post("/surface-models")
     def freeze_surface(spec: Annotated[SurfaceInput, Depends(_surface)]) -> FrozenModel:
@@ -175,10 +180,15 @@ def model_router(
             return queue.plan_report(model_id, _parse(model_paths.PlanRequest, data))
 
     @router.post("/models/{model_id}/report-jobs")
-    def submit_report(model_id: str, data: _Payload) -> ModelTicket:
+    def submit_report(request: Request, model_id: str, data: _Payload) -> ModelTicket:
         command = _parse(model_paths.Submission, data)
         with _storage():
-            return queue.submit(model_id, command.request_id, report=command)
+            return queue.submit(
+                model_id,
+                command.request_id,
+                report=command,
+                admission=solver_access(workspace, request),
+            )
 
     @router.post("/model-jobs/{job_id}/cancel-target")
     def cancel_target(job_id: str, data: _Payload) -> ModelTicket:

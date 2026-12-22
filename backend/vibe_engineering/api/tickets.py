@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from vibe_engineering.api.job_request import read_job_body, workspace_command
+from vibe_engineering.api.solver_access import solver_access
 from vibe_engineering.solver import job_log_export, job_stop
 from vibe_engineering.solver.job_live_log import LivePage
 from vibe_engineering.solver.job_log import Archive, Page
@@ -278,9 +279,11 @@ def ticket_router(
             raise HTTPException(503, "无法核对或更新本次提取记录。") from exc
 
     @router.post("/jobs")
-    def submit(request_id: Annotated[str, Depends(_request_id)]) -> Ticket:
+    def submit(
+        request: Request, request_id: Annotated[str, Depends(_request_id)]
+    ) -> Ticket:
         with _storage():
-            return queue.submit(request_id)
+            return queue.submit(request_id, admission=solver_access(workspace, request))
 
     @router.get("/job-summaries")
     def job_summaries() -> dict[str, list[TicketSummary]]:

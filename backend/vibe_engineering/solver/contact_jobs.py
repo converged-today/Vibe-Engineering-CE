@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import subprocess
+from contextlib import AbstractContextManager, ExitStack
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -426,7 +427,13 @@ class ContactQueue:
             raise Conflict("请求号已用于其他接触输入，请核对原票据。")
         return self._checked(ticket)
 
-    def submit(self, model_id: str, request_id: str) -> Ticket:
+    def submit(
+        self,
+        model_id: str,
+        request_id: str,
+        *,
+        admission: AbstractContextManager[None] | None = None,
+    ) -> Ticket:
         folder = self.root / _job_id(request_id)
         with _lock:
             if os.path.lexists(self.root):
@@ -435,10 +442,12 @@ class ContactQueue:
                     return self._replay(folder, model_id, request_id)
         model, _, _ = self.frozen(model_id)
         self._solver()
-        with _lock:
+        with _lock, ExitStack() as guard:
             r05.check_path(self.root, directory=True)
             if _exists(folder):
                 return self._replay(folder, model_id, request_id)
+            if admission is not None:
+                guard.enter_context(admission)
             if sum(p.parent == self.root for p in _active) >= 8:
                 raise Conflict("接触队列已满，请稍后重试。")
             prior = [t for t in _history(self.root) if t.model_id == model_id]

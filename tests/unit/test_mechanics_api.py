@@ -322,7 +322,12 @@ def test_routes_use_only_the_bound_queue(
             q.detect.assert_called_once_with(MESH)
             q.freeze.assert_called_once_with(options)
             q.model.assert_called_once_with(model_id)
-            q.submit.assert_called_once_with(model_id, ticket.request_id)
+            admission = q.submit.call_args.kwargs["admission"]
+            q.submit.assert_called_once_with(
+                model_id, ticket.request_id, admission=admission
+            )
+            with admission as granted:
+                assert granted is None
             assert [item.args for item in q.read.call_args_list] == [
                 (),
                 (ticket.job_id,),
