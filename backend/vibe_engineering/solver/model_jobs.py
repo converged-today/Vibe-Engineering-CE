@@ -68,7 +68,7 @@ class FrozenModel(BaseModel):
         )
 
 
-class ModelTicket(FrozenModel):
+class ModelTicket(FrozenModel, job_stop.ForceFields):
     report_plan_sha256: model_paths.Digest | None = None
     report_targets: list[model_paths.Target] = Field(default_factory=list)
     canceled_targets: list[model_paths.Target] = Field(default_factory=list)

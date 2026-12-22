@@ -158,7 +158,7 @@ def _cancel[T: BaseModel](
         active.discard(folder)
 
 
-class Ticket(BaseModel):
+class Ticket(job_stop.ForceFields):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
     job_id: str = Field(pattern=r"^job-[0-9a-f]{32}$")

@@ -195,6 +195,6 @@ def model_router(
         return ticket
 
     register_log_pages(router, "/model-jobs", queue.archived_log, get_job, queue.stops)
-    register_stop(router, "/model-jobs", get_job, queue.stops.request, ModelTicket)
+    register_stop(router, "/model-jobs", get_job, queue.stops, ModelTicket)
 
     return router

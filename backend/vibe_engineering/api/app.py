@@ -193,7 +193,7 @@ def create_app(
                 path == "/api/personal/jobs"
                 or (
                     path.startswith("/api/personal/jobs/")
-                    and path.endswith(("/extract", "/stop"))
+                    and path.endswith(("/extract", "/stop", "/force-stop"))
                 )
             )
             and request.method == "POST"

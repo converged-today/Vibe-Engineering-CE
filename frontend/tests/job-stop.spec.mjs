@@ -16,7 +16,7 @@ function ticket(kind) {
     settings:{confirmed:true,loads:[],support_faces:[1]},loaded_nodes:2,support_nodes:1}}
 }
 
-async function fixture(page,kind,{race=false,mismatch=false,shared=false,undelivered=false}={}) {
+async function fixture(page,kind,{race=false,mismatch=false,shared=false,undelivered=false,force=false}={}) {
   const errors=[],posts=[],logs=[],job=ticket(kind)
   if(shared)job.report_plan_sha256=digest(8)
   let live={...job}
@@ -36,7 +36,7 @@ async function fixture(page,kind,{race=false,mismatch=false,shared=false,undeliv
     const reply=json=>route.fulfill({headers,json})
     if(req.method()==='GET'){
       if(url.endsWith('job-summaries')) {
-        const {can_stop,...summary}=live
+        const {can_stop,force_token,stop_state,...summary}=live
         return reply({jobs:url===prefix+'job-summaries'?[summary]:[]})
       }
       if(url===path)return reply(live)
@@ -50,9 +50,15 @@ async function fixture(page,kind,{race=false,mismatch=false,shared=false,undeliv
       return route.abort()
     }
     posts.push([req.method(),url,req.postDataJSON()])
+    if(force&&url===path+'/force-stop'){
+      const {force_token,...previous}=live
+      live={...previous,stop_state:'requested',force_requested_at:'2026-12-18T12:00:20Z'}
+      return reply(live)
+    }
     if(url!==path+'/stop')return route.abort()
     const {can_stop,...raw}=live
     const next={...raw,stop_requested_at:requested,message:undelivered?'停止请求未能送达，仍在等待原进程退出。':'已登记停止请求。'}
+    if(force)next.stop_state='waiting'
     if(mismatch)return reply({...next,run_id:token('run',9)})
     if(race)Object.assign(next,{status:'completed',finished_at:end,exit_code:0,message:'正常完成。',frequencies_hz:[1,2,3,4,5,6]})
     live=next
@@ -66,8 +72,34 @@ async function fixture(page,kind,{race=false,mismatch=false,shared=false,undeliv
   const monitor=page.locator('#ticket-monitor')
   await expect(monitor).toContainText('本机求解中')
   const stopped=()=>{live={...live,status:'canceled',exit_code:-15,finished_at:end,log_sha256:digest(9),message:'确认停止。'}}
-  return {errors,posts,logs,job,path,row,monitor,stopped,demo}
+  const expire=()=>{live={...live,stop_state:'timeout',force_token:token('force',6)}}
+  return {errors,posts,logs,job,path,row,monitor,stopped,demo,expire}
 }
+
+test('正常停止超时后可继续等待，只有再次确认才强制终止原受管运行',async({page})=>{
+  const {errors,posts,job,path,monitor,expire}=await fixture(page,'inp',{force:true})
+  await monitor.locator('[data-job-stop]').click()
+  await page.locator('[data-stop-confirm]').click()
+  const force=monitor.locator('[data-job-force-stop]')
+  await expect(monitor.locator('[data-stop-state]')).toContainText('仍在等待')
+  await expect(force).toHaveCount(0)
+  expire()
+  await force.click()
+  await expect(page.locator('dialog[open]')).toContainText('强制终止无法撤销')
+  await page.getByRole('button',{name:'继续等待'}).click()
+  await expect(force).toBeVisible()
+  expect(posts).toHaveLength(1)
+  await force.click()
+  await page.locator('[data-stop-confirm]').evaluate(b=>{b.click();b.click()})
+  await expect(monitor.locator('[data-stop-state]')).toContainText('强制终止请求已登记')
+  await expect(monitor.locator('.ve-tag')).toHaveText('终止中')
+  await expect(force).toHaveCount(0)
+  const {ticket_id,request_id,input_sha256,run_id}=job
+  expect(posts[1]).toEqual(['POST',path+'/force-stop',{ticket_id,request_id,input_sha256,run_id,
+    stop_requested_at:requested,force_token:token('force',6),confirmed:true}])
+  expect(posts).toHaveLength(2)
+  expect(errors).toEqual([])
+})
 
 for(const kind of ['deck','inp','contact','statics'])test('受管运行 '+kind+' 停止需单独确认，实际退出后才显示已停止并保留日志',async({page})=>{
   const {errors,posts,logs,job,path,row,monitor,stopped,demo}=await fixture(page,kind)

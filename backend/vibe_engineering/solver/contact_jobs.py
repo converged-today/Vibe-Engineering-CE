@@ -44,7 +44,7 @@ class Conflict(ValueError):
     """可向调用方说明的票据或输入冲突。"""
 
 
-class Ticket(Frozen):
+class Ticket(Frozen, job_stop.ForceFields):
     job_id: str = Field(pattern="^job-[a-f0-9]{32}$")
     ticket_id: str = Field(pattern="^ticket-[a-f0-9]{32}$")
     request_id: str

@@ -147,7 +147,7 @@ def contact_router(
         return ticket
 
     register_log_pages(router, "/jobs", queue.archived_log, get_job, queue.stops)
-    register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
+    register_stop(router, "/jobs", get_job, queue.stops, Ticket)
 
     @router.get("/jobs/{job_id}/log")
     def log(job_id: str) -> dict[str, str]:

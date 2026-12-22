@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from vibe_engineering.api.job_request import read_job_body, workspace_command
 from vibe_engineering.solver import job_log_export, job_stop
@@ -144,13 +144,31 @@ def register_mesh_extraction(
             ) from exc
 
 
+class _ForceRequest(StopRequest):
+    stop_requested_at: str = Field(min_length=1, max_length=64)
+    force_token: str = Field(pattern="^force-[0-9a-f]{32}$")
+    confirmed: bool
+
+
 def register_stop(
     router: APIRouter,
     path: str,
     get_job: Callable[[str], job_stop.Ticket],
-    stop: Callable[[job_stop.Ticket], None],
+    controller: job_stop.Controller,
     ticket_type: type[BaseModel],
 ) -> None:
+    def original(job_id: str, request: StopRequest) -> job_stop.Ticket:
+        ticket = get_job(job_id)
+        if (
+            ticket.job_id != job_id
+            or ticket.ticket_id != request.ticket_id
+            or ticket.request_id != request.request_id
+            or ticket.input_sha256 != request.input_sha256
+            or ticket.run_id != request.run_id
+        ):
+            raise HTTPException(409, "停止请求与原运行不匹配。")
+        return ticket
+
     @router.post(path + "/{job_id}/stop", response_model=ticket_type)
     def stop_job(
         job_id: str, payload: Annotated[dict[str, object], Depends(workspace_command)]
@@ -161,20 +179,33 @@ def register_stop(
             raise HTTPException(
                 422, "停止仅接受票据号、请求号、运行号与输入摘要。"
             ) from exc
-        ticket = get_job(job_id)
-        if (
-            ticket.job_id != job_id
-            or ticket.ticket_id != request.ticket_id
-            or ticket.request_id != request.request_id
-            or ticket.input_sha256 != request.input_sha256
-            or ticket.run_id != request.run_id
-        ):
-            raise HTTPException(409, "停止请求与原运行不匹配。")
+        ticket = original(job_id, request)
         try:
-            stop(ticket)
+            controller.request(ticket)
         except (ValueError, OSError, sqlite3.Error) as exc:
             raise HTTPException(
                 409, "无法核实本机受管进程或登记停止请求，请刷新作业。"
+            ) from exc
+        return get_job(job_id)
+
+    @router.post(path + "/{job_id}/force-stop", response_model=ticket_type)
+    def force_stop(
+        job_id: str, payload: Annotated[dict[str, object], Depends(workspace_command)]
+    ) -> job_stop.Ticket:
+        try:
+            request = _ForceRequest.model_validate(payload)
+            if not request.confirmed:
+                raise ValueError
+        except ValueError as exc:
+            raise HTTPException(422, "请单独确认强制终止并核对本次超时记录。") from exc
+        ticket = original(job_id, request)
+        if ticket.stop_requested_at != request.stop_requested_at:
+            raise HTTPException(409, "停止请求与原运行不匹配。")
+        try:
+            controller.force(ticket, request.force_token)
+        except (ValueError, OSError, sqlite3.Error) as exc:
+            raise HTTPException(
+                409, "正常停止尚未超时，或无法核对本次受管进程和授权。请刷新作业。"
             ) from exc
         return get_job(job_id)
 
@@ -272,7 +303,7 @@ def ticket_router(
         return ticket
 
     register_log_pages(router, "/jobs", queue.archived_log, get_job, queue.stops)
-    register_stop(router, "/jobs", get_job, queue.stops.request, Ticket)
+    register_stop(router, "/jobs", get_job, queue.stops, Ticket)
 
     @router.get("/jobs/{job_id}/log")
     def get_log(job_id: str) -> dict[str, str]:

@@ -193,3 +193,43 @@ test('自建分析只匹配原系统、原请求与冻结工况，拒绝相同�
   await state.confirm.onclick()
   assert.equal(calls.at(-1),job.job_id)
 })
+
+const timeoutJob={...accepted(inp),stop_state:'timeout',force_token:token('force',3)}
+const {force_token,...waiting}=timeoutJob
+const forced={...waiting,stop_state:'requested',force_requested_at:'2026-12-18T12:00:20Z'}
+
+
+test('普通停止授权与超时后的强制终止分开，同一次超时只发送一次确认',async t=>{
+  const {mount,calls,state}=fixture(t)
+  for(const patch of [{stop_state:'waiting'},{stop_state:'unsupported'},{force_token:'x'},{summary:true},
+    {run_id:token('run',7),force_requested_at:end},{stop_requested_at:null},{report_targets:['a']},{status:'unknown'},{can_stop:true}])
+    assert.equal(mount({...timeoutJob,...patch}),undefined)
+  const stop=mount(timeoutJob,{post:()=>forced})
+  assert.equal(stop.textContent,'强制终止')
+  stop.onclick()
+  assert.match(state.html,/无法撤销.*普通停止请求时间.*继续等待.*确认强制终止/s)
+  state.back.onclick()
+  assert.deepEqual(calls.splice(0),[inp.job_id])
+  stop.onclick()
+  await Promise.all([state.confirm.onclick(),state.confirm.onclick()])
+  const {ticket_id,request_id,input_sha256,run_id,stop_requested_at}=timeoutJob
+  assert.deepEqual(calls,['detail',['/model-jobs/'+inp.job_id+'/force-stop',
+    {ticket_id,request_id,input_sha256,run_id,stop_requested_at,force_token,confirmed:true}],'refresh',inp.job_id])
+  assert.equal(mount(timeoutJob),undefined)
+  assert.equal(mount(forced),undefined)
+  assert.ok(!stopped(forced))
+})
+
+test('确认期间重新读取同一停止请求，令牌、票据或阶段已变化时不再投递',async t=>{
+  const {mount,calls,state}=fixture(t)
+  for(const patch of [{stop_state:'waiting'},{stop_state:'unsupported'},{force_token:token('force',9)},
+    {stop_requested_at:end},{ticket_id:token('ticket',5)},{status:'failed'},{pid:12}]){
+    mount(timeoutJob,{read:()=>({...timeoutJob,...patch})}).onclick()
+    await state.confirm.onclick()
+    assert.deepEqual(calls.splice(0),['detail'])
+    assert.match(state.alert.textContent,/未核实停止请求/)
+  }
+  for(const patch of [{stop_requested_at:end},{stop_state:'waiting'},{force_token},{force_requested_at:null},
+    {ticket_id:token('ticket',3)}])assert.throws(()=>verifyStop(timeoutJob,{...forced,...patch}))
+  verifyStop(timeoutJob,{...forced,status:'completed',finished_at:'2026-12-18T12:00:22Z',exit_code:0})
+})

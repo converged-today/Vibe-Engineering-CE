@@ -11,12 +11,26 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Lock
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
 
 from .job_summary import JobStatus
 
 if TYPE_CHECKING:
     from .job_live_log import LiveLog, LivePage
+
+# 用户申请停止后的等待期，独立于执行器原有的最长运行时间保护。
+STOP_GRACE_SECONDS = 10
+type StopState = Literal["waiting", "timeout", "unsupported", "requested"]
+
+
+class ForceFields(BaseModel):
+    force_requested_at: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 以下两项仅在详情读取时按活句柄生成，不能从历史票据恢复控制权。
+    stop_state: StopState | None = Field(default=None, exclude_if=lambda v: v is None)
+    force_token: str | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class Ticket(Protocol):
@@ -31,6 +45,9 @@ class Ticket(Protocol):
     finished_at: str | None
     message: str
     stop_requested_at: str | None
+    force_requested_at: str | None
+    stop_state: StopState | None
+    force_token: str | None
     can_stop: bool
     can_read_live_log: bool
 
@@ -55,6 +72,7 @@ class ManagedStart:
     persist: Callable[[], None]
     group: bool = False
     sent: bool = False
+    forced: bool = False
     log: "LiveLog | None" = None
 
     def accepts_log(self, digest: str) -> bool:
@@ -64,6 +82,8 @@ class ManagedStart:
         self.started(pid)
 
     def was_stopped(self, code: int) -> bool:
+        if sys.platform != "win32" and self.forced and code == -signal.SIGKILL:
+            return True
         return self.sent and code == (0xC000013A if self.group else -signal.SIGTERM)
 
     def verify(self, actual: Path) -> None:
@@ -96,6 +116,8 @@ class _Active:
     start: ManagedStart
     process: subprocess.Popen[bytes]
     actual: Path
+    sent_at: float | None = None
+    force_token: str | None = None
 
     def matches(self, ticket: Ticket) -> bool:
         return (
@@ -149,6 +171,70 @@ class _Active:
         else:
             # Popen.send_signal 可能在内部复查时发现进程已退出，随后直接返回。
             self.start.sent = self.process.returncode is None
+            if self.start.sent:
+                self.sent_at = time.monotonic()
+
+    def force_state(self, ticket: Ticket) -> StopState:
+        original = self.start.ticket
+        # POSIX 由等待线程独占子进程回收，与投递共用同一锁。改写 SIGCHLD 的
+        # 宿主可能提前回收子进程，Windows 退出码也不能据此区分失败和终止。
+        if (
+            sys.platform == "win32"
+            or not hasattr(signal, "SIGCHLD")
+            or signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL
+            or not self.start.sent
+            or self.sent_at is None
+            or not ticket.stop_requested_at
+            or original.stop_requested_at != ticket.stop_requested_at
+            or getattr(original, "report_plan_sha256", None)
+            or not callable(getattr(self.process, "kill", None))
+            or not self.matches(ticket)
+        ):
+            return "unsupported"
+        if original.force_requested_at or ticket.force_requested_at:
+            return "requested"
+        if time.monotonic() - self.sent_at < STOP_GRACE_SECONDS:
+            return "waiting"
+        return "timeout"
+
+    def force(self, ticket: Ticket, token: str) -> None:
+        original = self.start.ticket
+        if (
+            sys.platform == "win32"
+            or not self.force_token
+            or self.force_token != token
+            or ticket.stop_requested_at != original.stop_requested_at
+        ):
+            raise ValueError
+        if original.force_requested_at and ticket.identity() == original.identity():
+            return
+        if self.force_state(ticket) != "timeout":
+            raise ValueError
+        self.start.verify(self.actual)
+        message = original.message
+        original.force_requested_at = datetime.now(UTC).isoformat()
+        original.message = "已登记强制终止请求，等待原进程退出。"
+        try:
+            self.start.persist()
+        except Exception:
+            original.force_requested_at = None
+            original.message = message
+            raise
+        # 在登记与发信号之间也可能正常结束。只有原进程实际以 SIGKILL
+        # 退出且本次投递成功时，等待线程才能据此登记用户取消。
+        if not self.matches(ticket):
+            return
+        try:
+            self.start.verify(self.actual)
+            if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL or not self.matches(
+                ticket
+            ):
+                raise ValueError
+            self.process.kill()
+            self.start.forced = self.process.returncode is None
+        except (OSError, ValueError):
+            original.message = "强制终止未能送达，仍在等待原进程退出。"
+            self.start.persist()
 
 
 class Controller:
@@ -159,6 +245,15 @@ class Controller:
     def describe(self, ticket: Ticket) -> None:
         with self._lock:
             active = self._active.get(ticket.run_id or "")
+            ticket.stop_state = None
+            ticket.force_token = None
+            if ticket.stop_requested_at and _running(ticket):
+                ticket.stop_state = (
+                    active.force_state(ticket) if active else "unsupported"
+                )
+                if active and ticket.stop_state == "timeout":
+                    active.force_token = active.force_token or "force-" + uuid4().hex
+                    ticket.force_token = active.force_token
             ticket.can_stop = active is not None and active.stoppable(ticket)
             ticket.can_read_live_log = (
                 active is not None
@@ -193,6 +288,13 @@ class Controller:
             if active is None or not active.stoppable(ticket):
                 raise ValueError("当前服务没有可停止的原运行。")
             active.request()
+
+    def force(self, ticket: Ticket, token: str) -> None:
+        with self._lock:
+            active = self._active.get(ticket.run_id or "")
+            if not active:
+                raise ValueError
+            active.force(ticket, token)
 
     def wait(self, active: _Active, timeout: float | None) -> int:
         process = active.process

@@ -127,7 +127,7 @@ def _strict_json(data: object) -> str:
     return json.dumps(data, sort_keys=True, allow_nan=False)
 
 
-class Ticket(BaseModel):
+class Ticket(job_stop.ForceFields):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     version: Literal[1]
     kind: Kind
