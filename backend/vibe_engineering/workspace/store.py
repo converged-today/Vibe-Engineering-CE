@@ -13,6 +13,7 @@ from vibe_engineering.flow.demo import example_project
 from vibe_engineering.flow.models import Project
 from vibe_engineering.flow.operations import Change, apply
 from vibe_engineering.flow.verification import evaluate
+from vibe_engineering.workspace.legacy_flow import imported, readonly
 
 
 class FlowStore:
@@ -21,7 +22,7 @@ class FlowStore:
         self.path = self.root / "flow.sqlite3"
         # 合成样本需要显式建库。服务与 CLI 仅在首次写入时创建旧库。
         self._opened = False
-        if initialize:
+        if initialize and imported(self.root) is None:
             self._ensure_database()
 
     def _ensure_database(self) -> None:
@@ -79,6 +80,9 @@ class FlowStore:
         )
 
     def read(self) -> Project:
+        legacy = imported(self.root)
+        if legacy:
+            return legacy.project
         if not self._opened and not self.path.exists() and not self.path.is_symlink():
             return example_project()
         with self._transaction("ro") as db:
@@ -87,6 +91,8 @@ class FlowStore:
             return project
 
     def commit(self, command: Change) -> Project:
+        if imported(self.root):
+            raise readonly()
         self._ensure_database()
         with self._transaction("rw") as db:
             db.execute("BEGIN IMMEDIATE")

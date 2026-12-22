@@ -14,6 +14,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 
 from vibe_engineering.core.errors import Refused
 from vibe_engineering.flow.models import Hz, Record, Run
+from vibe_engineering.workspace.legacy_flow import imported, readonly
 from vibe_engineering.workspace.store import FlowStore
 
 # 阶次在浏览器的 JSON 数字中也必须能精确表示。
@@ -139,7 +140,10 @@ def _read_manifest(folder: Path, run: Run) -> _Archive[_FieldRef]:
 
 
 def _field_available(folder: Path, mode: int, expected: _FieldRef) -> bool:
-    path = folder / f"mode-{mode}.bin"
+    return _available(folder / f"mode-{mode}.bin", mode, expected)
+
+
+def _available(path: Path, mode: int, expected: _FieldRef) -> bool:
     info = _entry(path)
     if info is None:
         return False
@@ -170,6 +174,8 @@ def archive_run(
     if not isinstance(run, Run):
         raise Refused("INVALID_ARGUMENT", "运行记录无效。", "请提供已登记的运行。")
     root = root.resolve()
+    if imported(root):
+        raise readonly()
     registered = _registered(root, run.run_id)
     if registered != run:
         raise Refused(
@@ -253,16 +259,33 @@ def read_run_evidence(
             "INVALID_ARGUMENT", "查询参数无效。", "请核对运行号和正整数阶次。"
         )
     root = store.root if isinstance(store, FlowStore) else store.resolve()
-    run = _registered(root, run_id)
-    folder = _location(root, run)
-    archived = _entry(folder, directory=True) is not None
-    archive = (
-        _read_manifest(folder, run)
-        if archived
-        else _Archive[_FieldRef](
+    history = imported(root)
+    archive = None
+    if history:
+        selected = next((r for r in history.project.runs if r.run_id == run_id), None)
+        if not selected:
+            raise Refused(
+                "RUN_NOT_FOUND", "工程中未登记该运行。", "请核对工作区与运行号。"
+            )
+        run = selected
+        content = history.manifest(run_id)
+        if content is not None:
+            try:
+                archive = _Archive[_FieldRef].model_validate_json(content, strict=True)
+            except ValidationError as exc:
+                raise _corrupt() from exc
+            if archive.run != run:
+                raise _corrupt()
+    else:
+        run = _registered(root, run_id)
+        folder = _location(root, run)
+        if _entry(folder, directory=True):
+            archive = _read_manifest(folder, run)
+    archived = archive is not None
+    if not archive:
+        archive = _Archive[_FieldRef](
             run=run, modes={1: run.value} if run.value is not None else {}, fields={}
         )
-    )
     if run.status == "completed" and mode not in archive.modes:
         raise Refused(
             "MODE_NOT_FOUND", "该运行未记录指定阶次。", "请选择频率表中已有的阶次。"
@@ -270,7 +293,12 @@ def read_run_evidence(
     ref = archive.fields.get(mode)
     status = "unattached"
     if ref is not None:
-        status = "available" if _field_available(folder, mode, ref) else "missing"
+        available = (
+            _available(history.asset(ref.sha256), mode, ref)
+            if history
+            else _field_available(folder, mode, ref)
+        )
+        status = "available" if available else "missing"
     return {
         "run": run.model_dump(mode="json"),
         "input_snapshot": (
