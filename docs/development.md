@@ -28,12 +28,20 @@
 
 ### 工况与验证算例 · 第 04–06、10、12 章
 
-- **外部网格**　自建分析在「核对结果 → 核验归档」复查网格、输入、票据和输出。正式版首份合格结果按工况采信，重试列为候选，更换须填写理由，重开须再核验。需求和文档可引用最大位移（mm）或原始第 N 阶频率（Hz）。例如 `{{分析结果:modes#fixed#2}}` 取第二阶。省略阶次默认首阶，缺阶提示待核验。
+- **外部网格**　自建分析在「核对结果 → 核验归档」复查网格、输入、票据和输出。正式版首份合格结果按工况采信，重试列为候选，更换须填写理由，重开须再核验。静力绑定时显式勾选应力输出，重新预检与冻结后，需求和文档可分别引用最大位移（mm）和全模型节点 Mises 峰值（MPa）。`{{分析结果:load#fixed#mises}}` 按 FRD 的节点平均分量计算，保留节点号、单元和摘要。模态可引用原始第 N 阶频率（Hz）。例如 `{{分析结果:modes#fixed#2}}` 取第二阶。省略阶次默认首阶，缺阶提示待核验。
 - **STEP**　网格页复制工况或新增对算方案只带入当前网格和已应用条件，须分别复核。「工况运行记录」只列本工况、方案、网格与条件匹配的票据。旧票据在本机作业回看。重算须回原网格页。
 - **验证算例**　八类分析可选第 10 或 12 章参数，冻结 SI 输入并计算解析参考。独立回读保留 JSON 的 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。[算例接口](../backend/vibe_engineering/api/analysis_bench.py)用 `X-VE-Workspace` 和 `/api/personal/analysis-bench/{kind}`，支持取参、冻结和核对。
-- **工况模拟**　自建系统打开谐响应或稳态传热，选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。从最近 100 张票据中选「提取并核对」，可导出记录 JSON 和读数 CSV。改参须重新预检。单自由度振子和一维导热杆仅用于合成验证，均不读取 CAD。算例和模拟均不派发工程作业、不参与采信。
+- **工况模拟**　自建系统打开谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力分析。选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。可按票据提取和对比，导出记录 JSON 与逐点 CSV。改参须重新预检。模拟使用独立 SI 小模型，不派发工程作业，不参与采信。
+- **工况组**　预检后「保存工况参数」或「另存为新工况」。在关系图右键分析，选「按工况打组」，至少选两项。逐项核对参数、冻结和确认，未收到回执时重送原请求。组外工况保持原样。
+- **装配与质量**　同一父装配可复用零件，按位置核对固定配合、平移和转角，再明确采用正式版。按各位置所选版本核对体积、密度和设计质量。附加质量按工况单列，登记值不写入求解输入。
 
-[模拟接口](../backend/vibe_engineering/api/analysis_trials.py)向 `/api/personal/analysis-trials/{op}` 发送 POST，请求头含 `X-VE-Workspace` 和 `X-VE-Project-Id`。JSON 上限 128 KiB，必填保存点 `revision` 和工况 `scope`。操作为 `preflight`、`freeze`、`submit`、`history`、`extract`。票据独立存放在工作区的 `analysis-trials/archive.sqlite`。[接口示例](../tests/unit/test_trial_routes.py)
+[模拟接口](../backend/vibe_engineering/api/analysis_trials.py)向 `/api/personal/analysis-trials/{op}` 发送 POST，请求头含 `X-VE-Workspace` 和 `X-VE-Project-Id`。JSON 上限 128 KiB，必填保存点 `revision` 和工况 `scope`。组内调用另附 `group_id`，服务复查组成员和已存参数。操作为 `preflight`、`freeze`、`submit`、`history`、`extract`。票据独立存放在工作区的 `analysis-trials/archive.sqlite`。[接口示例](../tests/unit/test_trial_routes.py)
+
+### 资料与锁定报告 · 第 06 章
+
+附件可保留旧版、重定位外链或收为副本。锁定前核对引用的修订与摘要。取值需选原文、确认单位和冲突。PDF 只读文字层，扫描件须人工核对。锁定正文可导出 Markdown、HTML 和纯文本排版的 PDF。
+
+本机 POST `/api/personal/docs/text` 接收 `blob_sha256`，按页返回受管原件的文字。上限 16 MiB、200 页、50 万字符。`/api/personal/docs/pdf` 接收 `title` 和 `body`，最多 300 和 20 万字符。两者均使用 `X-VE-Workspace`。转换由 PyMuPDF 在独立短进程内完成。
 
 ### 停止、日志与重提取 · 第 05、09 章
 
@@ -48,6 +56,8 @@
 | 实时求解日志 | `job-live-logs` · `/log/live/{run_id}/latest` | 详情有 `can_read_live_log` 时可跟随末尾。暂停滚动仍采集，收起后停止轮询。仅显示已换行内容，索引每 500 行分段，原文件保持连续。 |
 | 求解日志 | `job-logs` · `/log/pages/latest` | 退出后独立核验归档摘要。两种分页路径均可将 `latest` 换成页码。日志级别不决定求解终态。 |
 | 导出脱敏日志 | `job-log-export` · `/log/export/{run_id}/{log_sha256}` | 导出本次归档全部页的显示文本，保留遮蔽及截断提示。超过 24 MiB 时拒绝导出。分享前仍需人工复核。 |
+
+「本机作业 → 通知」可按票据打开原运行和首错，默认隐藏名称。系统通知需用户开启并授权，只在页面打开且位于后台时推送。静音保留查询记录。
 
 实时错误按同次求解、同文首次采集时间起 60 秒合并，可切换本次累计。时间取自监控采集，断线后补读不推算发生时间。每个列表最多 32 组。原文件被替换、已读字节变化或运行身份不符时拒绝续读。
 
@@ -66,6 +76,8 @@
 ## 增量保存与变更查询
 
 `GET /api/personal/session` 同时读取快照、工程 UUID 与事件游标。后续请求用 `X-VE-Project-Id` 绑定工程。工作台在重新联网或窗口获得焦点时检查 `session.saved`，提示其他窗口的变更，保留本地草稿。旧工程从首次新保存开始记录事件。
+
+「本地存储与恢复 → 工程变更」用独立游标查阅 `GET /api/personal/events`。每个 `session.saved` 的 `domain_changes` 按系统、对象和引用摘要记录设计升版、按位置采用、结果采信及报告锁定。旧事件不补记。采信事件仅记录当时的选择。
 
 同一系统的单次 PATCH 只能选一种写法。已合并其他窗口的内容时，整系统写入前重新核对原件，冲突保留本地编辑。
 
@@ -104,6 +116,8 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 
 在「自由模态分析 → 工程助手 → CLI」选择已连接的示例，输入“改为 8 阶”。外发确认只允许这次咨询。模态设置另行授权，5 分钟内可逐步应用或暂停、撤回连续操作。调整后原运行保留，须独立预检并确认计算。第三方 CLI 需实现[示例协议](../examples/agent/cli/main.py)，每个进程以一行 JSON 处理一次 `probe` 或 `ask`。模型只能提出建议。
 
+助手写入超时先查 `GET /api/personal/agent/receipt`。请求绑定工作区、工程、目录项目、系统与原请求号。已应用时读回原对象、工况、来源消息和版本。只有明确未登记且原授权有效时才能手动重送。未知状态只允许查询。当前标签页刷新后仅保留核对字段，不能恢复写权限。
+
 构建后运行 `node tests/live/v1-assistant.cjs`。脚本自动创建临时服务、插件目录和合成输入，使用已安装的 Playwright Chromium 或 Chrome，无需修改个人配置。后端专项运行 `.venv/bin/python -B -m pytest -q tests/unit/test_agent*.py`。
 
 ## macOS 日常开发
@@ -117,7 +131,9 @@ set -e
 for name in $(printenv | sed -n 's/^\(VE_[A-Z0-9_]*\)=.*/\1/p'); do unset "$name"; done
 uv sync --locked
 npm --prefix frontend run build
-node --test frontend/tests/{assistant-panel,plugin-center,session,project-catalog,project-library,job-summaries,job-log,job-live-log,job-log-export,job-stop,scheduler,demo-job-paths,job-path-plan,model-extraction,object-history,object-transaction,parametric,mesh-reuse,external-analysis,external-evidence,external-mesh*,requirement-evidence,flow-bindings,step-cases,step-submissions}.mjs
+node --test frontend/tests/bundle/production-assets.mjs
+node --test $(find frontend/tests -maxdepth 1 -name '*.mjs' ! -name '*.spec.mjs' \
+  ! -name support-check.mjs ! -name condition-page.mjs ! -name decision-page.mjs ! -name flow-review.mjs)
 work=$(mktemp -d /private/tmp/ve-tests.XXXXXXXX)
 uv run --locked pytest -q -rs --basetemp="$work/isolated-physical-power-and-workspace-regression-fixture-for-multibyte-paths-and-database-limits-on-macos-hosts-over-260-characters"
 cd frontend
@@ -126,11 +142,50 @@ node --test tests/{support-check,condition-page,decision-page,flow-review}.mjs
 npm test -- --workers=1
 cd ..
 node tests/live/v1-assistant.cjs
-VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
+VE_PERSONAL_KIT="$work/no-kit" uv run --locked python tests/live/v1-suite.py v1-handbook v1-assembly-positions v1-solver-review v1-flow v1-trials v1-session v1-panes v1-recovery v1-job-paths v1-analysis-external-mock
 )
 ```
 
 测试用独立的 ASCII 临时路径，避免多字节目录名让长路径用例超过 macOS SQLite 的路径限制。最后一条命令用不存在的目录关闭工具包检测。`v1-analysis-external-mock` 在浏览器模拟模型、票据和调度，保存与重启走隔离服务。仅有 Markdown、PDF 和预览图的文档仓不能作为 `--personal-kit`。项目中心用例见 [personal.spec.mjs](../frontend/tests/personal.spec.mjs)，构建产物回归见 [v1-suite.py](../tests/live/v1-suite.py)。
+
+可选的三屏比对读取本地产品仓预览图，校验基线摘要并按原尺寸截图。输出目录须为仓外新目录，截图与差异留在本机。
+
+```sh
+out=$(mktemp -d /private/tmp/ve-preview.XXXXXXXX)
+V1_SHOTS="$out" VE_PERSONAL_KIT="$out/no-kit" \
+  VE_PREVIEW_DIR="$HOME/code/vibe-engineering-docs/docs/personal-v1/预览" \
+  .venv/bin/python -B tests/live/v1-suite.py v1-preview-check
+```
+
+## 迁移与开源检查
+
+第 08–10 章，AC-070–074。
+
+- 在「本地存储与恢复 → 预览清理」复核候选。确认时服务再次扫描所有保存点和传递引用。每次最多 256 个孤立对象。原始 CAD、运行、归档和暂存文件不在清理范围。
+- 旧工程升级仅支持已关闭、自包含的单库 `personal.sqlite3`，数据库不超过 16 MiB，单次导入内容不超过 1 MiB。使用两个不存在的目标目录。原库保留，失败时按输出步骤和备份摘要核对，使用原版本重新打开旧库。
+- 发布前核查 Git 暂存区。许可检查读取已锁定版本的本机元数据，跨平台缺包可用 `--wheels 目录` 指定与 `uv.lock` 同名同摘要的 wheel。省去 `--summary` 可查逐文件明细。样件授权仍需单独复核。
+
+```sh
+uv sync --locked --group release
+.venv/bin/python -I -B scripts/upgrade_personal.py --source ./legacy --backup ./backup --workspace ./upgraded
+.venv/bin/python -I -B scripts/release_audit.py --installed --summary --strict
+```
+
+同一台 Mac 的断网重建需先缓存依赖。在已核对的暂存区导出临时副本，验证入口与资源清单。
+
+```sh
+(
+set -e
+dest=$(mktemp -d /private/tmp/ve-rebuild.XXXXXXXX)
+git checkout-index --all --prefix="$dest/"
+cd "$dest"
+uv sync --locked --group release --offline
+npm --prefix frontend ci --offline --ignore-scripts --no-audit --no-fund
+npm --prefix frontend run build
+node --test frontend/tests/bundle/production-assets.mjs
+node tests/live/v1-assistant.cjs
+)
+```
 
 ## Windows 开发机
 
