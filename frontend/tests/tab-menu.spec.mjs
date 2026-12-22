@@ -1,12 +1,21 @@
 // 第 02 章 §1.2，AC-008。每个工作区使用独立的内存会话，不启动真实作业。
 import {expect,test} from '@playwright/test'
+import {createHash} from 'node:crypto'
+import {part,sample} from './statics-fixture.js'
 
-async function setup(page){
+async function setup(page,mesh){
  let state=null,revision=0
  const errors=[],writes=[]
  page.on('pageerror',e=>errors.push(e.message))
  await page.route('**/api/**',route=>{
   const req=route.request(),path=new URL(req.url()).pathname,headers={'X-VE-Workspace':'tabs-local'}
+  if(mesh){
+   Object.assign(headers,{'X-VE-Mechanics-V3':'1','X-VE-Models':'1'})
+   if(path==='/api/personal/statics/candidates')return route.fulfill({headers,json:mesh.candidate})
+   if(req.method()==='GET'&&path.endsWith('jobs'))return route.fulfill({headers,json:{jobs:[]}})
+   const bytes=mesh.files.get(path.split('/').at(-1))
+   if(req.method()==='GET'&&bytes)return route.fulfill({headers,body:bytes})
+  }
   if(path==='/api/personal/session'){
    if(req.method()==='GET')return route.fulfill({headers,json:{revision,state}})
    if(req.method()==='PUT'&&req.postDataJSON().expected_revision===revision){
@@ -133,5 +142,79 @@ test('批量关闭在取消时保留所有标签，重开草稿与只读回看�
  await expect(note).toHaveValue('标签草稿')
  await expect(page.locator('.ce-shell')).toHaveCount(1)
  expect(await history()).toEqual(original)
+ await check()
+})
+
+// 同一份合成四面体的两个独立工况。只模拟读取网格原件和候选，不提交任务。
+async function meshExample(){
+ const node=part(),v=node.stepMesh.versions[0],files=new Map()
+ node.stepMesh.selected=0
+ node.stepMesh.versions=[v]
+ v.solids=1
+ const {field,job:{model}}=await sample({session:{workspace:'tabs-local'},s:{systemKey:'fixture'}},node,1)
+ function store(bytes){
+  const blob_sha256=createHash('sha256').update(bytes).digest('hex')
+  files.set(blob_sha256,bytes)
+  return {blob_sha256}
+ }
+ v.mesh=store(['*NODE',...field.points.map(p=>p.join(',')),'*ELEMENT,TYPE=C3D4','1,1,2,3,4'].join('\n'))
+ v.topology=store(JSON.stringify({schema:1,mesh_sha256:v.mesh.blob_sha256,
+   faces:model.faces.map(({id,body,kind})=>({id,body,kind,sides:[[1,id]]}))}))
+ const {mesh_id,candidate_sha256,bodies,element_type,faces}=model
+ const candidate={mesh_id,candidate_sha256,bodies,element_type,faces,
+  mesh_sha256:v.mesh.blob_sha256,topology_sha256:v.topology.blob_sha256}
+ return {node,files,candidate}
+}
+
+test('静力草稿的关闭只确认一次，批量关闭后续页取消时两侧编辑均保留',async({page})=>{
+ const mesh=await meshExample()
+ const {keys,check,menu,operation,click,recent}=await setup(page,mesh)
+ const prompts=[]
+ page.on('dialog',async dialog=>{prompts.push(dialog.message());await dialog.dismiss()})
+ const first='statics:fixture-part',second='statics:other'
+ const editor=key=>page.locator('.ve-view[data-pane="'+key+'"] .vs-statics')
+ const value=key=>editor(key).locator('[name=young_mpa]')
+ async function material(key){
+  await expect(editor(key).locator('[data-edit-status]')).toBeAttached()
+  await editor(key).locator('.s-bar [data-s=material]').click()
+ }
+ await page.evaluate(node=>{
+  VE.s.nodes.push(node,{...structuredClone(node),id:'other',name:'另一个工况',meshCaseId:'other-load'})
+  VE.open('statics',node.id)
+ },mesh.node)
+ await material(first)
+ await value(first).fill('207001')
+ await click('remove:'+first)
+ await click('close')
+ await expect(value(first)).toHaveValue('207001')
+ await click('remove:'+first)
+ await page.locator('[data-keep]').click()
+ await recent()
+ await page.locator('[data-open]').filter({hasText:'试件'}).click()
+ await expect(value(first)).toHaveValue('207001')
+ await page.evaluate(()=>VE.open('statics','other'))
+ await material(second)
+ await value(second).fill('207002')
+ await click('split')
+ await click('left:'+first)
+ await expect(value(first)).toHaveValue('207001')
+ await expect(value(second)).toHaveValue('207002')
+ await menu('flow:')
+ await operation('others')
+ await page.locator('[data-discard]').click()
+ await expect(page.locator('[data-keep]')).toBeVisible()
+ await click('close')
+ expect(await keys()).toEqual(['flow:',first,second])
+ await expect(value(first)).toHaveValue('207001')
+ await expect(value(second)).toHaveValue('207002')
+ await click('remove:'+first)
+ await page.locator('[data-discard]').click()
+ expect(await keys()).toEqual(['flow:',second])
+ await expect(value(second)).toHaveValue('207002')
+ await recent()
+ await page.locator('[data-open]').filter({hasText:'试件'}).click()
+ await material(first)
+ await expect(value(first)).toHaveValue('210000')
+ expect(prompts).toEqual([])
  await check()
 })

@@ -139,13 +139,17 @@ function closeTabs(requested){
  const removed=original.filter(t=>t.k!=='flow'&&requested.includes(t))
  if(!removed.length)return
  const remaining=original.filter(t=>!removed.includes(t))
- const source=s.active,other=s.split
+ const source=s.active,other=s.split,discard=[]
  // 逐页沿用 CAD 保存与 CAE 草稿确认。完成全部检查前不移除标签或切换焦点。
  function check(i){
   if(s!==V.s||projects||scope!==systemEpoch||s.active!==source||s.split!==other||original.length!==s.tabs.length||
      original.some((t,j)=>s.tabs[j]!==t||t.key!==keys[j]))return
   const tab=removed[i]
-  if(tab)return V.vt.beforeClose(tab,views.find(el=>el.dataset.pane===tab.key),()=>check(i+1))
+  if(tab)return V.vt.beforeClose(tab,views.find(el=>el.dataset.pane===tab.key),onDiscard=>{
+   if(onDiscard)discard.push(onDiscard)
+   check(i+1)
+  })
+  for(const drop of discard)drop()
   V.tabMenu?.remember(removed)
   if(removed.includes(active())){
    const left=original.slice(0,keys.indexOf(source)).reverse().find(t=>remaining.includes(t))

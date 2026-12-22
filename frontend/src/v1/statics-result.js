@@ -50,6 +50,8 @@ export function mountStaticResult(view,el,job,f) {
   }
   function align(){
     if(sync.checked)secondary?.viewport.setCamera(left.viewport.getCamera())
+    if(secondary)status.textContent='工况 '+pair.scope.caseId+' · M'+(pair.scope.index+1)+' · '+
+      (sync.checked?'相机已同步':'相机独立')+' · 两侧各自适配变形和图例范围，场、剖面与探针独立。'
   }
   sync.onchange=align
   q('[data-close-compare]').onclick=()=>{
@@ -93,7 +95,6 @@ export function mountStaticResult(view,el,job,f) {
       })
       sync.disabled=false
       align()
-      status.textContent='工况 '+pair.scope.caseId+' · M'+(pair.scope.index+1)+' · 仅同步相机，各自保留场、剖面、探针和图例范围。'
     }catch(error){
       if(!current())return
       clear()

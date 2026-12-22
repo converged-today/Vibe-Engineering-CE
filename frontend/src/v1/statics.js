@@ -538,13 +538,16 @@ export function mountStatics(view,el,v,mesh,record) {
   function cancel() {
     if (pool) return togglePool()
     if (dirty() && !window.confirm('放弃当前编辑？已应用的配置不受影响。')) return
+    discardEdit()
+    render()
+  }
+  function discardEdit() {
     d=initial=null
     panel='root'
     body=false
     flash=0
     showEditor=false
     drawer=''
-    render()
   }
   function addSet() {
     if (!d?.ids?.length) throw Error('请先选择作用面。')
@@ -709,9 +712,11 @@ export function mountStatics(view,el,v,mesh,record) {
         ${btn('reload','重新检查','refresh-cw')}${btn('go-mesh','返回网格页','arrow-left')}${clearButton()}`)
     } finally {busy=false}
   }
+  el._staticDraft={dirty,discard:discardEdit}
   void load()
   return watchMount(host,()=>{
     disposed=true
+    delete el._staticDraft
     if (s && same(baseline,v.statics)) drafts.set(v,{origin,baseline,s,sets,panel,d,initial,folded,camera})
     clearTimeout(timer)
     size.disconnect()

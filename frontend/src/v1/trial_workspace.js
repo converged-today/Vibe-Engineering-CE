@@ -155,13 +155,16 @@ function beforeClose(tab,el,finish){
  if(tab.k==='cad'&&!saved(tab)&&V.hasCAD?.(tab.id)&&target(tab)===T.part(tab.id)?.active){
   return T.flush(tab.id).then(ok=>{if(ok)finish()})
  }
- const dirty=el?.querySelector('.s-eh [data-s=apply].pending')||el?.querySelector('.s-status')?.textContent.includes('有未应用的更改')
+ const editor=el?._staticDraft
+ const dirty=editor?editor.dirty():el?.querySelector('.s-eh [data-s=apply].pending')||el?.querySelector('.s-status')?.textContent.includes('有未应用的更改')
  if(!dirty)return finish()
  V.modal('尚有未应用的设置','<div class="ve-note">保存草稿后，在本次会话重新打开该设计即可继续编辑。设置不会自动应用。</div>'+
   '<div class="ve-act">'+B('close','取消','','btn')+'<button class="btn" data-discard>放弃</button><button class="btn primary" data-keep>保存草稿</button></div>',body=>{
    body.querySelector('[data-keep]').onclick=()=>{V.close();finish()}
    body.querySelector('[data-discard]').onclick=()=>{
-    V.close();el.querySelector('.s-eh [data-s=cancel]')?.click();finish()
+    // 批量关闭的后续页面仍可取消。全部确认后才放弃，静力页不再触发一次原生确认。
+    V.close()
+    finish(editor?editor.discard:()=>el.querySelector('.s-eh [data-s=cancel]')?.click())
    }
   })
 }
