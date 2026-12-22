@@ -277,12 +277,30 @@ modal(split?'选择左侧工作页':'工程对象搜索',`<input id="vsearch" st
 })
 }
 let lastPick='',pickTime=0,beforeSplit
-function restorePanels(){if(beforeSplit){[side,agent]=beforeSplit;beforeSplit=null}}
+function restorePanels(){
+ if(!beforeSplit)return
+ if(small)side=agent=false
+ else [side,agent]=beforeSplit
+ beforeSplit=null
+}
+function showAgent(open){
+ agent=open
+ if(active().k==='plugins')V.s.pluginsAgent=open
+ if(small&&open)side=false
+}
 function cmd(action){
 const [k,...tail]=action.split(':'),id=tail.join(':'),s=V.s
 if(k==='close'){close();return}
-if(k==='side'){if(['cae','cad','cadHistory','caeHistory','evidence','stepMesh','statics','staticResult'].includes(active().k)||s.split){s.showToolsSide=!s.showToolsSide;side=true}else side=!side;if(side&&small)agent=false}
-else if(k==='agent'){if(active().k==='plugins'){agent=s.pluginsAgent=!s.pluginsAgent}else agent=!agent;if(small&&agent)side=false}
+if(k==='side'){
+ // 窄屏面板互斥。另一个面板展开时，保存的偏好不代表当前仍可见。
+ const open=!$('veside')
+ if(['cae','cad','cadHistory','caeHistory','evidence','stepMesh','statics','staticResult'].includes(active().k)||s.split){
+  s.showToolsSide=open
+  side=!small||open
+ }else side=open
+ if(small&&open)agent=false
+}
+else if(k==='agent')showAgent(!$('veagent'))
 else if(k==='projects'){projects=true;projectScope=''}
 else if(k==='back')projects=false
 else if(k==='sys')return useSystem(id)
@@ -305,7 +323,13 @@ else if(V.actions[k])return V.actions[k](id)
 else return
 render()
 }
-function click(e){let b=e.target.closest('[data-ve]');if(b&&!b.disabled)cmd(b.dataset.ve)}
+function click(e){
+ const b=e.target.closest('[data-ve]')
+ if(!b||b.disabled)return
+ const key=b.dataset.ve
+ cmd(key)
+ if(e.detail===0&&(key==='side'||key==='agent'))root.querySelector('.ve-nav [data-ve="'+key+'"]')?.focus()
+}
 root.addEventListener('click',click);dlg.addEventListener('click',click);$('jlayer').addEventListener('click',click)
 root.addEventListener('dblclick',e=>{const b=e.target.closest('[data-ve^="pick:"]');if(b)selectTarget(b.dataset.ve.slice(5))})
 matchMedia('(max-width:940px)').addEventListener('change',e=>{
@@ -353,5 +377,5 @@ window.addEventListener('keydown',e=>{
 function actionsList(title,items){
  if(title==='新建与打开'&&V.tabMenu)items=[...items,...V.tabMenu.choices()]
  modal(title,items.map(([key,n,ic,tip])=>button(key,`<div><strong>${esc(n)}</strong><small>${esc(tip)}</small></div>`,ic,'ve-choice','style="width:100%;margin-bottom:7px"')).join(''))}
-Object.assign(V,{node,select,selectTarget,active,sidebar,button,modal,close,toast,save,render,open,actionsList,start,cmd,all:()=>db.states,db:()=>db,views:()=>views,actions:{},typeIcon,sys:()=>db.index,refreshAgent:()=>{agent=true;render()}})
+Object.assign(V,{node,select,selectTarget,active,sidebar,button,modal,close,toast,save,render,open,actionsList,start,cmd,all:()=>db.states,db:()=>db,views:()=>views,actions:{},typeIcon,sys:()=>db.index,refreshAgent:()=>{showAgent(true);render()}})
 })();

@@ -104,6 +104,57 @@ test('常驻 Flow、窄屏溢出、拖动后的关闭范围与最近关闭按系
  await check()
 })
 
+test('窄屏工具页、插件页和分屏下可用鼠标和键盘交替打开目录与助手',async({page})=>{
+ await page.setViewportSize({width:720,height:840})
+ const {click,check,history}=await setup(page)
+ const original=await history()
+ const panels=async target=>{
+  for(const name of ['side','agent']){
+   const panel=page.locator('#ve'+name)
+   if(target===name)await expect(panel).toBeVisible()
+   else await expect(panel).toHaveCount(0)
+  }
+ }
+ const toggle=async(name,key)=>{
+  const button=page.locator('.ve-nav [data-ve="'+name+'"]')
+  await button.press(key)
+  await expect(button).toBeFocused()
+  await panels(name)
+ }
+ await panels()
+ await page.evaluate(()=>VE.open('cae','modal'))
+ await click('side')
+ await panels('side')
+ await toggle('agent','Enter')
+ await toggle('side','Space')
+ await page.evaluate(()=>VE.refreshAgent())
+ await panels('agent')
+ await page.evaluate(()=>VE.open('plugins'))
+ await expect(page.locator('.ve-view[data-pane="plugins:"]')).toBeVisible()
+ await panels()
+ await click('agent')
+ await panels('agent')
+ await click('side')
+ await panels('side')
+ await toggle('agent','Space')
+ await click('agent')
+ await panels()
+ await page.evaluate(()=>VE.refreshAgent())
+ await panels('agent')
+ await page.evaluate(()=>{VE.open('docs','doc1');VE.open('cae','modal')})
+ await click('split')
+ await click('left:docs:doc1')
+ await expect(page.locator('.ve-pane')).toHaveCount(2)
+ await click('side')
+ await panels('side')
+ await toggle('agent','Enter')
+ await toggle('side','Enter')
+ await click('split')
+ await panels()
+ expect(await history()).toEqual(original)
+ await check()
+})
+
 test('批量关闭在取消时保留所有标签，重开草稿与只读回看各自独立',async({page})=>{
  const {tab,menu,keys,operation,check,click,recent,history}=await setup(page)
  const original=await history()
