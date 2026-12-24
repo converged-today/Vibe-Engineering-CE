@@ -2,7 +2,7 @@
 
 面向个人工程师的本地工程管理与 CAD / CAE 工作台，当前为 **V1 开发预览**。用项目组织系统，在 VibeFlow 里把零件、设计版本、仿真、需求和报告关联起来，追溯每次计算用的设计和条件。
 
-[开发指南](docs/development.md) · [当前进度与原型核对](docs/progress.md) · [后续计划](docs/roadmap.md)
+[快速开始 · Windows 从安装到 Codex 支架复算](docs/quickstart.md) · [开发指南](docs/development.md) · [当前进度与原型核对](docs/progress.md) · [后续计划](docs/roadmap.md)
 
 ## 本地启动
 
