@@ -38,7 +38,7 @@ def entry(
     except FileNotFoundError:
         return None
     if (
-        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        (getattr(info, "st_file_attributes", 0) or 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         or (directory and not stat.S_ISDIR(info.st_mode))
         or (not directory and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1))
     ):
@@ -59,7 +59,14 @@ def transaction(
     access = mode
     if mode == "query":
         access = "rw" if journal else "ro"
-    with closing(sqlite3.connect(f"{path.as_uri()}?mode={access}", uri=True)) as db, db:
+    # SQLite 会把 file://%3F/ 的问号当成主机名。保留本地扩展盘符前缀，
+    # 将它编码到空主机后的路径中，以便在未启用全局长路径时仍能打开日志。
+    local = str(path)
+    if sys.platform == "win32" and re.match(r"^\\\\\?\\[A-Za-z]:\\", local):
+        uri = "file:////%3F/" + Path(local[4:]).as_uri().removeprefix("file:///")
+    else:
+        uri = path.as_uri()
+    with closing(sqlite3.connect(f"{uri}?mode={access}", uri=True)) as db, db:
         db.execute("PRAGMA trusted_schema=OFF")
         if mode in {"ro", "query"}:
             db.execute("PRAGMA query_only=ON")

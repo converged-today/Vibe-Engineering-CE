@@ -50,7 +50,7 @@ try {
   view.benchKind = benchKind
   view.openBench = node => openBench(view,node)
   view.canSimulate = node => canSimulate(view,node)
-  view.openSimulation = node => openSimulation(view,node)
+  view.openSimulation = (node,validation=false) => openSimulation(view,node,validation)
   view.recoveryDialog = recoveryDialog
   view.scheduler = connectScheduler(view)
   view.tickets = connectTickets(view)

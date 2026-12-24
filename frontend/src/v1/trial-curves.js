@@ -50,7 +50,7 @@ export function mountCurves(box,series,records,label,save,side='A'){
     q('[data-caption]').innerHTML=caption
     canvas.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 '+height+
       '" width="100%" role="img" aria-label="'+caption+'" style="display:block;cursor:crosshair;background:white">'+
-      '<g font-size="11" fill="#334155"><text x="90" y="16">独立模拟 · '+caption+'</text>'+
+      '<g font-size="11" fill="#334155"><text x="90" y="16">'+(records[0].source==='validation'?'算例实算':'独立模拟')+' · '+caption+'</text>'+
       '<path d="M90 26V147H596" fill="none" stroke="#98adbf"/>'+
       '<text x="85" y="32" text-anchor="end">'+format(ymax)+'</text>'+
       '<text x="85" y="147" text-anchor="end">'+format(ymin)+'</text>'+
@@ -88,7 +88,7 @@ export function mountCurves(box,series,records,label,save,side='A'){
       copy.setAttribute('width','1240')
       copy.setAttribute('height',String(2*height))
       const meta=document.createElementNS(svg.namespaceURI,'metadata')
-      meta.textContent=JSON.stringify({source:'simulation',adoptable:false,field,x,mode:choice.mode,
+      meta.textContent=JSON.stringify({source:records[0].source,adoptable:false,field,x,mode:choice.mode,
         sample:Number(slider.value),runs:records.map(({scope,ticket_id,request_id,run_id,input_sha256,output_sha256})=>
           ({scope,ticket_id,request_id,run_id,input_sha256,output_sha256}))})
       copy.prepend(meta)

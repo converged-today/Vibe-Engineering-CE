@@ -1,4 +1,5 @@
-import {matched,same,verifyFrozen,checkConnectors} from './mechanics-state.js'
+import {matched,same,verifyFrozen} from './mechanics-state.js'
+export {exclusiveStatics as exclusive} from './mechanics-state.js'
 import {exact,hasCurve,materialError,materialIssues,resolveMaterial} from './statics-materials.js'
 import {faceSelection, sideKey} from './step-geometry'
 
@@ -8,11 +9,6 @@ export const close=(a,b)=>Math.abs(a-b)<=1e-9*Math.max(1,Math.abs(a),Math.abs(b)
 const candidateFields=['mesh_id','mesh_sha256','topology_sha256','candidate_sha256','bodies','element_type','faces']
 export const loadName=l=>l.kind==='pressure'?'压力':'合力'
 export const valueOfLoad=l=>l.kind==='pressure'?l.pressure_mpa+' MPa':l.force_n.join(' / ')+' N'
-export function exclusive(v) {
-  checkConnectors(v,'statics')
-  if (v.support?.ids?.length) throw Error('网格上还有模态支承。请返回网格页明确清除支承后再应用静力条件。')
-  if (v.joint) throw Error('此版本仍有关联的连接器静力设置，请先回网格页核对。')
-}
 
 // 根据同版 INP 外侧验证候选的面积、面积形心和面覆盖。同时保留压力方向积分，核对冻结合力。
 export function candidateFaces(c,v,mesh,fromFrozen=false) {

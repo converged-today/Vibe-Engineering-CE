@@ -33,6 +33,12 @@ export function checkConnectors(v,kind) {
   }
 }
 
+export function exclusiveStatics(v) {
+  checkConnectors(v,'statics')
+  if (v.support?.ids?.length) throw Error('网格上还有模态支承。请返回网格页明确清除支承后再应用静力条件。')
+  if (v.joint) throw Error('此版本仍有关联的连接器静力设置，请先回网格页核对。')
+}
+
 export function requireJoint(v) {
   if (!activeConnectors(v).length) throw Error('请先应用并启用连接器。')
   if (v.support?.ids?.length) throw Error('请先清除已应用的模态支承，再在连接器静力中选择支承。')

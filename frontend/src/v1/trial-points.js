@@ -60,7 +60,7 @@ export function samples(record,label){
   const table=rows.length?'<details><summary>逐点读数 · '+rows.length+' 点</summary>'+
     grid(fields.map(k=>header(label,k)),rows)+'</details>':'<p>没有可计数的循环，保留原始历程。</p>'
   const csv=()=>[['source','run_id','input_sha256','output_sha256',...fields],
-    ...rows.map(row=>['simulation',record.run_id,record.input_sha256,record.output_sha256,...row])]
+    ...rows.map(row=>[record.source,record.run_id,record.input_sha256,record.output_sha256,...row])]
     .map(row=>row.join(',')).join('\r\n')+'\r\n'
   return {table,csv,fields,rows}
 }
@@ -73,10 +73,11 @@ function difference(key,a,b){
 
 export function readingPair(a,b){
   if(['run_id','request_id','ticket_id'].some(k=>!a[k]||!b[k]||a[k]===b[k])||
-    ![a,b].every(r=>r.source==='simulation'&&r.adoptable===false&&r.params.units==='SI'&&
+    !['simulation','validation'].includes(a.source)||a.source!==b.source||
+    ![a,b].every(r=>r.adoptable===false&&r.params.units==='SI'&&
       r.observed.kind===r.scope.analysis&&same(r.params.values,r.observed.input))||
     ['project_id','system_id','object_id','analysis_id','case_id','analysis'].some(k=>!a.scope[k]||a.scope[k]!==b.scope[k]))
-    throw Error('请选择同一工况下的两次不同模拟。')
+    throw Error('请选择同一工况和来源下的两次不同运行。')
   const x=pointSeries(a.observed,a.raw),y=pointSeries(b.observed,b.raw)
   const l=a.params.values,r=b.params.values,kind=a.observed.kind
   let reason=''
@@ -101,7 +102,7 @@ export function readingPair(a,b){
     const origins=['run_id','ticket_id','input_sha256','output_sha256']
     const columns=['source',...['a','b'].flatMap(side=>origins.map(key=>key+'_'+side)),
       ...fields.flatMap((k,j)=>j<x.axes?[k]:['a_'+k,'b_'+k,'delta_'+k])]
-    const prefix=['simulation',...[a,b].flatMap(record=>origins.map(key=>record[key]))]
+    const prefix=[a.source,...[a,b].flatMap(record=>origins.map(key=>record[key]))]
     return [columns,...delta.map((row,i)=>[...prefix,...row.flatMap((d,j)=>j<x.axes?[d]:
       [x.rows[i][indices[j]],y.rows[i][indices[j]],d])])].map(row=>row.join(',')).join('\r\n')+'\r\n'
   }
@@ -114,7 +115,7 @@ export function compareReadings(a,b,label,E,pair=readingPair(a,b)){
   const show=v=>v===undefined?'缺失':E(JSON.stringify(v))
   const changes=[...new Set([...Object.keys(l),...Object.keys(r)])].filter(k=>!same(l[k],r[k]))
     .map(k=>[label(k),show(l[k]),show(r[k])])
-  const info='<h4>两次模拟 · 只读</h4>'+[a,b].map((r,i)=>'<p>'+(i?'B':'A')+'　'+E(r.run_id)+' · '+E(r.scope.revision)+
+  const info='<h4>两次'+(a.source==='validation'?'实算':'模拟')+' · 只读</h4>'+[a,b].map((r,i)=>'<p>'+(i?'B':'A')+'　'+E(r.run_id)+' · '+E(r.scope.revision)+
     '<br>票据 '+E(r.ticket_id)+'<br>输入 '+E(r.input_sha256)+'<br>输出 '+E(r.output_sha256)+'</p>').join('')+
     (changes.length?grid(['变更输入','A','B'],changes):'<p>两次模型参数相同。</p>')
   if(reason)

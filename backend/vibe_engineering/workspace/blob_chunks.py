@@ -23,7 +23,10 @@ class SnapshotExpired(Exception):
 
 
 def _stamp(info: os.stat_result) -> Stamp:
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # Windows 的 lstat 与 fstat 对 ctime 的定义可能不同。两端都用创建时间，
+    # 另查文件身份、修改时间、长度和每块内容摘要。
+    change = info.st_birthtime_ns if os.name == "nt" else info.st_ctime_ns
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, change
 
 
 @dataclass(frozen=True)

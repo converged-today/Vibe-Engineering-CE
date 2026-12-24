@@ -35,14 +35,21 @@ def temporary_root() -> Path:
 def solve(
     solver: Path, folder: Path, deck: Deck, started: Callable[[int], None]
 ) -> int:
+    return solve_prepared(solver, folder, deck.normalized, started)
+
+
+def solve_prepared(
+    solver: Path, folder: Path, normalized: bytes, started: Callable[[int], None]
+) -> int:
+    """仅接收由本机白名单适配器重建的输入。"""
     r05.check_path(folder.parent, directory=True)
     r05.check_path(folder, directory=True)
     run = folder / "run"
     run.mkdir()
     cwd = r05._ccx_directory(run)
     with (run / "mod.inp").open("xb") as stream:
-        stream.write(deck.normalized)
-    if r05.digest(run / "mod.inp") != sha256(deck.normalized).hexdigest():
+        stream.write(normalized)
+    if r05.digest(run / "mod.inp") != sha256(normalized).hexdigest():
         raise ValueError
     env = {
         key: os.environ[key] for key in ("SystemRoot", "WINDIR") if key in os.environ

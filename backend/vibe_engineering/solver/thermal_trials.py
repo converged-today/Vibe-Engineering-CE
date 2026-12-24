@@ -70,7 +70,9 @@ def _cycles(p: Data) -> tuple[Samples, Samples]:
     return turns, cycles
 
 
-def _fatigue(p: Data) -> Data:
+def fatigue_cycles(p: Data) -> Data:
+    """逐个载荷级或雨流循环计算允许循环数，保留原始计数和转折点。"""
+    bench.fatigue_input(p)
     turns, cycles = _cycles(p)
     curve = p["sn_curve"]
     stresses = [a for a, _ in curve]
@@ -192,7 +194,7 @@ def _stress(p: Data) -> Data:
 def simulate(kind: str, p: Data) -> Data:
     inputs = prepare(kind, p)
     if kind == "fatigue":
-        return _fatigue(inputs)
+        return fatigue_cycles(inputs)
     if kind == "transient_heat":
         return _transient(inputs)
     return _stress(inputs)

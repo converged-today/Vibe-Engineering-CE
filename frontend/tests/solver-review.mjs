@@ -48,6 +48,17 @@ test('按实际字段对照单位、算法、选区、原生回传与未知参�
   assert.deepEqual(native,[['load · nativeSet','45','45'],['Abaqus · field','RF','未提供'],['Abaqus · memo','保留原厂字段','未提供']])
 })
 
+test('区分白名单算例、外部工程输入与缺失的本机服务',()=>{
+  const {view}=setup()
+  view.session.hasValidationRuns=true
+  assert.match(capability(view,'CalculiX','瞬态动力学'),/未配置/)
+  assert.match(capability(view,'疲劳计算','疲劳分析'),/单轴/)
+  view.session.hasModels=true
+  assert.match(capability(view,'CalculiX','瞬态动力学'),/算例实算.*不转换/)
+  assert.doesNotMatch(capability(view,'CalculiX','疲劳分析'),/算例实算/)
+  assert.match(capability(view,'CalculiX','模态分析'),/单独绑定/)
+})
+
 test('未探测到本机能力时保持原选择，不假定原生映射或替换软件',()=>{
   const {view,n,open,count}=setup()
   assert.match(capability(view,'CalculiX',n.kind),/未配置/)

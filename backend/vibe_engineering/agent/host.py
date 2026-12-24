@@ -286,7 +286,21 @@ class Host:
 
     def _probe(self, plugin: Plugin, manifest: Data) -> Data:
         kind = manifest["kind"]
-        if manifest["network"] or set(manifest["permissions"]) - {
+        # The only network client is a locally configured, read-only Codex CLI.
+        # Never run code from the uploaded plugin or accept its command line.
+        codex = (
+            kind == "cli"
+            and manifest["id"] == plugin[1] == "ce.codex.bracket"
+            and manifest["version"] == "1.0.0"
+            and manifest["capabilities"] == ["ask"]
+            and manifest["permissions"] == ["read.selectedInputs"]
+            and not any(
+                manifest.get(key) for key in ("entry", "tools", "inputs", "outputs")
+            )
+        )
+        if manifest["id"] == "ce.codex.bracket" and not (codex and manifest["network"]):
+            raise ValueError("Codex 支架咨询必须声明联网和只读权限。")
+        if (manifest["network"] and not codex) or set(manifest["permissions"]) - {
             "read.selectedInputs",
             "write.ownOutput",
         }:

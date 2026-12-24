@@ -1,5 +1,6 @@
 // 仅映射工作台已支持的能力。旧服务仍通过会话响应头提供开关。
 const features = [
+  'validation-runs',
   'assistant', 'assistant-receipts', 'object-transactions', 'analysis-bench', 'analysis-trials', 'document-pdf', 'cleanup', 'kit', 'archive', 'recovery', 'step-edit', 'step-replay', 'topology-mapping',
   'mesh', 'mesh-plans', 'mesh-quality', 'balanced-mesh', 'graded-mesh', 'material-library',
   'mechanics', 'mechanics-v2', 'mechanics-v3', 'mechanics-v4', 'connectors',

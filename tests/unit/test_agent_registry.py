@@ -55,7 +55,11 @@ def _zip(files: dict[str, bytes], link: bool = False) -> Data:
     stream = BytesIO()
     with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
         for k, v in files.items():
-            archive.writestr(k, v)
+            # Windows 上 ZipInfo 构造器会先把反斜杠变成正斜杠。保留原始非法路径，
+            # 确保导入器收到的确实是待验证的 ZIP 条目。
+            info = ZipInfo(k)
+            info.filename = k
+            archive.writestr(info, v, compress_type=ZIP_DEFLATED)
         if link:
             info = ZipInfo("link")
             info.external_attr = (stat.S_IFLNK | 0o777) << 16

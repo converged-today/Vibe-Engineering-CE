@@ -26,7 +26,8 @@ V.selectedPosition=(s,map)=>{
  const n=map?map.get(key):V.flowItems(s).find(row=>row.id===key)
  if(n?.[placement]&&n[placement].part===s.selected)return n
 }
-V.flowCases=n=>distinct(n.cases?.length?n.cases:[{id:'default',name:'默认工况'}])
+// A linked static run opens its frozen field directly. It has no editable default case.
+V.flowCases=n=>n.staticRecord?[]:distinct(n.cases?.length?n.cases:[{id:'default',name:'默认工况'}])
 V.flowSearch=text=>String(text).trim().toLowerCase().replace(/(v\d+)\s*[-· ]?\s*(t\d+)/g,'$1-$2')
 const version=key=>V.vt?.labels?.(key)||key
 // Synthetic folders belong to the product directory only. They carry no mass or analysis ids.

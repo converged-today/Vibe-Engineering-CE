@@ -17,6 +17,13 @@ function fixture(){
     tickets:{staticJobs:async()=>view.jobs,confirmMechanics(...args){view.dialog=args}}}
   return {view,state,node,v}
 }
+function staticFixture(){
+  // 工况复制覆盖所有条件。确认独立静力时须清除接触并停用连接器。
+  const ctx=fixture()
+  delete ctx.v.contact
+  ctx.v.connectors[0].enabled=false
+  return ctx
+}
 function copy(view,node,name,strategy=false,verify=async(_,r)=>r.selected){
   return copyMeshCase(view,node,name,strategy,verify,()=>true)
 }
@@ -58,7 +65,7 @@ test('AC-027 错版、原件缺失、异步切换或落盘失败均不得创建�
   assert.equal(view.dialog,undefined)
 })
 test('AC-041 相同网格、冻结输入和工况的不同方案按原身份读取，拒绝缺项与错配',async()=>{
-  const {view,node}=fixture()
+  const {view,node}=staticFixture()
   const alternate=await copy(view,node,'方案',true)
   const first=scope(view,node),second=scope(view,alternate)
   await first.tickets.confirmMechanics('statics',model,()=>{})
@@ -81,7 +88,7 @@ test('AC-041 切换版本、工况或工作区后确认失效，迟到回执不�
   for(const change of [({node})=>node.stepMesh.selected=0,({node})=>node.meshCaseId='other',
     ({view})=>view.session.workspace='elsewhere',({v})=>v.topology.blob_sha256='other',
     ({view})=>view.s={...view.s}]){
-    const ctx=fixture(),{view,node,v}=ctx,initial=structuredClone(node)
+    const ctx=staticFixture(),{view,node,v}=ctx,initial=structuredClone(node)
     const active=guardMesh(view,node,node.stepMesh,v)
     const first=scope(view,node)
     await first.tickets.confirmMechanics('statics',model,()=>{})
@@ -98,7 +105,7 @@ test('AC-041 切换版本、工况或工作区后确认失效，迟到回执不�
 })
 
 test('AC-041 同项目的自建系统即使节点、网格和冻结输入相同，也不能串用运行',async()=>{
-  const {view,node}=fixture()
+  const {view,node}=staticFixture()
   delete view.s.systemKey
   let system='own-one'
   view.sys=()=>system

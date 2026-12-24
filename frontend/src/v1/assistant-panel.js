@@ -1,5 +1,6 @@
 // 会话只保存展示内容。服务选择、待处理请求、建议凭据和执行授权都留在当前窗口。
 import {confirmedReceipt, pendingReceipts, validHz} from './assistant-receipts.js'
+import {bracketPlan,bracketVolume,widthTarget} from './bracket.js'
 
 function display(value) {
   if (typeof value === 'string') return value
@@ -228,6 +229,34 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     } catch (error) {
       if (same(x)) toast('已忽略后续回答，取消回执待核对 · ' + error.message)
     }
+  }
+
+  function bracket(i) {
+    const x=context(), message=x.messages[i], recipe=bracketPlan(message)
+    const target=recipe?.edit && widthTarget(x.state,recipe)
+    if(recipe?.edit && !target) return toast('请先保存当前支架，并核对当前筋宽和原值是否一致。')
+    const valid=()=>same(x) && x.messages[i]===message && local() && !V.isExample() &&
+      !busy() && !plan && sameOrigin(message.origin,source(V,V.node(message.origin.node_id))) &&
+      (!target || widthTarget(x.state,recipe)===target) &&
+      JSON.stringify(bracketPlan(message))===JSON.stringify(recipe)
+    if(!recipe || !valid()) return toast('原问题或工程状态已变化，请回到当前设计重新提问。')
+    if(!V.session.hasKit) return toast('请先接入 SolidCraft。')
+    const details=target?note(target.name+' · '+target.rev+'\n原生文档 SHA-256 '+target.native_sha256+
+      '\n只填入候选筋宽，仍需试改、核对并另存设计。原网格和已有计算保持不变。'):
+      '<p>两条直筋沿 X 方向对称布置，孔中心到相邻两边等距。预期净体积 '+
+      bracketVolume(recipe).toFixed(3)+' mm³。</p>'+
+      note('将在本系统打开独立原生草稿。保存设计、生成网格和确认运行均需另行操作。')
+    M('支架建模 · 核对尺寸',note(message.text.split('\n').slice(0,target?2:3).join('\n'))+details+
+      '<div class="ve-act">'+B('close','取消','','btn')+
+      '<button class="primary" data-build-bracket>'+(target?'带入试改值':'创建原生草稿')+'</button></div>',body=>{
+        const button=body.querySelector('[data-build-bracket]')
+        button.onclick=async()=>{
+          if (!valid() || !body.isConnected) return toast('原引用已变化。')
+          button.disabled=true
+          try {await V.openBracket(target?{...recipe,target}:recipe,()=>body.isConnected && valid())}
+          catch (error) {button.disabled=false;toast(error.message)}
+        }
+      })
   }
 
   function reference(i) {
@@ -468,7 +497,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   Object.assign(V.actions, {
     cliMapping: () => preview('请引用当前选区和网格证据解释映射歧义，列出需人工复核的项目。'),
-    cliServices: services, cliReference: reference, cliCancel: cancel,
+    cliServices: services, cliReference: reference, cliBracket: bracket, cliCancel: cancel,
     cliGrant: () => authorize(false), cliContinuous: () => authorize(true),
     cliReceipt: lookup, cliApply: () => apply(plan), cliRevoke: () => { void deauthorize(); render() },
     cliPause: () => {

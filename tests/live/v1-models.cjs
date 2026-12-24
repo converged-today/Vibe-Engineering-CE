@@ -1,6 +1,6 @@
 'use strict'
 const assert = require('node:assert/strict')
-const {chromium} = require('../../frontend/node_modules/playwright')
+const {chromium} = require(process.env.PLAYWRIGHT_PATH || '../../frontend/node_modules/playwright')
 const {readFileSync,writeFileSync,mkdirSync} = require('node:fs')
 const {join} = require('node:path')
 const {createHash} = require('node:crypto')
@@ -34,7 +34,7 @@ function verify(job,source){
   }
 }
 async function main(){
-  const browser=await chromium.launch()
+  const browser=await chromium.launch(process.env.V1_CHROME==='1'?{channel:'chrome'}:{})
   const errors=[]
   try{
     const page=await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900}})
@@ -78,10 +78,8 @@ async function main(){
       return ticket
     }
     const read=async(ticket,source)=>{
-      await page.waitForFunction(id=>{
-        const row=document.querySelector('[data-real-job="'+id+'"]')
-        return row && !['running','queued'].includes(row.dataset.status)
-      },ticket.job_id,{timeout:50000})
+      await page.locator('[data-real-job="'+ticket.job_id+'"][data-status]:not([data-status="running"],[data-status="queued"])')
+        .waitFor({state:'attached',timeout:50000})
       const job=(await list()).find(j=>j.job_id===ticket.job_id)
       verify(job,source)
       await action('ccxResult:'+ticket.job_id)

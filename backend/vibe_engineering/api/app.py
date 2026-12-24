@@ -27,6 +27,7 @@ from vibe_engineering.api.portable import portable_router
 from vibe_engineering.api.project_events import project_events_router
 from vibe_engineering.api.restart_drill import restart_drill_router
 from vibe_engineering.api.scheduler import scheduler_router
+from vibe_engineering.application.validation_runs import ValidationRuns
 from vibe_engineering.core.errors import Refused
 from vibe_engineering.core.tool_result import ToolResult
 from vibe_engineering.evidence import read_run_evidence
@@ -90,6 +91,8 @@ def create_app(
     )
     app.include_router(analysis_bench_router)
     app.include_router(trials_router(workspace))
+    validation = ValidationRuns(workspace, solver, scheduler)
+    app.include_router(trials_router(workspace, validation))
     app.include_router(document_router(workspace))
     app.include_router(cleanup_router(workspace))
     app.include_router(archive_media_router(workspace))
@@ -132,6 +135,9 @@ def create_app(
         r05.check_solver(solver)
         assert scheduler is not None
         hold = startup_hold(workspace, solver, deck=deck, mesh=gmsh is not None)
+        validation_hold = validation.store.startup_hold()
+        if validation_hold == "unreadable" or not hold:
+            hold = validation_hold
         if gmsh is not None:
             from vibe_engineering.solver.mesh_plans import startup_hold as mesh_hold
 

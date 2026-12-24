@@ -71,6 +71,23 @@ for(const kind of ['frequency','contact','assembly','friction','spatial','multif
   })
 }
 
+test('静力确认期间新增连接器或模态支承时，明确指出冲突并阻止派发',async()=>{
+  const {view,v,scoped}=fixture()
+  v.statics={young_mpa:200000}
+  await scoped().confirmMechanics('statics',frozen('statics',v),()=>{})
+  const {link}=view
+  await link.prepare()
+  v.connectors=[{enabled:true}]
+  await assert.rejects(link.prepare(),/连接器/)
+  assert.throws(()=>link.sending(),/连接器/)
+  delete v.connectors
+  v.support={ids:[1]}
+  await assert.rejects(link.prepare(),/模态支承/)
+  delete v.support
+  v.statics.young_mpa=100000
+  await assert.rejects(link.prepare(),/变化/)
+})
+
 function connector(kind,v){
   const clamp=kind==='clamp'
   const item={mesh_id:v.mesh_id,id:'bolt',enabled:true,type:'bolt',behavior:'RBE2',head:1,nut:2,

@@ -5,6 +5,8 @@ import {curveRows} from './statics-material-editor.js'
 import {readField,contour,components,unit} from './statics-field.js'
 import {header,mountViewport,watchMount} from './statics-viewport.js'
 import {staticComparison} from './statics-comparison.js'
+import {attachRun,staticParent,staticQuestion,staticText} from './statics-report.js'
+import {exportPdf} from './document-values.js'
 
 const labels=['总位移','X 位移','Y 位移','Z 位移','等效应力','XX 应力','YY 应力','ZZ 应力','XY 剪应力','YZ 剪应力','ZX 剪应力']
 const memories=new WeakMap()
@@ -113,6 +115,8 @@ function mountRun(view,el,job,f,onCamera) {
   const {valuesOf,bounds,frame}=readField(job,f)
   const originalBounds=[...bounds],originalScale=frame.scale
   const {esc,ico}=view,{model:m,results:r}=job,s=m.settings
+  const owner=view.s, session=view.session
+  const parent=staticParent(owner?.nodes,m),design=parent?.parametricRevision
   const kv=(k,v)=>`<div class="ce-row"><span>${esc(k)}</span><span class="vs-value">${esc(v)}</span></div>`
   const id=JSON.stringify([view.session.workspace,view.session.projectId,view.sys?.(),job.job_id,
     job.ticket_id,job.run_id,job.input_sha256,f.frd_sha256]),history=memories.get(view.session)??new Map()
@@ -171,6 +175,12 @@ function mountRun(view,el,job,f,onCamera) {
       <details><summary>反力与能量</summary>${summary}</details></div>
       <details data-origin><summary>结果来源</summary>${source}</details>
       <div class="ce-row">${btn('snapshot','输入快照','file')}${btn('csv','导出 CSV','download')}</div>
+      <div class="ce-row">
+        ${session.hasDocumentPdf?btn('pdf','计算报告','file-text'):''}
+        ${session.hasAssistant?btn('question','准备解读','message-square'):''}
+      </div>
+      ${parent && !parent.standalone && !view.isExample?.() && !owner.nodes.some(n=>n.staticRecord?.job===job.job_id)
+        ?btn('attach-run','在 Flow 关联本次运行','workflow'):''}
       <div class="vs-alert" role="alert"></div></aside>
       <div class="ds st27"><div class="s-area"><section class="s-canvas"></section></div></div></div></section>`
   const host=el.firstElementChild,q=k=>host.querySelector(k),stage=q('.s-canvas')
@@ -303,7 +313,7 @@ function mountRun(view,el,job,f,onCamera) {
   }
   field.onchange=shape.onchange=scale.onchange=change
   node.onkeydown=e=>{if (e.key==='Enter') selectNode(node.valueAsNumber-1)}
-  host.onclick=e=>{
+  host.onclick=async e=>{
     const button=e.target.closest('button')
     if (!button) return
     const {mode,s:key,action}=button.dataset
@@ -318,6 +328,40 @@ function mountRun(view,el,job,f,onCamera) {
       change()
     }
     if (key==='version' || action==='snapshot') download(job.run_id+'-input.json',JSON.stringify(m,null,2),'application/json')
+    if (action==='attach-run' && owner===view.s && session===view.session && host.isConnected) {
+      button.disabled=true
+      try {
+        await attachRun(view,job)
+        if (owner===view.s && host.isConnected) {
+          button.hidden=true
+          view.toast('已关联只读运行记录，未采信结果。')
+        }
+      } catch(error) {button.disabled=false;message.textContent=error.message}
+    }
+    if (action==='pdf') {
+      button.disabled=true
+      try {
+        const bytes=await exportPdf(session.workspace,'静力计算报告',staticText(job,design))
+        if(host.isConnected && session===view.session && view.s===owner)
+          download(job.run_id+'.pdf',bytes,'application/pdf')
+      } catch (error) { message.textContent=error.message }
+      finally { button.disabled=false }
+    }
+    if (action==='question' && owner===view.s && host.isConnected) {
+      const text=staticQuestion(job,design)
+      view.modal('准备解读 · '+job.run_id.slice(0,12),
+        '<p>'+esc(text)+'</p><p class="ve-sub">只将以上文字带回工作区。选择 CLI 后仍需核对并确认发送。</p>'+
+        '<div class="ve-act"><button class="primary" data-use-question>载入提问草稿</button></div>',body=>{
+          body.querySelector('[data-use-question]').onclick=()=>{
+            if (view.s!==owner || view.session!==session || !host.isConnected || !body.isConnected) return
+            if (owner.chatDraft?.trim() && owner.chatDraft!==text) return view.toast('请先处理未发送的提问。')
+            owner.chatDraft=text
+            view.close()
+            view.open('flow')
+            view.refreshAgent()
+          }
+        })
+    }
     if (action==='csv') {
       const rows=['run_id,input_sha256,frd_sha256,node,x_mm,y_mm,z_mm,Ux_mm,Uy_mm,Uz_mm,U_mm,Sxx_MPa,Syy_MPa,Szz_MPa,Sxy_MPa,Syz_MPa,Szx_MPa,Mises_MPa']
       f.points.forEach((p,i)=>rows.push([job.run_id,job.input_sha256,f.frd_sha256,...p,...f.displacement_mm[i],

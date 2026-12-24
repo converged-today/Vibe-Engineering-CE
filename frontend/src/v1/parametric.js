@@ -3,7 +3,7 @@ import {loadKernel} from './native-revision-model.js'
 import {checkRecord,exchange,makeEdit,metadata,parseSource,readFiles,replay} from './parametric-model.js'
 import './parametric.css'
 
-export async function openParametric(view,onStep) {
+export async function openParametric(view,onStep,bracket) {
   const {ico}=view
   view.modal('打开原生模型',`
     <section class="ve-ca" data-parametric-editor tabindex="-1">
@@ -47,10 +47,10 @@ export async function openParametric(view,onStep) {
         <button class="btn" data-step>${ico('download')}导出 STEP</button>
         <button class="btn primary" data-use-step>${ico('file-input')}使用此 STEP</button>
       </div>
-    </section>`,body=>bind(body,view,onStep),1300)
+    </section>`,body=>bind(body,view,onStep,bracket),1300)
 }
 
-function bind(body,view,onStep) {
+function bind(body,view,onStep,bracket) {
   const {s:owner,session}=view,{workspace}=session
   const $=selector=>body.querySelector(selector)
   const root=$('[data-parametric-editor]'),file=$('[data-param-file]'),picker=$('[data-param-model]')
@@ -225,18 +225,22 @@ function bind(body,view,onStep) {
     await load()
   }
   $('[data-param-open]').onclick=()=>file.click()
+  async function importSource(bytes,name) {
+    parseSource(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+    guard()
+    const source=await putBytes(workspace,bytes)
+    guard()
+    if (models().some(m=>m.source.blob_sha256===source.blob_sha256)) return choose(source.blob_sha256)
+    await load(-1,{name,source,records:[],draft:{edits:[],redo:[]}})
+  }
   file.onchange=()=>{
     const picked=file.files[0]
     file.value=''
     if (!picked) return
     run('正在打开 SolidCraft',async()=>{
       const bytes=await picked.arrayBuffer()
-      parseSource(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
-      guard()
-      const source=await putBytes(workspace,bytes)
-      if (models().some(m=>m.source.blob_sha256===source.blob_sha256)) return choose(source.blob_sha256)
       const name=picked.name.replace(/(?:\.native)?\.json$/i,'') || 'SolidCraft'
-      await load(-1,{name,source,records:[],draft:{edits:[],redo:[]}})
+      await importSource(bytes,name)
     })
   }
   picker.onchange=()=>{const key=picker.value;run('正在打开工作草稿',()=>choose(key))}
@@ -326,7 +330,27 @@ function bind(body,view,onStep) {
       else undo.click()
     }
   }
-  if (current) run('正在打开工作草稿',()=>load())
+  if (bracket?.edit) run('正在核对原生参数…',async()=>{
+    await load()
+    const p=preview.params.find(p=>p.name===bracket.edit)
+    if(saved?.metadata!==bracket.target || !p || p.reason || p.unit!=='mm' || p.value!==bracket.before)
+      throw Error('筋宽已变化或不是可驱动参数，请重新核对。')
+  }).then(()=>{
+    if (!alive() || !preview || failed || busy) return
+    name.value=bracket.edit
+    input()
+    value.value=String(bracket.after)
+    blockPending()
+  })
+  else if (bracket) run('正在创建四个通孔与两条加强筋…',async()=>{
+    const {buildBracket}=await import('./bracket.js')
+    guard()
+    api=await loadKernel(view,$('iframe'))
+    guard()
+    const text=await buildBracket(api,bracket,guard)
+    await importSource(new TextEncoder().encode(text).buffer,'双筋安装支架')
+  })
+  else if (current) run('正在打开工作草稿',()=>load())
   else controls()
 }
 

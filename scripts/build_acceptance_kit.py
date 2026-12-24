@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON = "cpython-3.12.16-win-x64.tar.gz"
 # Astral python-build-standalone 20261201, x86_64-pc-windows-msvc-install_only_stripped.
 PYTHON_SHA = "952f83b16f7e8023bac5e1c48dba9e4c1b9a14d63341eb5433c05869093acb97"
+# uv.lock 的 PyMuPDF 1.28.2 Windows x64 wheel，按文件名排序的运行文件与原始声明摘要。
+PDF_FILES_SHA = "f9e0e1a4d806f7de48dae2fc2d5efe1cfccf22abb3d57f10c4b37927e0b199d2"
+PDF_LICENSE = "Dual Licensed - GNU AFFERO GPL 3.0 or Artifex Commercial License"
 # personal-v1 8660ff18ce56a11f8e9ebd0d5feab4fa1e3a838f，逐文件 SHA-256 的有序索引。
 PERSONAL_SHA = "33fa6fdc2551bf84f997c4d9145269ad302a1129e04b49f3252c7795f8301fb7"
 MANUAL = "02-开发文档.html"
@@ -111,6 +114,8 @@ AC-016 物理断电单独安排，仅限受控隔离设备。解压与核验不�
 已裁去测试、GUI、安装工具和预装第三方库，增加隔离搜索路径。运行时及其
 Microsoft 可分发代码使用条件见 runtime/LICENSE.txt，请保留原许可与相关声明。
 Python 库的许可证在 runtime/Lib/site-packages 的各 .dist-info/licenses 目录。
+PyMuPDF 1.28.2 的双许可声明见 pymupdf-1.28.2.dist-info/COPYING 和 METADATA。
+GNU AGPL 第 3 版全文见根目录 LICENSE。本机测试包未核验对外发布条件。
 前端声明见 frontend/dist/frontend-licenses.md 和 Lucide-LICENSE.txt。
 """
 
@@ -296,23 +301,36 @@ def dependencies(files: dict[str, bytes]) -> dict[str, dict[str, str]]:
             or ""
         )
         require(dist.version == pkg["version"], f"{name} 版本与 uv.lock 不一致")
-        require(
-            license_id in ("MIT", "Apache-2.0", "BSD-3-Clause", "PSF-2.0"),
-            f"{name} 需重新核对许可证",
-        )
+        pdf = name == "pymupdf"
+        if pdf:
+            require(
+                dist.version == "1.28.2" and license_id == PDF_LICENSE,
+                "PyMuPDF 版本或双许可声明变化，需重新核对",
+            )
+        else:
+            require(
+                license_id in ("MIT", "Apache-2.0", "BSD-3-Clause", "PSF-2.0"),
+                f"{name} 需重新核对许可证",
+            )
+        pdf_files: dict[str, str] = {}
         license_found = False
         for item in dist.files or ():
-            if item.parts[0].endswith(".dist-info"):
+            rel = item.as_posix()
+            if pdf and rel == "pymupdf-1.28.2.dist-info/COPYING":
+                license_found = True
+            elif item.parts[0].endswith(".dist-info"):
                 if item.name != "METADATA" and "licenses" not in item.parts:
                     continue
                 license_found |= item.name.startswith("LICENSE")
-            elif item.suffix not in {".py", ".pyd"} or item.parts[0] == "..":
+            elif item.parts[0] == ".." or (
+                item.suffix not in {".py", ".pyd"}
+                and not (pdf and rel == "pymupdf/mupdfcpp64.dll")
+            ):
                 continue
-            key = "runtime/Lib/site-packages/" + safe_name(item.as_posix())
+            key = "runtime/Lib/site-packages/" + safe_name(rel)
             content = read(Path(item.locate()))
-            actual = (
-                base64.urlsafe_b64encode(sha256(content).digest()).decode().rstrip("=")
-            )
+            digest = sha256(content)
+            actual = base64.urlsafe_b64encode(digest.digest()).decode().rstrip("=")
             require(
                 item.hash
                 and item.hash.mode == "sha256"
@@ -321,8 +339,16 @@ def dependencies(files: dict[str, bytes]) -> dict[str, dict[str, str]]:
                 and key not in files,
                 f"安装记录不符或重复 {key}",
             )
+            if pdf:
+                pdf_files[rel] = digest.hexdigest()
             files[key] = content
         require(license_found, f"{name} 缺少原始许可")
+        if pdf:
+            require(
+                sha256(json.dumps(pdf_files, sort_keys=True).encode()).hexdigest()
+                == PDF_FILES_SHA,
+                "PyMuPDF 运行文件或原始声明与锁定的 Windows wheel 不符",
+            )
         versions[name] = {"version": dist.version, "license": license_id}
     return versions
 
@@ -511,10 +537,14 @@ def smoke(folder: Path) -> None:
     command = [str(folder.resolve() / "runtime/python.exe"), "-I", "-B", "-X", "utf8"]
     probe = """
 import ctypes, sqlite3, ssl, sys
+import pymupdf
 from pathlib import Path
 assert sys.version_info[:3] == (3, 12, 16) and sys.flags.isolated
 assert all(Path(p).resolve().is_relative_to(Path.cwd()) for p in sys.path)
 from vibe_engineering.api.server import serve
+from vibe_engineering.application.document_pdf import _pages, _report
+assert pymupdf.__version__ == '1.28.2'
+assert '端盖' in _pages(_report('工程报告', '端盖')).decode()
 """
     for args in (
         ["-c", probe],

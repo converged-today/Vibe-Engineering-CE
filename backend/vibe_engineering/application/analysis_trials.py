@@ -192,7 +192,9 @@ class AnalysisTrials:
         self.project = ProjectStore(workspace)
         self.store = TrialStore(workspace)
 
-    def execute(self, op: str, project_id: str, body: Data) -> Data:
+    def context(
+        self, op: str, project_id: str, body: Data, *, solver: str | None = None
+    ) -> tuple[str, Data | None]:
         scope = body["scope"]
         if (
             not isinstance(scope, dict)
@@ -214,11 +216,26 @@ class AnalysisTrials:
         if not isinstance(state, dict):
             raise Changed("工程快照不可用。")
         try:
-            fingerprint, saved = _binding(
-                state, scope, op in ("history", "extract"), body.get("group_id")
-            )
+            readonly = op in ("history", "extract", "sources", "cancel")
+            fingerprint, saved = _binding(state, scope, readonly, body.get("group_id"))
+            if solver and not readonly:
+                system = state["states"][scope["system_id"]]
+                node = next(n for n in system["nodes"] if n["id"] == scope["analysis_id"])
+                case = next(
+                    (c for c in node.get("cases") or [] if c["id"] == scope["case_id"]),
+                    {},
+                )
+                if system.get("enabled", {}).get(solver) is not True or (
+                    case.get("solver") or node.get("solver")
+                ) != solver:
+                    raise Changed(f"请在当前系统启用并选择 {solver}。")
+            return fingerprint, saved
         except (KeyError, TypeError, IndexError, AttributeError) as error:
             raise Changed("保存点缺少有效的工况信息。") from error
+
+    def execute(self, op: str, project_id: str, body: Data) -> Data:
+        scope = body["scope"]
+        fingerprint, saved = self.context(op, project_id, body)
         if op in ("preflight", "freeze"):
             if not isinstance(body["params"], dict):
                 raise ValueError("请核对模拟参数。")

@@ -43,7 +43,7 @@ function chartData(r) {
 
 export function preview(result,label,escape) {
   const r=result.observed||result.reference
-  const title=result.observed?'模拟回读':'解析参考'
+  const title=result.observed?(result.source==='validation'?'实算回读':'模拟回读'):'解析参考'
   const [x,y,xs,ys]=chartData(r)
   const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys)
   const points=xs.map((v,i)=>[80+502*(v-xmin)/(xmax-xmin||1),132-117*(ys[i]-ymin)/(ymax-ymin||1)].join(',')).join(' ')
@@ -71,7 +71,7 @@ export function preview(result,label,escape) {
 export function comparison(report,label,escape) {
   const rows=report.differences.map(d=>{
     const position=d.path|| (Number.isInteger(d.index)?'第 '+(d.index+1)+' 点':'')
-    return '<tr class="'+(d.passed?'':'ve-red')+'"><td>'+label(d.field)+'<br>'+escape(position)+'</td>'+
+    return '<tr class="'+(d.passed?'':'ve-red')+'"><td>'+label(d.field)+'<small>'+escape(position)+'</small></td>'+
       '<td>'+number(d.reference)+'</td><td>'+number(d.observed)+'</td><td>'+number(d.error)+'</td>'+
       '<td>'+(d.strict?'&lt;':'≤')+number(d.limit)+'</td><td>'+(d.passed?'通过':'偏差')+'</td></tr>'
   })

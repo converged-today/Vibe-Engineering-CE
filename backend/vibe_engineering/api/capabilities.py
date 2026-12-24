@@ -54,6 +54,7 @@ def capabilities(
         "assistant assistant-receipts analysis-bench analysis-trials document-pdf cleanup object-transactions object-history object-patch session-patch session-events project-activity blob-chunks session-receipts recovery material-library"
     )
     register("kit", "personal-kit")
+    register("validation-runs")
     register("archive", "modal-archive")
     register(
         "models model-batches job-browser model-stress model-summaries model-reports model-extraction scheduler scheduler-resources restart-drill job-cancel job-stop job-logs job-live-logs job-log-export",

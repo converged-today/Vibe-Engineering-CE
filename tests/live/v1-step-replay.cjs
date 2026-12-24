@@ -21,6 +21,8 @@ scenario('step-replay',async({page,act,waitMesh,flush,shot,backup,restart})=>{
     assert.deepEqual(await state(),receipt.state)
     await page.locator('.vm-recent button').filter({hasText:receipt.state.nodes[1].name}).click()
     await waitMesh(receipt.derived.mesh_sha256)
+    assert.equal(await page.locator('[data-step-history]').count(),1)
+    assert.equal(await page.locator('button[data-step-case-history]').count(),1)
     await page.click('[data-step-history] summary')
     assert.match(await page.innerText('[data-step-history]'),/分割 X 6 cm/)
     await page.click('[data-step-replay]')

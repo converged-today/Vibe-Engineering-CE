@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "ce.codex.bracket",
+  "name": "Codex · 支架设计",
+  "version": "1.0.0",
+  "kind": "cli",
+  "capabilities": ["ask"],
+  "permissions": ["read.selectedInputs"],
+  "network": true,
+  "inputs": [],
+  "outputs": [],
+  "timeout_ms": 60000,
+  "description": "经逐次确认，用本机 Codex CLI 将支架尺寸整理为建模草案，或解读用户提供的结果。模型不执行工程命令。"
+}

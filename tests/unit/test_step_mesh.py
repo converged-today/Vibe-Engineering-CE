@@ -152,6 +152,43 @@ def test_unverified_runtime_stops_before_start(tmp_path: Path) -> None:
         check_gmsh(tmp_path)
 
 
+def test_portable_gmsh_config_binds_home_runtime_and_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = tmp_path / "gmsh"
+    home = tmp_path / "python-nuget/tools"
+    home.mkdir(parents=True)
+    for name in step_mesh._PYTHON_31210:
+        (home / name).write_bytes(name.encode())
+        monkeypatch.setitem(
+            step_mesh._PYTHON_31210, name, sha256(name.encode()).hexdigest()
+        )
+    for name in step_mesh._GMSH:
+        path = env / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+        monkeypatch.setitem(step_mesh._GMSH, name, sha256(name.encode()).hexdigest())
+    config = (
+        f"home = {home}\nimplementation = CPython\nuv = 0.14.0\n"
+        "version_info = 3.12.10\npython-version = 3.12\n"
+        "include-system-site-packages = false\n"
+    ).encode()
+    (env / "pyvenv.cfg").write_bytes(config)
+    check_gmsh(env)
+    for target in (
+        env / "pyvenv.cfg",
+        home / "python312.dll",
+        home / "python.exe",
+        env / "Lib/site-packages/gmsh.py",
+        env / "Lib/gmsh-4.15.dll",
+    ):
+        original = target.read_bytes()
+        target.write_bytes(original + b"changed")
+        with pytest.raises(ValueError, match="摘要"):
+            check_gmsh(env)
+        target.write_bytes(original)
+
+
 def test_bad_geometry_and_order() -> None:
     points = {
         1: (0.0, 0.0, 0.0),

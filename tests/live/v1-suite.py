@@ -88,6 +88,7 @@ def run(script: str, work: str, /, *, restart: bool = False) -> None:
         command.extend(["--gmsh-env", GMSH])
     if script in {
         "v1-models",
+        "v1-validation-runs",
         "v1-analysis-external",
         "v1-step",
         "v1-surfaces",
@@ -162,6 +163,7 @@ def check(script: str) -> None:
         in {
             "v1-real",
             "v1-models",
+            "v1-validation-runs",
             "v1-analysis-external",
             "v1-portable",
             "v1-step",
@@ -207,6 +209,7 @@ def check(script: str) -> None:
         if script not in {"v1-mesh-quality", "v1-mesh-restore"} and script in {
             "v1-real",
             "v1-models",
+            "v1-validation-runs",
             "v1-analysis-external",
             "v1-analysis-external-mock",
             "v1-recovery",
@@ -240,7 +243,7 @@ if __name__ == "__main__":
         if (KIT / "05-界面核对.html").is_file():
             scripts.append("v1-interface")
     if CCX:
-        scripts.extend(["v1-models", "v1-analysis-external"])
+        scripts.extend(["v1-models", "v1-analysis-external", "v1-validation-runs"])
     if CCX and GMSH:
         scripts.extend(["v1-step", "v1-surfaces", "v1-contact", *MECHANICS])
         if not os.getenv("VE_V1_A_STEP"):

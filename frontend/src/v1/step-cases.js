@@ -1,5 +1,5 @@
 // 每个工况/方案有自己的网格工作页。复制时只沿用经核对的同版几何和已应用设置。
-import {checkConnectors,contactKinds,same,verifyConnectorModel} from './mechanics-state.js'
+import {checkConnectors,contactKinds,exclusiveStatics,same,verifyConnectorModel} from './mechanics-state.js'
 import {fingerprint} from './portable.js'
 
 const geometry=['mesh_id','mesh','topology','strategy','nodes','elements','solids','element_type',
@@ -163,6 +163,8 @@ export function stepCaseView(view,node,record,v){
       const snapshot=structuredClone(model)
       const validate=()=>{
         check()
+        // 网格身份仍相同时，明确指出确认期间新出现的互斥条件。
+        if(kind==='statics')exclusiveStatics(v)
         if(!current()||!same(model,snapshot))throw Error('当前条件或冻结输入已变化，请重新复核。')
         if(kind==='joint'||kind==='clamp')verifyConnectorModel(kind,v,model)
         else if(kind!=='statics')checkConnectors(v,kind)
@@ -261,7 +263,7 @@ export async function comparisonScope(view,job){
 }
 
 export function bindCaseHistory(view,el,node,current){
-  const button=el.querySelector('[data-step-history]')
+  const button=el.querySelector('[data-step-case-history]')
   if(!button)return
   button.onclick=()=>{
     if(!current())return view.toast('工况已变化，请重新打开网格。')

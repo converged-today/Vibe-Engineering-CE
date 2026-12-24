@@ -1,5 +1,5 @@
 'use strict'
-const {chromium}=require('../../frontend/node_modules/playwright')
+const {chromium}=require(process.env.PLAYWRIGHT_PATH || '../../frontend/node_modules/playwright')
 const assert=require('node:assert/strict')
 const {createHash}=require('node:crypto')
 const {join}=require('node:path')

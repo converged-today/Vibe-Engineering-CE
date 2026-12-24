@@ -1,10 +1,12 @@
 """离线验收包的白名单、校验和解压回归。合成测试不启动包内 Python。"""
 
+import base64
 import json
 import stat
 import sys
 from hashlib import sha256
 from importlib import import_module
+from importlib.metadata import FileHash, PackagePath
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from zipfile import ZipFile
@@ -130,6 +132,58 @@ def test_bad_sample_and_runtime_rejected(kit: ModuleType, tmp_path: Path) -> Non
     with pytest.raises(ValueError, match="新的验收包路径"):
         kit.build(file, file, tmp_path, file)
     assert file.read_bytes() == b"not a trusted runtime"
+
+
+def test_internal_pdf_payload_is_pinned(
+    kit: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = b"""
+[[package]]
+name = "vibe-engineering-ce"
+dependencies = [{name = "pymupdf"}]
+[[package]]
+name = "pymupdf"
+version = "1.28.2"
+"""
+    notice = "pymupdf-1.28.2.dist-info/COPYING"
+    dll = "pymupdf/mupdfcpp64.dll"
+    data = {notice: kit.PDF_LICENSE.encode(), dll: b"fixture"}
+    dist = SimpleNamespace(
+        version="1.28.2",
+        metadata={"License": kit.PDF_LICENSE},
+        files=[],
+        locate_file=lambda path: tmp_path / path,
+    )
+    for path, content in (data | {"pymupdf/unrelated.dll": b"skip"}).items():
+        item = PackagePath(path)
+        item.dist = dist
+        item.size = len(content)
+        digest = base64.urlsafe_b64encode(sha256(content).digest()).decode().strip("=")
+        item.hash = FileHash("sha256=" + digest)
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        dist.files.append(item)
+    monkeypatch.setattr(kit, "distribution", lambda name: dist)
+    with pytest.raises(ValueError, match="Windows wheel"):
+        kit.dependencies({"uv.lock": lock})
+    hashes = {name: sha256(content).hexdigest() for name, content in data.items()}
+    monkeypatch.setattr(
+        kit,
+        "PDF_FILES_SHA",
+        sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest(),
+    )
+    files = {"uv.lock": lock}
+    assert kit.dependencies(files)["pymupdf"]["license"] == kit.PDF_LICENSE
+    assert files == {"uv.lock": lock} | {
+        "runtime/Lib/site-packages/" + k: v for k, v in data.items()
+    }
+    (tmp_path / dll).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="安装记录"):
+        kit.dependencies({"uv.lock": lock})
+    dist.metadata["License"] = "MIT"
+    with pytest.raises(ValueError, match="双许可声明"):
+        kit.dependencies({"uv.lock": lock})
 
 
 def test_do_not_launch_without_trusted_digest(

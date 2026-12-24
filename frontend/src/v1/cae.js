@@ -3335,6 +3335,10 @@ VE.caeHistory=(el,runId)=>{
 VE.cae=(el,id,snapshot=false)=>{
  const s=VE.s,n=VE.node(id)
  if(!n)return
+ if(n.staticRecord){
+  const ref=n.staticRecord
+  return VE.staticResult(el,ref.job+'~'+ref.run,n)
+ }
  s.cae??={}
  const state=s.cae[id]??={},source=VE.node(n.input)||VE.node(n.parent)||VE.node('block')||{}
  // 示例几何仅来自内置系统。已保存的分析保留原设置索引，禁止把占位几何当作可拾取的实体。
@@ -3384,6 +3388,7 @@ VE.cae=(el,id,snapshot=false)=>{
   tap('addCase','新建工况','plus')+tap('copyCase','复制工况','copy')+tap('externalHistory','实算记录','history'))
  if(selfManaged) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('caseReview','核对结果','check'))
  if(VE.canSimulate?.(n)) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('simulate','工况模拟','flask-conical'))
+ if(VE.canSimulate?.(n)&&VE.session.hasValidationRuns) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('validateRun','算例实算','play'))
  if(VE.session?.hasAnalysisBench&&VE.benchKind?.(n.kind)) $('.ce-tabs i').insertAdjacentHTML('beforebegin',tap('bench','验证算例','calculator'))
  if(n.cases?.length>1){
   const active=s.activeCase??={},idx=Math.max(0,n.cases.findIndex(x=>x.id===active[id]))
@@ -3403,6 +3408,10 @@ VE.cae=(el,id,snapshot=false)=>{
     $('.ce-tabs').hidden=true
     body.innerHTML='<section class="ce-caseview"><div><h2>'+html(item.name)+'</h2><p>当前未附工程结果场。独立工况模拟按原票据提取，模拟记录不参与采信。</p>'+tap('simulate','工况模拟','flask-conical')+'</div></section>'
     body.querySelector('button').onclick=()=>VE.openSimulation(n)
+    if(VE.session.hasValidationRuns){
+     body.querySelector('button').insertAdjacentHTML('afterend',tap('validateRun','算例实算','play'))
+     body.querySelector('[data-ce=validateRun]').onclick=()=>VE.openSimulation(n,true)
+    }
     return
    }
    versionBtn.hidden=false;versionLabel(null,item.rev)
@@ -3945,6 +3954,7 @@ VE.cae=(el,id,snapshot=false)=>{
    if(k==='caseReview')import('./external-mesh-binding.js').then(m=>m.openCaseReview(VE,n))
    else if(k==='bench')VE.openBench(n)
    else if(k==='simulate'||k==='readSimulation')VE.openSimulation(n)
+   else if(k==='validateRun')VE.openSimulation(n,true)
    else if(['addCase','copyCase','externalHistory'].includes(k))caseAction(k)
    else if(k==='new')VE.newAnalysis(n.parent)
    else if(k==='join')VE.actions.join(id)

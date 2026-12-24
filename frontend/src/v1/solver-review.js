@@ -1,4 +1,6 @@
 // 第 04 章 AC-053。只比较工作台字段，不将通用设置冒充原生求解器输入。
+import {benchKind} from './analysis-bench.js'
+
 export function solverIssue(view, solver) {
   if (!['CalculiX','Abaqus','疲劳计算'].includes(solver))
     return '该求解器仅保留历史配置，尚未接入。'
@@ -12,9 +14,14 @@ export function capability(view,solver,kind) {
   const plugin=enabled?'插件已启用':'插件未启用'
   if (solver==='Abaqus')
     return plugin+' · 仅演练原厂交接。软件版本、许可、CAE 依赖和 ODB 读取未验证，不能实算。'
+  const validation=view.session?.hasValidationRuns&&benchKind(kind)
+  if (solver==='疲劳计算'&&validation==='fatigue')
+    return plugin+' · 自建系统支持单轴载荷级和应力历程的算例实算。未接入工程寿命场。'
   if (solver!=='CalculiX') return solverIssue(view,solver)||plugin
   const local=view.session?.hasModels
   const supported=['静力分析','模态分析'].includes(kind)
+  if (local&&validation&&validation!=='fatigue')
+    return plugin+' · 自建系统支持 CalculiX 2.24 算例实算。只运行白名单算例，不转换当前 CAD 或外部 INP。'
   return plugin+' · '+(local?'本机服务提供 CalculiX 2.24 自包含 INP':'本机未配置 CalculiX 服务')+
     (supported?' · 静力和模态须单独绑定、预检和冻结。':' · 当前类型没有可用的 INP 转换。')
 }

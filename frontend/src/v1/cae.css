@@ -217,6 +217,14 @@
 .ce-modal h4,.ce-results h4,.ce-empty h3,.ce-empty p{margin:10px 0 6px}
 .ce-modal input{flex:1;min-width:0}
 .ce-modal hr{border:none;border-bottom:1px solid var(--line);margin:12px 0}
+:is([data-simulation],[data-bench]) :is(.vs-table,pre){max-width:100%;overflow:auto}
+:is([data-simulation],[data-bench]) .vs-table table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap;font-size:12px;font-variant-numeric:tabular-nums}
+:is([data-simulation],[data-bench]) .vs-table table :is(th,td){padding:6px 9px;border-bottom:1px solid var(--line)}
+:is([data-simulation],[data-bench]) .vs-table table th{position:sticky;top:0;background:#edf3f6;font-weight:500}
+:is([data-simulation],[data-bench]) .vs-table :is(th,td):first-child{text-align:left}
+:is([data-simulation],[data-bench]) .vs-table td small{display:block;color:var(--sub);font-size:11px}
+:is([data-simulation],[data-bench]) .ce-row b{max-width:100%;overflow-wrap:anywhere}
+[data-simulation] select{max-width:100%}
 .ce-row{justify-content:space-between;min-height:36px;overflow-wrap:anywhere}
 .ce-row b{min-width:0;text-align:right}
 .ce-lib{display:grid;grid-template-columns:38% minmax(0,1fr);border:1px solid var(--line);border-radius:8px;margin-top:12px}

@@ -34,10 +34,15 @@
 - **STEP**　网格页复制工况或新增对算方案只带入当前网格和已应用条件，须分别复核。「工况运行记录」只列本工况、方案、网格与条件匹配的票据。旧票据在本机作业回看。重算须回原网格页。
 - **验证算例**　八类分析可选第 10 或 12 章参数，冻结 SI 输入并计算解析参考。独立回读保留 JSON 的 `schema`、`kind`、`params`、`input_sha256`，用同结构的 `observed` 替换 `reference`。[算例接口](../backend/vibe_engineering/api/analysis_bench.py)用 `X-VE-Workspace` 和 `/api/personal/analysis-bench/{kind}`，支持取参、冻结和核对。
 - **工况模拟**　自建系统打开谐响应、瞬态动力学、非线性力学、屈曲、疲劳、稳态传热、瞬态传热或热应力分析。选「工况模拟 → 预检查 → 冻结输入 → 确认模拟」。按原票据回读两次模拟，导出双记录 JSON、逐点 CSV 和 SVG 曲线。仅在采样、单位和物理量一致时求差，未配对振型只并列展示。改参须重新预检。模拟使用独立 SI 小模型，不派发工程作业，不参与采信。
+- **算例实算**　七类力学与热学算例由服务端配置的 `--ccx` 运行，疲劳使用内置计算。自建系统须启用对应工具并在分析工况中选择「CalculiX」或「疲劳计算」。进入「算例实算 → 预检查 → 冻结输入」，核对 SI 参数及输入摘要后确认运行。服务只执行本机白名单重建的模型，不接受用户命令、可执行路径或任意文件。当前算例独立于 CAD 几何和工况模拟，不参与工程采信、报告或工况组派发。
+- **温度场与载荷谱**　热应力先在同一零件、同一设计版本完成稳态传热实算，再从列表选取通过核验的源运行。源场按区域、截面、轴向、时刻和原始文件复核。疲劳可选双级载荷或导入 UTF-8 CSV，首行为 `time_s,stress_pa`，之后 2 至 1024 行，时间从非负值严格递增，应力为带符号的 Pa 值。必须提供带修订号的 S-N 曲线。按三点雨流法保留半循环，以 Miner 法累计损伤，不校正均值、不外推寿命。
+- **实算回看**　在「刷新票据」查看进度，尚未领取时可撤销。完成后用「提取并核对」从原件读取。按原请求号重送复用票据，主动重算使用新号。重启后中断的作业显示待核实，不自动重发。可导出 JSON、逐点 CSV 和曲线 SVG。仅同来源、同工况且采样对应的两次结果可求差。屈曲振型尚未独立配对，只并列显示。
 - **工况组**　预检后「保存工况参数」或「另存为新工况」。在关系图右键分析，选「按工况打组」，至少选两项。逐项核对参数、冻结和确认，未收到回执时重送原请求。组外工况保持原样。
 - **装配与质量**　同一父装配可复用零件，按位置核对固定配合、平移和转角，再明确采用正式版。按各位置所选版本核对体积、密度和设计质量。附加质量按工况单列，登记值不写入求解输入。
 
 [模拟接口](../backend/vibe_engineering/api/analysis_trials.py)向 `/api/personal/analysis-trials/{op}` 发送 POST，请求头含 `X-VE-Workspace` 和 `X-VE-Project-Id`。JSON 上限 128 KiB，必填保存点 `revision` 和工况 `scope`。组内调用另附 `group_id`，服务复查组成员和已存参数。操作为 `preflight`、`freeze`、`submit`、`history`、`extract`。票据独立存放在工作区的 `analysis-trials/archive.sqlite`。[接口示例](../tests/unit/test_trial_routes.py)
+
+[实算接口](../backend/vibe_engineering/application/validation_runs.py)向 `/api/personal/validation-runs/{op}` 发送 POST，沿用上述请求头、保存点和大小限制。支持相同的五项操作，另有热应力的 `sources` 和撤销排队的 `cancel`，不接收 `group_id`。冻结记录和票据保存在 `validation-runs/runs.sqlite`，原件按 `validation-runs/job-*/run/` 分开。提取时复核票据、冻结输入、工具摘要、上游运行和逐文件摘要。查看旧票据无需再次运行求解器。[接口回归](../tests/unit/test_validation_runs.py)
 
 ### 资料与锁定报告 · 第 06 章
 
@@ -142,6 +147,34 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 
 构建后运行 `node tests/live/v1-assistant.cjs`。脚本自动创建临时服务、插件目录和合成输入，使用已安装的 Playwright Chromium 或 Chrome，无需修改个人配置。后端专项运行 `.venv/bin/python -B -m pytest -q tests/unit/test_agent*.py`。
 
+### Codex 支架项目 · 第 03–07、09 章
+
+在空白自建系统中复验。启动参数需提供 SolidCraft、Gmsh、CalculiX 与独立插件目录。中文 PDF 需要 PyMuPDF。Windows 上已用 Codex CLI 0.179.0 验证，先在本机完成登录。把下列项合并到上述 `commands.json`，按本机实际位置替换路径。最后一项是当前用户已登录的 Codex 主目录，避免复制凭据或把该目录打包。
+
+```json
+{
+  "ce.codex.bracket": [
+    "D:/work/code/.venv/Scripts/python.exe", "-I", "-B", "-X", "utf8",
+    "D:/work/code/scripts/codex_bracket.py", "C:/path/to/codex.exe", "C:/Users/USER/.codex"
+  ]
+}
+```
+
+1. 安装 [Codex 清单](../examples/agent/codex/manifest.json)，测试连接并为项目启用。服务重启后重新测试。每个新窗口都从「工程助手 → CLI · 演示」选择「Codex · 支架设计」。[适配器](../scripts/codex_bracket.py)按次确认联网，只将本次问题和固定指令交给 CLI，不自动读取工程上下文。请先检查问题中的资料是否可外发。
+2. 试问“建立四孔双筋安装支架。底板长 200、宽 120、厚 10 mm，四角通孔直径 12 mm，孔中心距相邻边 18 mm。顶面两条对称 X 向加强筋，长 150、宽 8、高 20 mm，中心距 50 mm。”点「核对尺寸并建模 → 创建原生草稿」。[本地建模](../frontend/src/v1/bracket.js)检查单一封闭实体、七个特征、四个孔和解析体积。核对完再保存设计、使用此 STEP。
+3. 用 12 mm 二阶四面体剖分，加入 Flow。试算取 E = 70,000 MPa、ν = 0.33，固定四孔壁，两个筋顶面合计 Z 向 −1,000 N。按几何重新核对选面和总力，冻结输入，单独确认派发。
+4. 打开原场，查看位移、节点平均等效应力及反力。可导出 CSV、计算报告，关联本次运行到 Flow，或准备解读后确认咨询。关联按原 STEP、网格、拓扑、输入和结果标识核对。已有计算保持未采信。
+5. 试问“将两条筋宽由 8 mm 改为 10 mm，其余不变”。核对原值后带入试改值，试改并另存新版。重新划分、选面和复算，保留原版。当前只支持上述几何模板和双筋同步改宽。不同网格的峰值应分开核对，不能据此确认网格收敛。
+
+重新查看原生模型时，点工作页右侧「＋ → 打开本地 STEP → 打开原生模型」。默认加载当前草稿。点击 R01、R02 可只读检查已保存版本。工程 ZIP 可恢复模型、网格、说明与导入的 PDF。实机作业、对话及授权留在原环境。异机核对计算需另存原始输入与输出。
+
+从实现仓根目录运行下列检查，分别覆盖适配器、联网声明、几何约束、改宽前提和结果关联。单元测试不发起真实咨询，实机流程按上文单独复验。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/unit/test_codex_bracket.py
+node --test frontend/tests/bracket.mjs
+```
+
 ## macOS 日常开发
 
 **菜单栏工作台**　按 [README](../README.md#本地启动) 构建后启动。Swift 宿主使用系统 WebKit。再次运行原命令按工作区、工具、服务和构建身份重连。先从菜单栏退出，再换版本或改启动参数。若窗口异常关闭后已换版，在原启动命令后加 `--quit-idle`，仅可退出同工作区、同端口、无窗口且无写入或作业的服务。失败提醒默认关闭，启用时由系统授权。服务诊断日志每 1 MiB 轮换，保留 3 份归档。
@@ -234,13 +267,21 @@ uv sync --locked --group release
 
 下文样件名对应完整仓的 `examples/personal-v1/`。精简包只保留[来源和摘要](../scripts/release-samples.json)。
 
-使用独立测试目录。完整离线包解压后，确认同一目录下有 `SolidCraft/embed.js` 和 `02-开发文档.html`。按实际路径设置。先在仓库根目录运行 `uv sync --locked`，再到 `frontend` 运行 `npx playwright install chromium`，最后回到根目录。
+使用独立测试目录。完整离线包解压后，确认同一目录下有 `SolidCraft/embed.js` 和 `02-开发文档.html`。在仓库根目录用 Python 3.12、Node 24 和锁文件安装。下面以相邻的 `.tools` 为工具目录，按实际路径设置。
 
 ```powershell
-$env:VE_PERSONAL_KIT = (Resolve-Path '.\kit\personal-v1').Path
+$tools = (Resolve-Path '..\.tools').Path
+$env:VE_PERSONAL_KIT = Join-Path $tools 'personal-v1'
 $env:V1_SHOTS = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))).FullName
-uv run --locked python -X utf8 tests/live/v1-suite.py
-uv run --locked vibe-ce-api --workspace ./workspace/win-test --personal-kit $env:VE_PERSONAL_KIT
+uv sync --locked
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+Push-Location frontend
+try { npx.cmd playwright install chromium --only-shell } finally { Pop-Location }
+$env:VE_V1_DIST = (Resolve-Path 'frontend/dist').Path
+uv run --locked python -m pytest -q tests/unit/test_document_pdf.py tests/unit/test_acceptance_kit.py
+uv run --locked python -X utf8 tests/live/v1-suite.py v1-interface v1-portable
+uv run --locked vibe-ce-api --workspace ./workspace/win-test --web-dist $env:VE_V1_DIST --personal-kit $env:VE_PERSONAL_KIT
 ```
 
 | 服务启动参数 | 测试环境变量 | 用途 |
@@ -250,7 +291,42 @@ uv run --locked vibe-ce-api --workspace ./workspace/win-test --personal-kit $env
 | `--gmsh-env` | `VE_V1_GMSH` | 已核验的 Gmsh 环境。用带孔板 `plate-hole.step`验网格与选面，配合求解器验静力梁 `statics-beam.step` |
 | `--modal-deck` | `VE_V1_DECK` | 配合求解器核对固定八孔输入 |
 
+### 独立网格环境与 CAD 联调 · AC-002–004、024、025
+
+沿用已核验的 `gmsh-local` 环境，或把 Windows x64 CPython 3.12.10 的原版 NuGet 包解压至 `$tools\python-nuget`。新建环境时使用 uv 0.14.0。保留相邻的 `python-nuget\tools` 和 `gmsh` 目录。服务核对完整配置、解释器、启动器、Gmsh 模块和动态库的摘要。移动目录后须按新位置重建环境。前两条命令仅在首次创建时执行。
+
+```powershell
+uv venv --python "$tools\python-nuget\tools\python.exe" "$tools\gmsh"
+uv pip install --python "$tools\gmsh\Scripts\python.exe" --link-mode copy gmsh==4.15.2
+$env:VE_V1_GMSH = Join-Path $tools 'gmsh'
+$env:VE_STEP_GMSH = $env:VE_V1_GMSH
+$env:VE_V1_CCX = Join-Path $tools 'CalculiX\2.24\ccx.exe'
+$env:VE_V1_EVIDENCE = Join-Path $env:V1_SHOTS 'evidence'
+uv run --locked python -X utf8 tests/live/v1-suite.py v1-geometry-revision v1-parametric v1-step-replay
+uv run --locked python -X utf8 tests/live/v1-suite.py v1-step v1-surfaces v1-statics v1-contact
+uv run --locked python -X utf8 tests/live/v1-suite.py v1-assembly v1-connectors v1-joint v1-clamp v1-friction
+```
+
+用 `scripts/m0_solidcraft.mjs` 生成并重开两版原生端盖，再用 `scripts/m0_native_check.py` 核对 STEP。将 `VE_V1_A_STEP` 指向校验后的 R05 STEP，运行 `uv run --locked python -X utf8 tests/live/v1-suite.py v1-topology-mapping v1-cover-replay v1-support-mapping`。最后一项会对拆孔正例提交本机测试作业。正常件按 `scripts/m0_modal.py prepare` 生成复核资料。正式基准需在求解前独立约定容差和振型配对，保留人工复核记录。
+
 设置 `VE_V1_CCX` 后，可单跑 `uv run --locked python -X utf8 tests/live/v1-suite.py v1-analysis-external` 验证自建静力分析、真实票据和重启回看。使用可信测试输入，保留原始归档。专用流程见[单系统恢复](v1-device-restore.md)和[独立见证的保存中断试验](v1-physical-power.md)。
+
+### 离线包内的 PDF · AC-061、062、071
+
+用 `scripts/build_acceptance_kit.py build` 指定原版 Windows CPython 3.12.16 归档、已核验的测试工程和新输出路径。构建器检查锁定的 PyMuPDF 1.28.2 Windows wheel 所含运行文件、`mupdfcpp64.dll`、`METADATA` 和 `COPYING`，保留原始双许可声明。仅供用户内部验收时可通过 `--personal-kit` 携带指定的编辑器与手册。运行 `check --archive <包> --sha256 <构建端摘要> --extract <新目录> --smoke` 核验文件，并用包内 Python 复验 API 导入、中文 PDF 往返和命令行帮助。外部求解器及独立网格环境仍需另配。
+
+### Windows 实算复验 · AC-006、037、044–052
+
+使用具备测试依赖的独立环境，先构建前端。设置 `VE_V1_CCX` 指向核验过的 CalculiX 2.24，设置 `V1_SHOTS` 和 `VE_V1_EVIDENCE` 指向两个仓外测试目录。以下三组场景无需加载原生 CAD。要核对界面，另设 `VE_PREVIEW_DIR` 指向产品文档的「预览」目录，再运行 `v1-preview-check`。
+
+```powershell
+$env:VE_V1_DIST = (Resolve-Path frontend/dist).Path
+uv run --locked python -m pytest -q tests/unit/test_validation_runs.py tests/unit/test_ccx_dynamics.py tests/unit/test_ccx_structural.py tests/unit/test_ccx_thermal.py
+node --test frontend/tests/validation-runs.mjs
+uv run --locked python -X utf8 tests/live/v1-suite.py v1-validation-runs v1-models v1-analysis-external
+```
+
+浏览器复验用新建系统逐类提交，并为谐响应变更质量后再运行一次。服务重启后先回读较早的运行再比较两条曲线。检查证据目录内的 `validation-receipts.json`、`validation-pair.json` 和各次运行原件。独立解析算例、模拟、实算分开记录，不能用这些结果替代前端盖的独立基准。
 
 ### Windows 样例入口
 

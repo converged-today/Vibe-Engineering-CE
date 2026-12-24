@@ -8,12 +8,15 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx2 import Response
 from vibe_engineering.api.app import create_app
 from vibe_engineering.workspace.store import FlowStore
+
+if TYPE_CHECKING:
+    from httpx2 import Response
 
 BASE_URL = "http://127.0.0.1:8765"
 ACCEPT = {"run_id": "A", "expected_revision": 0}
@@ -117,7 +120,7 @@ def test_concurrent_first_open_and_writes_commit_once(tmp_path: Path) -> None:
     root = tmp_path / "新工作区"
     start = Barrier(2)
 
-    def submit() -> Response:
+    def submit() -> "Response":
         start.wait(timeout=10)
         with client(root) as api:
             start.wait(timeout=10)

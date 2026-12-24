@@ -61,7 +61,7 @@ function inScope(n,owner){
  }
  return false
 }
-const analyzable=(n,owner)=>n?.type==='analysis'&&!n.counterpart&&!String(n.rev).startsWith('草稿-')&&inScope(n,owner)
+const analyzable=(n,owner)=>n?.type==='analysis'&&!n.counterpart&&!n.staticRecord&&!String(n.rev).startsWith('草稿-')&&inScope(n,owner)
 function newRequirement(parent=ownerOf(),name=''){
  form('新建工程需求',ownerSelect(parent)+label('名称',inp('name',name,'text','required'))+
   label('工程描述','<textarea name="desc" maxlength="1400"></textarea>'),'保存',d=>{

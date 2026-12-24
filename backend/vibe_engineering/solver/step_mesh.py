@@ -92,6 +92,33 @@ class MeshSummary(_Metrics):
     gmsh_version: str = GMSH_VERSION
 
 
+_PYTHON_31210 = {
+    "python.exe": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a",
+    "python312.dll": "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120",
+    "python3.dll": "fb975a606e7fbf74f64260e3f60c3490b4f74a183c0926fd6ed1ac4c52ac7b1c",
+}
+
+
+def _portable_gmsh_config(gmsh: Path, digest: str) -> bool:
+    # Python Software Foundation 的 Windows NuGet 包。仅允许相邻的固定布局。
+    # uv 写入绝对 home，按安装目录重建完整配置，不能只检查 Python 版本号。
+    base = gmsh.absolute().parent / "python-nuget"
+    home = base / "tools"
+    config = (
+        f"home = {home}\n"
+        "implementation = CPython\n"
+        "uv = 0.14.0\n"
+        "version_info = 3.12.10\n"
+        "python-version = 3.12\n"
+        "include-system-site-packages = false\n"
+    )
+    if sha256(config.encode("utf-8")).hexdigest() != digest:
+        return False
+    for folder in (base, home):
+        r05.check_path(folder, directory=True)
+    return all(r05.digest(home / name) == value for name, value in _PYTHON_31210.items())
+
+
 def check_gmsh(gmsh: Path) -> None:
     for sub in (".", "Scripts", "Lib", "Lib/site-packages"):
         r05.check_path(gmsh / sub, directory=True)
@@ -110,8 +137,11 @@ def check_gmsh(gmsh: Path) -> None:
         ):
             raise ValueError("Gmsh 环境文件异常。")
         with path.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() != expected:
-                raise ValueError("请核对 Gmsh 4.15.2 环境和文件摘要。")
+            actual = file_digest(stream, "sha256").hexdigest()
+        if actual != expected and not (
+            filename == "pyvenv.cfg" and _portable_gmsh_config(gmsh, actual)
+        ):
+            raise ValueError("请核对 Gmsh 4.15.2 环境和文件摘要。")
 
 
 def _read(path: Path, limit: int) -> bytes:

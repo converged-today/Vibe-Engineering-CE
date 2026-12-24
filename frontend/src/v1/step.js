@@ -112,6 +112,18 @@ function editHistory(view,node) {
   </details>`
 }
 
+async function openDesign(view,independent,active,bracket) {
+  const owner=view.s
+  const {openParametric}=await import('./parametric.js')
+  if (!active() || owner!==view.s) return
+  await openParametric(view,async(picked,metadata)=>{
+    if (owner!==view.s || !(picked instanceof File) || !metadata ||
+        metadata.step_sha256!==await fingerprint(await picked.arrayBuffer()))
+      throw Error('原生设计记录和 STEP 不一致，请重新打开。')
+    if (owner===view.s) promptStep(view,independent,null,{picked,parametricRevision:metadata})
+  },bracket)
+}
+
 function promptStep(view,independent,node,returning) {
   const {esc:E,session}=view, owner=view.s
   const previous=node?.stepMesh
@@ -162,14 +174,7 @@ function promptStep(view,independent,node,returning) {
     const parametric=body.querySelector('[data-parametric]')
     if (parametric) parametric.onclick=async()=>{
       try {
-        const {openParametric}=await import('./parametric.js')
-        if (!body.isConnected || owner!==view.s) return
-        await openParametric(view,async(picked,metadata)=>{
-          if (owner!==view.s || !(picked instanceof File) || !metadata ||
-              metadata.step_sha256!==await fingerprint(await picked.arrayBuffer()))
-            throw Error('原生设计记录和 STEP 不一致，请重新打开。')
-          if (owner===view.s) promptStep(view,independent,null,{picked,parametricRevision:metadata})
-        })
+        await openDesign(view,independent,()=>body.isConnected && owner===view.s)
       } catch(e) {if (body.isConnected) err.textContent=e.message;else view.toast(e.message)}
     }
     const native=body.querySelector('[data-native-cover]')
@@ -700,7 +705,7 @@ async function showMesh(view,el,id,statics=false) {
         ${topology&&session.hasMesh?`<button type="button" class="ve-q" data-mesh-copy="case">${view.ico('copy')}复制工况</button>
         <button type="button" class="ve-q" data-mesh-copy="strategy">${view.ico('git-compare')}新增对算方案</button>
         <p class="ve-sub">工况 ${E(node.meshCaseId||node.id)}<br>方案 ${E(node.meshStrategyId||node.id)}</p>`:''}
-        ${session.hasModels?'<button type="button" class="ve-q" data-step-history>'+view.ico('history')+'工况运行记录</button>':''}
+        ${session.hasModels?'<button type="button" class="ve-q" data-step-case-history>'+view.ico('history')+'工况运行记录</button>':''}
         <button type="button" class="ve-q" data-external-mesh>${view.ico('upload')}导入外部网格</button>
         <h3>几何</h3><p>${E(node.name)}</p>
         ${node.nativeRevision?`<p class="ve-sub" data-native-source>${E(node.nativeRevision.rev)} · 筋厚 ${E(node.nativeRevision.rib)} mm</p>`:''}
@@ -839,26 +844,32 @@ export function installStepMesh(view) {
   view.statics=(el,id)=>showMesh(view,el,id,true).catch(error=>{
     if (el.isConnected) el.textContent='无法打开静力分析。'+error.message
   })
-  view.staticResult=(el,key)=>{
+  view.staticResult=(el,key,analysis)=>{
     el.textContent='正在核对冻结输入、运行号及原始场…'
-    openResult(view,el,key).catch(error=>{
+    openResult(view,el,key,analysis).catch(error=>{
       if (!el.isConnected) return
       el.setAttribute('role','alert')
       el.textContent='无法查看本次静力结果。'+error.message
     })
   }
   view.openStep=independent=>promptStep(view,independent,null)
+  view.openBracket=(plan,active)=>openDesign(view,null,active,plan)
   view.stepMesh=(el,id)=>showMesh(view,el,id).catch(error=>{
     if (el.isConnected) el.textContent='无法打开网格。'+error.message
   })
 }
 
 // 结果页只持久化作业和运行的组合标识。禁止从当前选中的网格或最近一次结果补场。
-async function openResult(view,el,key) {
+async function openResult(view,el,key,analysis) {
   if (!view.session.hasMechanicsV3 || !/^job-[a-f0-9]{32}~run-[a-f0-9]{32}$/.test(key))
     throw Error('当前工作区未提供对应结果。')
   const [id,run]=key.split('~')
   const [data,module]=await Promise.all([view.tickets.staticField(id,run),import('./statics.js')])
+  if (analysis) {
+    const {matchesReference}=await import('./statics-report.js')
+    if (view.node(analysis.id)!==analysis || !matchesReference(view.s.nodes,analysis,data.job))
+      throw Error('设计、网格或运行摘要发生变化，请回到原始作业核对。')
+  }
   if (!el.isConnected) return
   el.textContent=''
   el._dispose=module.mountStaticResult(view,el,data.job,data.field)
