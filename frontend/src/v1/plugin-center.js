@@ -205,7 +205,11 @@ export function pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo:info,pgHint:hi
     if(!card||op==='uninstall'||op==='probe'&&!card.record.tested||op==='enable'&&!card.record.enabled||
         op==='disable'&&card.record.enabled||op==='default'&&!card.record.default)
       throw Error('插件状态已变化，请返回目录重新核对。')
-    detail(card,note)
+      if(card.record.manifest.kind==='cli'){
+        if(op==='default'||(op==='probe'&&card.record.default))V.selectAssistantCLI?.(card.record)
+        else if(op==='disable'||op==='enable')V.invalidateAssistantCLI?.(card.key)
+      }
+      detail(card,note)
   }
 
   function detail(p,note=''){
@@ -261,7 +265,7 @@ export function pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo:info,pgHint:hi
 
   function prepare(p){
     const m=p.record.manifest
-    if(m.kind==='cli'){V.close();V.open('flow');V.refreshAgent();return}
+    if(m.kind==='cli'){V.selectAssistantCLI?.(p.record);V.close();V.open('flow');V.refreshAgent();return}
     if(m.kind==='skill')return authorize(p,'read.method',{})
     const mcp=m.kind==='mcp',tools=(m.tools||[]).filter(t=>m.capabilities.includes(t.name))
     const input=mcp?'<label class="pg-setup">工具<select name="tool">'+tools.map(t=>

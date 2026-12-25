@@ -180,6 +180,8 @@ export async function openSession(view) {
     state, workspace, queue, status, ...capabilities,
     get revision() { return revision },
     get projectId() { return journal.projectId },
+    // 新系统首次打开时，等已有保存完成再读取它的项目插件，不触发保存或重试。
+    get pendingSave() { return writing },
     get eventCursor() { return journal.cursor },
     refreshEvents: journal.refresh,
     readEvents: journal.readEvents,

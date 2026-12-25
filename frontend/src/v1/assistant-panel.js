@@ -1,4 +1,4 @@
-// 会话只保存展示内容。服务选择、待处理请求、建议凭据和执行授权都留在当前窗口。
+// 从本机插件目录读取项目默认 CLI。手动选择、待处理请求与授权只在当前窗口有效。
 import {confirmedReceipt, pendingReceipts, validHz} from './assistant-receipts.js'
 import {bracketPlan,bracketVolume,widthTarget} from './bracket.js'
 
@@ -77,11 +77,69 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   const matches = x => same(x) && sameOrigin(x.origin, selected()) && meshRecord(V,x.origin)===x.meshRecord
   const note = text => '<div class="ve-note" style="white-space:pre-wrap;overflow-wrap:anywhere">' + E(text) + '</div>'
   const local = () => visible() && !V.active()?.vtLook && !V.active()?.readOnly && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
-  let service, pending, plan, checking
+  let service, selection, pending, plan, checking
   const receipts = pendingReceipts(V)
   const online = () => same(service)
   const busy = () => same(pending)
   const save = () => { V.save(); render() }
+
+  const ready = p => p?.manifest?.kind === 'cli' && p.enabled === true &&
+    p.tested === true && p.id && p.digest
+  const selectedService = (x,p) => ({...x,id:p.id,digest:p.digest,name:p.manifest.name || p.id})
+  const status = () => same(selection) ? selection.status : ''
+
+  // 每次进入系统或打开新会话只查一次。读取目录不测试、不启用、也不发送问题。
+  async function restoreDefault() {
+    if (!available() || !V.session.projectId || same(selection)) return
+    const x = selection = {...context(),status:'loading'}
+    service = undefined
+    const current = () => selection === x && same(x) && available()
+    try {
+      // renderAgent 后 shell 才会将新系统放进保存队列。
+      await Promise.resolve()
+      if (!current()) return
+      const saved = await x.session.pendingSave
+      if (!current()) return
+      if (saved === false) throw Error('工程未保存')
+      const {plugins} = await request('list')
+      if (!current()) return
+      const defaults = plugins.filter(p=>p.default === true && p.enabled === true && p.manifest?.kind === 'cli')
+      const p = defaults[0]
+      if (defaults.length > 1) throw Error('项目默认 CLI 不唯一')
+      x.status = p && !ready(p) ? 'retest' : ''
+      if (ready(p)) {
+        dropDemo()
+        service = selectedService(x,p)
+      }
+    } catch {
+      if (current()) x.status = 'unavailable'
+    } finally {
+      if (selection === x && same(x)) {
+        if (x.status === 'loading') x.status = ''
+        if (local()) render()
+      }
+    }
+  }
+
+  function choose(p) {
+    reset()
+    selection = {...context(),status:''}
+    if (p) {
+      dropDemo()
+      service = selectedService(selection,p)
+    }
+  }
+
+  V.selectAssistantCLI = p => {
+    if (!available() || !ready(p)) return
+    choose(p)
+    if (local()) render()
+  }
+  V.invalidateAssistantCLI = id => {
+    if (online() && service.id !== id) return
+    reset()
+    if (local()) render()
+  }
 
   function services() {
     const x = context()
@@ -90,7 +148,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       B('plugins:CLI', '插件与集成', 'puzzle', 've-q') +
       '<button class="ve-q" id="cliOffline">使用离线规则演示</button>', async body => {
       body.querySelector('#cliOffline').onclick = () => {
-        reset()
+        choose()
         closeDialog()
         render()
       }
@@ -103,10 +161,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
           (p.default ? ' · 默认' : '') + '</button>').join('') || note('当前工程没有就绪的 CLI。请在插件中心测试并启用，服务重启后需重新测试。')
         list.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
           if (!same(x) || !body.isConnected) return
-          const {id, digest, manifest} = choices[i]
-          reset()
-          dropDemo()
-          service = {...x, id, digest, name: manifest.name || id}
+          choose(choices[i])
           closeDialog()
           render()
         })
@@ -297,6 +352,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   function reset() {
     if (busy()) void cancel()
+    selection = undefined
     service = undefined
     void deauthorize()
   }
@@ -508,6 +564,6 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     },
     cliRecall: () => memory(true), cliLegacy: offlineMemory
   })
-  return {available, online, controls, preview, deauthorize, reset,
+  return {available, online, controls, preview, deauthorize, reset, restoreDefault, status,
     memory: () => memory(), name: () => service?.name, authorized: () => !!plan?.grant}
 }

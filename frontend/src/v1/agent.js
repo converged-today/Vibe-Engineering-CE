@@ -16,21 +16,31 @@ if(['evidence','staticResult'].includes(V.active()?.k)){pane.innerHTML='<div cla
 if(V.active()?.vtLook){pane.innerHTML='<div class="ve-note">历史只读 · 返回工作区后可继续使用工程助手</div>';return}
 const pos=V.selectedPosition?.(s)
 if(pos){pane.innerHTML='<div class="ve-note">'+E(pos.name)+' · '+E(pos.rev)+'<br>装配引用只读 · 选择设计节点后可继续使用工程助手</div>';return}
+void panel.restoreDefault()
+const status=panel.status(),input=$('vask')
+const focus=input&&input===document.activeElement?[input.selectionStart,input.selectionEnd]:null
 let auth=granted===V.sys(),cli=panel.online()
 const mode=cli?'<span class="ve-tag">'+I(panel.authorized()?'shield-check':'lock-keyhole')+(panel.authorized()?'本次授权':'只读')+'</span>':B('allow',auth?'已授权 · 当前会话':'只读',auth?'shield-check':'lock-keyhole','ve-tag')
-const service=B(panel.available()||cli?'cliServices':'plugins:CLI',cli?'CLI · '+E(panel.name()):'CLI · 演示','terminal',cli?'ve-sub ve-ellipsis':'ve-sub',panel.available()&&!cli?'title="点击 CLI 选择服务"':'')
-const hint=cli?'只读咨询 · 发送前确认外发范围':'离线规则演示 · 未接入模型或命令行'
+const label={loading:'读取中',retest:'待测试',unavailable:'未连接'}[status]||'演示'
+const service=B(panel.available()||cli?'cliServices':'plugins:CLI','CLI · '+(cli?E(panel.name()):label),'terminal',cli?'ve-sub ve-ellipsis':'ve-sub',panel.available()&&!cli?'title="点击 CLI 选择服务"':'')
+const hint=cli?'只读咨询 · 发送前确认外发范围':({
+  loading:'正在读取项目默认 CLI…',
+  retest:'默认 CLI 需要重新测试。请在插件中点「测试连接」。',
+  unavailable:'无法读取默认 CLI。请点击 CLI 重新选择服务。'
+}[status]||'离线规则演示 · 未接入模型或命令行')
 pane.innerHTML=`<div class="ve-row"><h3 class="ve-row">${I('sparkles',18)} 工程助手</h3><div class="ve-fill"></div>${B('memory','','notebook-pen','','title="工程记忆"')}${B('chats','','history','','title="会话记录"')}${B('newchat','','plus','','title="新会话"')}</div>
 <div class="ve-row"><span class="ve-tag ve-ellipsis">${I(V.typeIcon[n?.type])}${E(n?.name||'未选择对象')}</span><span class="ve-sub">${E(n?.rev)}</span></div>
 <div class="ve-thread">${s.messages.length?'':`<div style="padding:22px 4px 12px"><strong>从当前工程开始</strong><p class="ve-sub">${cli?'先选择工程对象。发送前可核对服务、问题和外发范围。':V.isExample()?'我可以帮你检查输入、准备方案或核对指标。以下示例在本机演示。':'可以查看当前系统的资料、插件和作业。'}</p></div>${prompts().map((x,i)=>B('ask:'+i,x,'arrow-up-right','ve-q')).join('')}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.origin&&!m.user?B('cliReference:'+i,'回看引用与证据','history','ve-q'):''}${!V.isExample()&&bracketPlan(m)?B('cliBracket:'+i,'核对尺寸并建模','box','ve-q'):''}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}${panel.controls()}</div>
 <div class="ve-row">${mode}<div class="ve-fill"></div>${service}</div>
 <div class="ve-prompt"><textarea id="vask" aria-label="提问" placeholder="描述目标，按 Enter 发送…" maxlength="1600" rows="3">${E(s.chatDraft||'')}</textarea><div class="ve-row">${B('find','引用对象','at-sign','ve-sub')}<div class="ve-fill"></div>${B('send','发送','arrow-up','primary')}</div></div><div class="ve-sub">${hint}</div>`
 $('vask').oninput=e=>s.chatDraft=e.target.value
+if(focus){$('vask').focus({preventScroll:true});$('vask').setSelectionRange(...focus)}
 $('vask').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
 pane.querySelector('.ve-thread').scrollTop=1e6
 }
 function send(i){
 if(V.selectedPosition?.(S()))return
+if(panel.status())return panel.status()==='loading'?T('正在读取项目默认 CLI，请稍后发送。'):V.actions.cliServices()
 let s=S(),q=i===undefined?$('vask').value.trim():prompts()[+i]
 if(!q)return
 if(panel.online())return panel.preview(q)

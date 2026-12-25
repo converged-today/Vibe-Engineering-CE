@@ -41,7 +41,7 @@ function setup(handlers = {}) {
     close() { if (dialog) dialog.isConnected = false },
     active:() => ({k:'flow'}), esc:x => String(x ?? '').replaceAll('<','&lt;'),
     button:(key,label) => '[' + key + ']' + label, toast:m => notices.push(m), save:() => saves.push(JSON.stringify(state)),
-    session:{hasAssistantReceipts:true,flush:async () => { calls.push(['flush']); return true }},
+    session:{projectId:'project',hasAssistantReceipts:true,flush:async () => { calls.push(['flush']); return true }},
     selectTarget:id => state.selected = id,
     assist:{
       available:() => true, scope:() => state.scope,
@@ -50,7 +50,7 @@ function setup(handlers = {}) {
         if (handlers[op]) return handlers[op](body)
         if (op === 'list') return {plugins:[
           {enabled:false, manifest:{kind:'cli'}}, {enabled:true, manifest:{kind:'skill'}},
-          {id:'service', digest:'digest', enabled:true, default:true, manifest:{kind:'cli', name:'本机 CLI'}}
+          {id:'service', digest:'digest', enabled:true, tested:true, default:true, manifest:{kind:'cli', name:'本机 CLI'}}
         ]}
         if (op === 'ask') return answer
         if (op === 'grant') return {grant:'private-grant'}
@@ -82,6 +82,83 @@ function setup(handlers = {}) {
     switchSystem() { state = {...s, scope:'B', messages:[]} },
     get dialog() { return dialog }, get reloads() { return reloads }}
 }
+
+const defaultCLI={id:'ce.codex.bracket',digest:'a'.repeat(64),tested:true,enabled:true,default:true,
+  manifest:{kind:'cli',name:'Codex · 支架设计'}}
+
+test('项目默认 CLI 重开后自动选中，读取服务不会试连或提问，仍须单次确认外发',async()=>{
+  const h=setup({list:()=>({plugins:[defaultCLI]})})
+  await h.panel.restoreDefault()
+  await h.panel.restoreDefault()
+  assert.ok(h.panel.online())
+  assert.equal(h.panel.name(),defaultCLI.manifest.name)
+  h.panel.preview('核对两条筋的宽度')
+  assert.match(h.dialog.html,/确认发送/)
+  assert.deepEqual(h.calls.map(c=>c[0]),['list'])
+  assert.equal(h.saves.length,0)
+  assert.equal(h.s.messages.length,0)
+  h.panel.reset()
+  await h.panel.restoreDefault()
+  assert.equal(h.panel.name(),defaultCLI.manifest.name)
+  assert.equal(h.calls.length,2)
+})
+
+test('未连接、未测试、非默认、非 CLI 和冲突默认项不会被自动调用',async()=>{
+  for(const [plugins,status] of [
+    [[{...defaultCLI,enabled:false}],''],
+    [[{...defaultCLI,tested:false}],'retest'],
+    [[{...defaultCLI,tested:undefined}],'retest'],
+    [[{...defaultCLI,default:false}],''],
+    [[{...defaultCLI,manifest:{kind:'mcp'}}],''],
+    [[defaultCLI,{...defaultCLI,id:'other'}],'unavailable']
+  ]){
+    const h=setup({list:()=>({plugins})})
+    await h.panel.restoreDefault()
+    assert.ok(!h.panel.online())
+    assert.equal(h.panel.status(),status)
+    assert.deepEqual(h.calls.map(c=>c[0]),['list'])
+  }
+})
+
+test('等新系统保存完成再查默认项，切换系统后丢弃旧结果',async()=>{
+  const saving=Promise.withResolvers(),first=Promise.withResolvers()
+  let n=0
+  const h=setup({list:()=>++n===1?first.promise:{plugins:[]}})
+  h.V.session.pendingSave=saving.promise
+  const restore=h.panel.restoreDefault()
+  await tick()
+  assert.equal(h.calls.length,0)
+  saving.resolve(true)
+  await tick()
+  assert.equal(h.calls.length,1)
+  h.switchSystem()
+  await h.panel.restoreDefault()
+  first.resolve({plugins:[defaultCLI]})
+  await restore
+  assert.ok(!h.panel.online())
+  assert.equal(h.panel.status(),'')
+  assert.equal(h.calls.length,2)
+})
+
+test('手动离线覆盖迟到的默认项，插件中心可直接切换及断开',async()=>{
+  const pending=Promise.withResolvers()
+  let n=0
+  const h=setup({list:()=>++n===1?pending.promise:{plugins:[]}})
+  const restoring=h.panel.restoreDefault()
+  await tick()
+  h.a.cliServices()
+  await h.dialog.done
+  h.click('#cliOffline')
+  pending.resolve({plugins:[defaultCLI]})
+  await restoring
+  await h.panel.restoreDefault()
+  assert.ok(!h.panel.online())
+  assert.equal(n,2)
+  h.V.selectAssistantCLI(defaultCLI)
+  assert.equal(h.panel.name(),defaultCLI.manifest.name)
+  h.V.invalidateAssistantCLI(defaultCLI.id)
+  assert.ok(!h.panel.online())
+})
 
 test('AC-063 外发确认只提交白名单，切焦点后引用原对象，历史不保留授权', async () => {
   const d = Promise.withResolvers()
@@ -289,7 +366,7 @@ test('AC-064 连续应用在等待结束后仅写入一次', async t => {
   assert.equal(h.reloads,1)
 })
 
-test('AC-063 原面板离线咨询和新会话保留，真实 CLI 需另选并确认', async () => {
+test('AC-063 离线咨询保留，新会话恢复默认 CLI 但不继承授权', async () => {
   const h = setup()
   const pane = element(), textarea = element()
   globalThis.document = {getElementById:id => ({veagent:pane, vask:textarea})[id]}
@@ -315,6 +392,9 @@ test('AC-063 原面板离线咨询和新会话保留，真实 CLI 需另选并�
   await h.click('#cliConfirm')
   assert.match(pane.innerHTML,/cliGrant/)
   h.a.newchat()
+  await tick()
+  assert.match(pane.innerHTML,/本机 CLI/)
+  assert.equal(h.calls.filter(([op])=>op==='ask').length,1)
   assert.doesNotMatch(pane.innerHTML,/cliGrant/)
   assert.doesNotMatch(JSON.stringify(h.s.convos),/private-token/)
   delete globalThis.document
