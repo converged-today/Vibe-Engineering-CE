@@ -21,7 +21,7 @@ async function panel(){
     actions:{},button:(k,label)=>k+' '+label,esc:String,active:()=>({k:'flow'}),save(){},toast:t=>toast.push(t),
     assist:{available:()=>true,scope:()=>'scope',async request(op,body){
       calls.push({op,body})
-      if(op==='list')return {plugins:[{enabled:true,manifest:{kind:'cli'},id:'cli',digest:'digest'}]}
+      if(op==='list')return {plugins:[{tested:true,enabled:true,manifest:{kind:'cli'},id:'cli',digest:'digest'}]}
       if(op==='ask')return result
       if(op==='grant')return {grant:'one'}
       if(op==='revoke')return {}

@@ -1060,6 +1060,11 @@ V.plugins=(el,requested)=>{
  const conf=p=>l.extConfig[p.key]||={path:p.env,allowed:!!s.enabled[p.key],healthy:p.id!=='mcp'||!!s.enabled.MCP};
  function pgStatus(key){
   const p=pgFind(key);if(p.plan)return ['规划中','plan'];
+  if(live&&V.toolStatus&&['solid','ccx','gmsh'].includes(key)){
+    const t=V.toolStatus(key)
+    return [t.label,t.ready?'on':t.invalid?'fix':'off']
+  }
+  if(live&&key==='fatigue'&&V.session.hasValidationRuns)return ['内置计算','on']
   if(live)return p.readiness||['内置示例','off'];
   const c=conf(p);
   return s.enabled[p.key]?['已连接','on']:c.healthy===false?['待修复','fix']:['未连接','off']
@@ -1193,7 +1198,15 @@ function pgDetail(id,selection='',tested=false){
  }
  if(live){
   if(p.record)return center.detail(p)
-  const action=p.id==='cli'?B('pgAgent','打开 Agent','pri'):B('pgInstall','添加插件','pri')
+  if(V.toolStatus&&['solid','ccx','gmsh'].includes(p.id)){
+    const t=V.toolStatus(p.id)
+    return pgDialog('插件详情',pgIntro(p)+'<h3>本机连接</h3>'+pgInfo(t.task,t.label)+pgInfo('允许操作',p.access)+
+      pgHint(e(t.detail),t.ready?'ok':t.invalid?'err':''),
+      B('close','返回目录')+B('pgSetup','本机配置','pri'))
+  }
+  if(p.id==='cli')return pgDialog('Codex CLI',pgIntro(p)+pgHint('此卡片仅展示内置示例。可另行检测本机 Codex，为当前项目启用联网只读咨询。每次发送前须单独确认外发范围。'),
+    B('close','返回目录')+B('pgAgent','打开 Agent')+B('pgCodex','连接 Codex','pri'))
+  const action=B('pgInstall','添加插件','pri')
   return pgDialog('插件详情',pgIntro(p)+'<h3>接入范围</h3>'+pgInfo('交付阶段',p.stage)+pgInfo('允许操作',p.access)+
    '<p>'+e(p.range)+'</p>'+pgHint('此卡片展示内置样例的适用范围。实际就绪性以本机配置、已安装插件和工作页检查为准。'),
    B('close','返回目录')+action)
@@ -1252,6 +1265,8 @@ function pgDetail(id,selection='',tested=false){
   }
   if(k==='pgLog')return live?center?.activity():pgDialog('最近活动',pgHint('显示本项目最近 40 条模拟操作，按时间倒序排列。')+pgLogs(),B('close','返回目录'));
   if(k==='pgAgent'){V.close();V.open('flow');return V.refreshAgent()}
+  if(k==='pgSetup'&&live)return V.actions.setup()
+  if(k==='pgCodex'&&live)return V.actions.connectCodex()
   if(!p)return;
   if(k==='pgDetail')return pgDetail(key);
   if(p.plan||live)return;

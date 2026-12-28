@@ -1,5 +1,7 @@
 // V1 渲染器按依赖顺序注册到同一工作台。应用由本机 API 恢复，不加载离线原型 HTML。
 import './base.css'
+import './setup.css'
+import {installSetup} from './setup.js'
 import './directory.css'
 import './flow.css'
 import './cae.css'
@@ -60,6 +62,7 @@ try {
   view.evidence = el => mountEvidence(el, view.tickets)
   view.start(view.session.state)
   await view.session.flush()
+  installSetup(view)
   scheduleReviews(view)
 } catch (error) {
   const shell = document.getElementById('shell')

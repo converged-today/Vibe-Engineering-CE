@@ -8,7 +8,7 @@ let loader,store
 function loadEditor(){
  if(window.mountSolidCraft)return Promise.resolve()
  return loader??=new Promise((ok,no)=>{
-  if(!V.session.hasKit){loader=null;no(Error('未挂载 SolidCraft，请用 --personal-kit 指定本机 V1 目录。'));return}
+  if(!V.session.hasKit){loader=null;no(Error('未挂载 SolidCraft，请打开本机配置，按提示接入编辑器。'));return}
   const js=document.createElement('script')
   js.src='SolidCraft/embed.js';js.onload=ok;js.onerror=()=>{loader=null;no(Error('未找到编辑器资源。请完整解压并保留与原型同级的 SolidCraft 目录。'))}
   document.head.append(js)
@@ -146,7 +146,7 @@ function loadingError(f,e){
  if(f.disposed)return
  f.error=String(e.message||e);f.initialized=false
  if(f.el){
-  f.el.querySelector('.vr-load').innerHTML=`<b>SolidCraft 暂未打开</b><p>${E(f.error)}</p><button class="btn" data-again>重新加载</button>`
+  f.el.querySelector('.vr-load').innerHTML=`<b>SolidCraft 暂未打开</b><p>${E(f.error)}</p>${B('setup','本机配置','settings-2','btn')} <button class="btn" data-again>重新加载</button>`
   f.el.querySelector('[data-again]').onclick=()=>{release(f);V.render()}
   tell(f,'加载失败',true)
  }
@@ -259,8 +259,8 @@ V.cad=(el,id)=>{
  el._dispose=()=>{if(f.el===el)park(f)}
  el.querySelectorAll('[data-mm]').forEach(b=>b.onclick=()=>quick(f,+b.dataset.mm).catch(e=>{tell(f,e.message,true);V.toast(e.message)}))
  const tip=plan?'修改正式设计时自动进入独立 T 方案。Ctrl+S 保存工作草稿。「保存设计」在当前 T 内记录几何，另行确认才能生成下一正式版本。':'Ctrl+S 保存工作草稿。通过「保存版本」创建新的装配设计记录。'
- el.querySelector('[data-sc-more]').onclick=()=>V.modal('SolidCraft · 设计文档',`<div class="ve-note">${tip}CAE、质量及复算采用示例数据。</div><button class="ve-q" data-doc>${V.ico('download')}下载当前 SolidCraft 文档</button><button class="ve-q" data-demo>${V.ico('box')}几何准备与联动示例</button>${B('import','记录 STEP 来源','file-input','ve-q')}`,body=>{
-  body.querySelector('[data-demo]').onclick=async()=>{try{await V.flushCAD(id);if(owns(f)){n.scDemo=true;V.close();V.render()}}catch(e){V.toast(e.message)}}
+ el.querySelector('[data-sc-more]').onclick=()=>V.modal('SolidCraft · 设计文档',`<div class="ve-note">${tip}${V.isExample()?'CAE、质量及复算采用示例数据。':'保存设计不会启动网格划分或求解。'}</div><button class="ve-q" data-doc>${V.ico('download')}下载当前 SolidCraft 文档</button>${V.isExample()?'<button class="ve-q" data-demo>'+V.ico('box')+'几何准备与联动示例</button>':''}${B('import','记录 STEP 来源','file-input','ve-q')}`,body=>{
+  if(V.isExample())body.querySelector('[data-demo]').onclick=async()=>{try{await V.flushCAD(id);if(owns(f)){n.scDemo=true;V.close();V.render()}}catch(e){V.toast(e.message)}}
   body.querySelector('[data-doc]').onclick=async()=>{
    try{await f.ready;if(!f.initialized)throw Error('编辑器未打开');const doc=await f.api.request('document.export');V.download(doc.text,n.name+'-草稿.json')}catch(e){V.toast(e.message)}
   }

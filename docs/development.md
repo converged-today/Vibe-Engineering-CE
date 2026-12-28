@@ -8,6 +8,7 @@
 
 | 要改什么 | 入口 | 产品章节 |
 | --- | --- | --- |
+| 桌面入口与工具检查 | [启动器](../scripts/desktop_launch.py)、[Mac 窗口](../scripts/MacWorkbench.swift)、[首启引导](../frontend/src/v1/setup.js) | 02、07、09、11 |
 | 项目、系统与内置样例 | [shell.js](../frontend/src/v1/shell.js)、[catalog.js](../frontend/src/v1/catalog.js)、[parts.js](../frontend/src/v1/parts.js) | 01、02、11 |
 | 图树表、工作页、方案与历史 | [flow.js](../frontend/src/v1/flow.js)、[directory.js](../frontend/src/v1/directory.js)、[work.js](../frontend/src/v1/work.js)、[trials.js](../frontend/src/v1/trials.js) | 02、03、08、11 |
 | 模型、分析和作业 | [native.js](../frontend/src/v1/native.js)、[cae.js](../frontend/src/v1/cae.js)、[step.js](../frontend/src/v1/step.js)、[tickets.js](../frontend/src/v1/tickets.js)、[后端求解](../backend/vibe_engineering/solver) | 03–05、12 |
@@ -130,7 +131,7 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 1. 启动时可用 `--agent-home` 指定独立目录。点「插件与集成 → 添加插件」，上传含 `manifest.json` 的目录或 ZIP，也可填写该目录下 `imports/` 内的相对路径。本地 Git 来源需完整的 40 位提交号。插件最多 64 个文件，每个 512 KiB，共 2 MiB。
 2. 核对摘要与权限差异后安装，分别测试和连接。服务重启后重新测试。断开撤销待执行授权，已经提交的求解作业独立运行。
 3. [离线示例](../examples/agent)中，`skill` 只显示方法，`support-coverage` 读取 `complete.json` 或 `missing-h04.json`。检查不会更改支承。MCP 仅支持 stdio 2025-06-18、单页只读查询、单个 `query` 参数，返回值和单位须匹配声明。
-4. CLI 与 MCP 程序须在服务启动前写入独立目录的 `commands.json`。示例见下，替换为本机绝对路径。只配置可信程序，禁止在参数中放密钥。宿主使用临时目录与精简环境，无法隔离第三方程序的系统和网络权限。
+4. 自定义 CLI 与 MCP 程序须在服务启动前写入独立目录的 `commands.json`。示例见下，替换为本机绝对路径。只配置可信程序，禁止在参数中放密钥。宿主使用临时目录与精简环境，无法隔离第三方程序的系统和网络权限。
 
 ```json
 {
@@ -149,18 +150,27 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 
 ### Codex 支架项目 · 第 03–07、09 章
 
-在空白自建系统中复验。启动参数需提供 SolidCraft、Gmsh、CalculiX 与独立插件目录。中文 PDF 需要 PyMuPDF。Windows 上已用 Codex CLI 0.179.0 验证，先在本机完成登录。把下列项合并到上述 `commands.json`，按本机实际位置替换路径。最后一项是当前用户已登录的 Codex 主目录，避免复制凭据或把该目录打包。
+按[快速开始](quickstart.md)打开空白自建系统，连接本机已登录的 Codex。服务端从启动环境识别 CLI，`codex-status` 只检测版本、登录和项目连接，`codex-connect` 在用户确认后复核指纹、测试并设为本项目默认。使用 SolidCraft 即可完成第 1–2 步，求解另需 Windows 端的 Gmsh 与 CalculiX。
+
+<details>
+<summary>兼容手动指定 Codex 程序的旧服务</summary>
+
+将下列项合并到独立助手目录的 `commands.json`，替换为本机的程序和登录目录。保留原有设置，避免复制凭据或把该目录打包。
 
 ```json
 {
   "ce.codex.bracket": [
     "D:/work/code/.venv/Scripts/python.exe", "-I", "-B", "-X", "utf8",
-    "D:/work/code/scripts/codex_bracket.py", "C:/path/to/codex.exe", "C:/Users/USER/.codex"
+    "D:/work/code/scripts/codex_bracket.py", "C:/path/to/codex.exe", "D:/path/to/.codex"
   ]
 }
 ```
 
-1. 安装 [Codex 清单](../examples/agent/codex/manifest.json)，测试连接并为项目启用，点「设为默认」。打开工程助手、刷新或新建会话时，工作台从本机读取当前项目的默认 CLI。重启服务后须重新测试。点「打开 Agent」可直接使用所选版本。[适配器](../scripts/codex_bracket.py)按次确认联网，只将本次问题和固定指令交给 CLI，不自动读取工程上下文。请先检查问题中的资料是否可外发。
+手动配置时安装 [Codex 清单](../examples/agent/codex/manifest.json)，测试连接并为项目启用，点「设为默认」。
+
+</details>
+
+1. 打开工程助手，确认 CLI 已连接。重启服务后须重新测试。[适配器](../backend/vibe_engineering/agent/codex_bracket.py)按次确认联网，只将本次问题和固定指令交给 CLI，不自动读取工程上下文。请先检查问题中的资料是否可外发。
 2. 试问“建立四孔双筋安装支架。底板长 200、宽 120、厚 10 mm，四角通孔直径 12 mm，孔中心距相邻边 18 mm。顶面两条对称 X 向加强筋，长 150、宽 8、高 20 mm，中心距 50 mm。”点「核对尺寸并建模 → 创建原生草稿」。[本地建模](../frontend/src/v1/bracket.js)检查单一封闭实体、七个特征、四个孔和解析体积。核对完再保存设计、使用此 STEP。
 3. 用 12 mm 二阶四面体剖分，加入 Flow。试算取 E = 70,000 MPa、ν = 0.33，固定四孔壁，两个筋顶面合计 Z 向 −1,000 N。按几何重新核对选面和总力，冻结输入，单独确认派发。
 4. 打开原场，查看位移、节点平均等效应力及反力。可导出 CSV、计算报告，关联本次运行到 Flow，或准备解读后确认咨询。关联按原 STEP、网格、拓扑、输入和结果标识核对。已有计算保持未采信。
@@ -176,6 +186,18 @@ node --test frontend/tests/bracket.mjs
 ```
 
 ## macOS 日常开发
+
+桌面入口默认读取仓库的 `kit/` 和同级 `../ve-tools/`。可传入 `--tools` 指定另一个工具目录，或逐项传入 `--personal-kit`、`--gmsh-env`、`--ccx`。首次解压只取编辑器和手册，重启会复核文件内容。手动升级发布附件时需同步核对启动器的归档和文件集摘要。测试自建项目时使用仓外临时目录。
+
+```sh
+./Vibe\ Engineering.command --check
+uv run --locked pytest -q tests/unit/test_mac_launcher.py tests/unit/test_desktop_tools.py tests/unit/test_codex_connection.py
+(cd frontend && V1_CHROME=1 npm test -- desktop-setup.spec.mjs assistant-codex.spec.mjs --workers=1)
+work=$(mktemp -d /private/tmp/ve-desktop.XXXXXXXX)
+./Vibe\ Engineering.command --workspace "$work/project" --agent-home "$work/agent" --port 8877
+```
+
+`--check` 仅检查环境，不打开工作区或派发任务。首启、关闭后唤回、退出保存和重复启动可按上面的隔离启动命令复验。关闭测试应用时从菜单栏 VE 退出。真实咨询和 CAD 回读按[支架流程](quickstart.md#6-用支架验证完整流程)单独核对。
 
 **菜单栏工作台**　按 [README](../README.md#本地启动) 构建后启动。Swift 宿主使用系统 WebKit。再次运行原命令按工作区、工具、服务和构建身份重连。先从菜单栏退出，再换版本或改启动参数。若窗口异常关闭后已换版，在原启动命令后加 `--quit-idle`，仅可退出同工作区、同端口、无窗口且无写入或作业的服务。失败提醒默认关闭，启用时由系统授权。服务诊断日志每 1 MiB 轮换，保留 3 份归档。
 

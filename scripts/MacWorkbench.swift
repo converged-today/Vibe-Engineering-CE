@@ -4,7 +4,43 @@ import UserNotifications
 import WebKit
 
 let args = CommandLine.arguments
-guard args.count == 4, (1...65535).contains(Int(args[1]) ?? 0) else { exit(2) }
+// Finder 只负责启动同目录的入口。子进程按锁检查依赖，完成握手后独立运行。
+// 仅接受正常的重新打开事件，外部 URL 和文档参数不能改变启动配置。
+if args.count == 1 || (args.count == 2 && args[1].hasPrefix("-psn_")) {
+  let root = Bundle.main.bundleURL.deletingLastPathComponent()
+  let script = root.appendingPathComponent("Vibe Engineering.command")
+  let runner = Process()
+  runner.executableURL = URL(fileURLWithPath: "/bin/zsh")
+  runner.currentDirectoryURL = root
+  runner.arguments = ["-f", script.path]
+  let output = Pipe()
+  runner.standardOutput = output
+  runner.standardError = output
+  var detail = "请保留应用旁的 Vibe Engineering.command 与完整的源码目录。"
+  do {
+    if FileManager.default.isReadableFile(atPath: script.path) {
+      try runner.run()
+      let text = output.fileHandleForReading.readDataToEndOfFile()
+      runner.waitUntilExit()
+      if runner.terminationStatus == 0 { exit(0) }
+      detail = String(String(decoding: text, as: UTF8.self).suffix(900))
+    }
+  } catch {}
+  MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    app.setActivationPolicy(.regular)
+    app.activate(ignoringOtherApps: true)
+    let panel = NSAlert()
+    panel.messageText = "未能启动 Vibe Engineering CE"
+    panel.informativeText = detail
+    panel.runModal()
+  }
+  exit(1)
+}
+guard args.count == 5, (1...65535).contains(Int(args[1]) ?? 0),
+  (Int32(args[4]) ?? 0) > 2
+else { exit(2) }
+let windowLock = Int32(args[4])!
 let port = Int(args[1])!
 let base = URL(string: "http://127.0.0.1:\(port)/")!
 let testing = args[3] == "test"
@@ -24,6 +60,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
   var busy = false, online = false, active = false, exiting = false, quitApproved = false,
     saving = false
   var checkingDraft = false
+  var checkingFocus = false
+  var focusEvents: DispatchSourceFileSystemObject!
   var disconnected = false
   var previousFailures: Int?
   let channel = DispatchQueue(label: "ve.desktop")
@@ -81,6 +119,19 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
     window.isReleasedWhenClosed = false
     window.minSize = NSMakeSize(820, 560)
     window.center()
+    focusEvents = DispatchSource.makeFileSystemObjectSource(
+      fileDescriptor: windowLock, eventMask: .write, queue: .main)
+    focusEvents.setEventHandler { [weak self] in
+      guard let self = self else { return }
+      self.show()
+      if testing && self.checkingFocus {
+        guard self.window.isVisible else { exit(10) }
+        self.checkingFocus = false
+        self.checkingDraft = true
+        self.saveAndQuit()
+      }
+    }
+    focusEvents.resume()
     request("status")
     Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.request("status") }
@@ -177,8 +228,18 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
   }
   @objc func show() {
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    if testing {
+      window.orderBack(nil)
+      return
+    }
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    show()
+    return false
   }
   @objc func showOrHide() { if window.isVisible { window.orderOut(nil) } else { show() } }
   @objc func jobs() {
@@ -253,6 +314,14 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
          !state.cadDirty&&!v.hasCaeEdits?.()&&!document.querySelector('dialog[open],.s-eh [data-s=apply].pending')
       if(!safe())return 'dirty'
       document.body.inert=true
+      // SolidCraft 的编辑可能还在 iframe 内，工程快照不会主动读取它们。
+      try {
+        for(const node of state.nodes){
+          if(!v.hasCAD(node.id))continue
+          if(await v.flushCAD(node.id)!==true)return 'cad'
+          if(!safe())return 'dirty'
+        }
+      } catch {return 'cad'}
       return await session.flush() && safe() ? 'saved':'dirty'
       """, arguments: ["workspace": args[2]], in: nil, in: .page
     ) { result in
@@ -280,7 +349,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
         exit(5)
       } else {
         self.show()
-        _ = self.prompt("请先关闭对话框、处理草稿并核对保存状态。", ["返回"])
+        let message =
+          state == "cad"
+          ? "原生 CAD 草稿未能保存，已取消退出。请检查工作区，必要时先下载原生文档。"
+          : "请先关闭对话框、处理草稿并核对保存状态。"
+        _ = self.prompt(message, ["返回"])
       }
     }
   }
@@ -305,10 +378,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate,
         self.window.orderBack(nil)
         self.window.orderOut(nil)
         guard !self.window.isVisible else { exit(9) }
-        self.window.orderBack(nil)
-        guard self.window.isVisible else { exit(10) }
-        self.checkingDraft = true
-        self.saveAndQuit()
+        self.checkingFocus = true
+        FileHandle.standardOutput.write(Data("focus\n".utf8))
       }
     }
   }

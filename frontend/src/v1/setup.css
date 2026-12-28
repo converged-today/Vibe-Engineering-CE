@@ -1,0 +1,21 @@
+.ve-setup p{margin:5px 0 10px;line-height:1.6}
+.ve-setup .ve-setup-start{display:flex;align-items:center;justify-content:space-between;gap:16px;background:var(--soft);padding:16px;border-radius:10px}
+#vedlg .ve-setup-start h2{font-size:17px;overflow-wrap:anywhere;margin:0}
+.ve-setup-start p{color:var(--sub);margin-bottom:0;overflow-wrap:anywhere}
+.ve-setup-start button{flex:none}
+.ve-setup .ve-setup-saved{color:var(--green)}
+.ve-setup h3{font-size:14px;margin:18px 0 4px}
+.ve-setup-tool{display:grid;grid-template-columns:auto minmax(0,1fr) auto 104px;align-items:center;gap:8px 12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.ve-setup-icon{display:grid;place-items:center;color:var(--blue);background:var(--pale);width:34px;height:34px;border-radius:9px}
+.ve-setup-detail{grid-column:2/-1;overflow-wrap:anywhere;line-height:1.65;padding:6px 8px;background:var(--soft);border-radius:6px}
+.ve-setup-detail input{width:100%;font-size:12px}
+.ve-setup-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.ve-setup summary{cursor:pointer;color:var(--sub)}
+.ve-setup .ve-act{flex-wrap:wrap}
+@media(max-width:540px){
+ .ve-setup .ve-setup-start{flex-wrap:wrap}
+ .ve-setup-tool{grid-template-columns:1fr auto auto;gap:6px}
+ .ve-setup-icon{display:none}
+ .ve-setup-detail{grid-column:1/-1}
+ .ve-setup-pair{display:block}
+}

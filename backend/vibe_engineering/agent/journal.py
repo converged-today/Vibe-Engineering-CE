@@ -107,11 +107,37 @@ class Journal:
                 db.execute("SELECT id,digest FROM defaults WHERE scope=?", (scope,))
             )
 
+    def connection_revision(self, scope: str) -> int:
+        # A prior confirmation must not survive a disconnect and reinstall,
+        # even when all current switches are back in their original positions.
+        with closing(sqlite3.connect(self.path)) as db:
+            row = db.execute(
+                """SELECT coalesce(max(rowid),0) FROM activity
+                WHERE scope=? AND status='成功'
+                AND action IN ('enable','disable','uninstall','default','codex-connect')""",
+                (scope,),
+            ).fetchone()
+            return int(row[0])
+
     def select(
-        self, scope: str, plugin: str, digest: str, kind: str | None = None
+        self,
+        scope: str,
+        plugin: str,
+        digest: str,
+        kind: str | None = None,
+        *,
+        preserve: bool = False,
     ) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
             if kind:
+                if preserve:
+                    db.execute("BEGIN IMMEDIATE")
+                    existing = db.execute(
+                        "SELECT id,digest FROM defaults WHERE scope=? AND kind=?",
+                        (scope, kind),
+                    ).fetchone()
+                    if existing and existing != (plugin, digest):
+                        raise ValueError("项目默认 CLI 已变化，请在插件中核对。")
                 db.execute(
                     "INSERT OR REPLACE INTO defaults VALUES(?,?,?,?)",
                     (scope, kind, plugin, digest),

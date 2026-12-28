@@ -72,6 +72,9 @@ class Launch:
     gmsh: Path | None = None
     deck: Path | None = None
     kit: Path | None = None
+    agent_home: Path | None = None
+    guided: bool = False
+    unavailable: tuple[str, ...] = ()
 
     @property
     def directory(self) -> Path:
@@ -325,6 +328,9 @@ async def run(launch: Launch) -> None:
             gmsh=launch.gmsh,
             deck=launch.deck,
             personal_kit=launch.kit,
+            agent_home=launch.agent_home,
+            desktop=launch.guided,
+            unavailable=launch.unavailable,
         )
         if app.state.scheduler is not None:
             app.state.scheduler.share_desktop_budget(desktop_budget(launch.directory))
@@ -372,6 +378,9 @@ def arguments() -> Launch:
     parser.add_argument("--gmsh-env", type=Path)
     parser.add_argument("--modal-deck", type=Path)
     parser.add_argument("--personal-kit", type=Path)
+    parser.add_argument("--agent-home", type=Path)
+    parser.add_argument("--guided", action="store_true")
+    parser.add_argument("--unavailable", action="append", choices=["kit", "gmsh", "ccx"])
     a = parser.parse_args()
     if not 0 < a.port < 65536 or not (a.web_dist / "index.html").is_file():
         parser.error("请先构建前端，并指定有效的本机端口。")
@@ -390,6 +399,9 @@ def arguments() -> Launch:
         a.gmsh_env and a.gmsh_env.resolve(),
         a.modal_deck and a.modal_deck.resolve(),
         a.personal_kit and a.personal_kit.resolve(),
+        a.agent_home and a.agent_home.resolve(),
+        a.guided,
+        tuple(a.unavailable or ()),
     )
 
 

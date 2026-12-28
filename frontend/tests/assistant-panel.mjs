@@ -449,3 +449,164 @@ test('AC-064 刷新仅保留原号和核对条件，跨工程不可见，无法�
   assert.deepEqual(reload.calls.map(([op])=>op),['receipt'])
   assert.equal(cache.size,0)
 })
+
+const codex = {...defaultCLI,builtin_codex:true,manifest:{...defaultCLI.manifest,id:defaultCLI.id,version:'1.0.0',
+  permissions:['read.selectedInputs'],capabilities:['ask'],network:true}}
+const available = {state:'available',id:codex.id,digest:codex.digest,fingerprint:'b'.repeat(64),message:'可连接'}
+function project(handlers={}) {
+  const h=setup({
+    list:()=>({plugins:[]}),
+    'codex-status':()=>available,
+    'codex-connect':()=>({plugins:[codex]}),
+    ...handlers
+  })
+  h.V.isExample=()=>false
+  h.V.db=()=>({index:'example',systems:[['example','p','工作系统']],catalog:[['p','试验项目']]})
+  return h
+}
+
+test('Codex 连接与外发分别确认，重入只提交一次检测指纹，不在项目保存登录态',async()=>{
+  const h=project()
+  h.a.connectCodex()
+  await h.dialog.done
+  assert.deepEqual(h.calls.map(([op])=>op),['list','codex-status'])
+  assert.deepEqual(h.calls[1][1],{})
+  for(const text of ['试验项目','工作系统','联网只读','默认 CLI','另行确认','codexConfirm'])
+    assert.ok(h.dialog.html.includes(text))
+  await Promise.all([h.click('#codexConfirm'),h.click('#codexConfirm')])
+  assert.deepEqual(h.calls.slice(2),[['codex-connect',{confirmed:true,fingerprint:available.fingerprint}]])
+  assert.ok(h.panel.online())
+  assert.equal(h.saves.length,0)
+  assert.equal(h.s.messages.length,0)
+  h.panel.preview('配置缺了什么？')
+  assert.match(h.dialog.html,/联网发送至 Codex/)
+  assert.match(h.dialog.html,/对象信息仅在本机核对/)
+  assert.equal(h.calls.length,3)
+  await h.click('#cliConfirm')
+  assert.deepEqual(h.calls.map(([op])=>op),['list','codex-status','codex-connect','flush','ask'])
+  assert.ok(!JSON.stringify(h.s).includes(available.fingerprint))
+})
+
+test('Codex 未安装、未登录、手动配置、未知状态或缺少指纹时均无连接授权',async()=>{
+  for(const state of ['missing','signed-out','configured','error','unexpected','available']) {
+    const h=project({'codex-status':()=>({...available,state,message:'<debug>',fingerprint:undefined})})
+    h.a.connectCodex()
+    await h.dialog.done
+    assert.match(h.dialog.html,/本机配置/)
+    assert.doesNotMatch(h.dialog.html,/codexConfirm|<debug>/)
+    assert.deepEqual(h.calls.map(([op])=>op),['list','codex-status'])
+    assert.ok(!h.panel.online())
+  }
+})
+
+test('Codex 复用已测默认，拒绝隐式替换其他默认和当前手动选择',async()=>{
+  for(const id of [codex.id,'other']) {
+    const h=project({list:()=>({plugins:[{...codex,id}]})})
+    h.a.connectCodex()
+    await h.dialog.done
+    assert.deepEqual(h.calls.map(([op])=>op),['list'])
+    assert.equal(!!h.panel.online(),id===codex.id)
+    if(id!==codex.id) assert.match(h.dialog.html,/其他默认/)
+  }
+  const h=project()
+  h.V.selectAssistantCLI({...codex,id:'manual',default:false})
+  h.V.selectAssistantCLI(codex,true)
+  h.a.connectCodex()
+  assert.equal(h.calls.length,0)
+  assert.match(h.notices.at(-1),/其他 CLI/)
+})
+
+test('关闭确认、切换系统、迟到的回执或插件版本错配均不改变服务',async()=>{
+  for(const mode of ['close','switch','late','digest','untested']) {
+    const p=Promise.withResolvers()
+    const h=project({'codex-connect':()=>p.promise})
+    h.a.connectCodex()
+    await h.dialog.done
+    if(mode==='close') h.V.close()
+    if(mode==='switch') h.switchSystem()
+    const sent=h.click('#codexConfirm')
+    if(mode==='late') h.switchSystem()
+    p.resolve({plugins:[{...codex,digest:mode==='digest'?'c'.repeat(64):codex.digest,tested:mode!=='untested'}]})
+    await sent
+    assert.ok(!h.panel.online())
+    assert.equal(h.calls.length,['close','switch'].includes(mode)?2:3)
+  }
+})
+
+test('自建项目无 CLI 不执行示例授权或回复，保留输入并可手动工作',async t=>{
+  const h=project(),pane=element(),textarea=element()
+  globalThis.document={getElementById:id=>({veagent:pane,vask:textarea})[id]}
+  t.after(()=>{delete globalThis.document})
+  window.VE=Object.assign(h.V,{ico:()=>'',sys:()=>'example',date:()=>'',typeIcon:{}})
+  await import('../src/v1/agent.js?custom')
+  h.V.agent()
+  await tick()
+  assert.match(pane.innerHTML,/CLI · 未连接/)
+  assert.match(pane.innerHTML,/连接 Codex/)
+  assert.doesNotMatch(pane.innerHTML,/离线规则演示|\[allow\]/)
+  h.a.allow()
+  assert.match(h.notices.at(-1),/内置示例/)
+  textarea.value='把气缸体加强筋改为 5 mm'
+  textarea.oninput({target:textarea})
+  h.a.send()
+  await h.dialog.done
+  assert.match(h.dialog.title,/选择助手服务/)
+  assert.doesNotMatch(h.dialog.html,/演示/)
+  h.click('#cliOffline')
+  assert.equal(h.s.chatDraft,textarea.value)
+  assert.equal(h.s.messages.length,0)
+  assert.ok(h.calls.every(([op])=>op==='list'))
+  h.a.help()
+  assert.match(h.dialog.html,/\[setup\]/)
+})
+
+test('重启后的内置 Codex 默认项从设置或助手入口只测试原版本，不重复安装或咨询',async t=>{
+  globalThis.document={querySelector:()=>null}
+  t.after(()=>{delete globalThis.document})
+  for(const setupPage of [true,false]){
+    let tested=false,opened=0
+    const h=project({
+      list:()=>({plugins:[{...codex,tested}]}),
+      probe:data=>{
+        assert.deepEqual(data,{id:codex.id,digest:codex.digest})
+        tested=true
+        return {logged_in:true,version:'1.0.0',capabilities:['ask']}
+      }
+    })
+    h.V.refreshAgent=()=>opened++
+    if(!setupPage){
+      await h.panel.restoreDefault()
+      assert.equal(h.panel.retestCodex(),codex.digest)
+      assert.deepEqual(h.calls.map(([op])=>op),['list'])
+      h.calls.length=0
+    }
+    h.a.connectCodex()
+    await h.dialog.done
+    assert.deepEqual(h.calls.map(([op])=>op),['list','probe','list'])
+    assert.equal(opened,1)
+    assert.ok(h.panel.online())
+    assert.equal(h.s.messages.length,0)
+    assert.equal(h.saves.length,0)
+  }
+})
+
+test('重新测试时切换版本、停用、测试失效或改成手动 CLI 均不自动启用',async()=>{
+  for(const mode of ['before','after','disabled','untested','manual','login','version']){
+    let p={...codex,tested:false}
+    const h=project({
+      list:()=>({plugins:[p]}),
+      probe:()=>{
+        p={...p,tested:mode!=='untested',enabled:mode!=='disabled',builtin_codex:mode!=='manual'}
+        if(mode==='after')p.digest='e'.repeat(64)
+        return {logged_in:mode!=='login',version:mode==='version'?'2.0.0':'1.0.0',capabilities:['ask']}
+      }
+    })
+    await h.panel.restoreDefault()
+    if(mode==='before')p.digest='d'.repeat(64)
+    h.a.connectCodex()
+    await h.dialog.done
+    assert.ok(!h.panel.online())
+    assert.ok(h.calls.every(([op])=>op==='list'||op==='probe'))
+    assert.equal(h.calls.filter(([op])=>op==='probe').length,mode==='before'?0:1)
+  }
+})

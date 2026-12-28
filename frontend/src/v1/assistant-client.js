@@ -34,7 +34,7 @@ export function assistantClient(view) {
         throw Error('无法核对原助手请求。')
       return result
     }
-    if ((!projectId || ['ask','apply','grant'].includes(op)) && !await session.flush()) {
+    if ((!projectId || ['ask','apply','grant','codex-connect'].includes(op)) && !await session.flush()) {
       throw Error('工程尚未保存，请先核对保存状态。')
     }
     // 仅初次保存可以取得新 UUID，已有工程的 UUID 不能随 flush 转移。
@@ -44,8 +44,9 @@ export function assistantClient(view) {
     }
     // 保存展示消息也可能等待另一份编辑。最后一次保存完成后再核对用户确认的外发范围。
     if (beforeSend && !beforeSend()) throw Error('网格、选区或提问来源已变化，未发送。')
+    const timeout = op==='apply' ? 15000 : ['codex-connect','codex-status'].includes(op) ? 35000 : 0
     const response = await fetch('/api/personal/agent/' + encodeURIComponent(op), {
-      ...(op === 'apply' ? {signal:AbortSignal.timeout(15000)} : {}),
+      ...(timeout ? {signal:AbortSignal.timeout(timeout)} : {}),
       method:'POST', headers:{'Content-Type':'application/json','X-VE-Workspace':workspace,
         'X-VE-Project-Id':project},
       body:JSON.stringify({...selected,revision:session.revision,data})

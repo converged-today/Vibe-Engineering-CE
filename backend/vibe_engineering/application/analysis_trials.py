@@ -221,7 +221,7 @@ class AnalysisTrials:
             if solver and not readonly:
                 system = state["states"][scope["system_id"]]
                 node = next(n for n in system["nodes"] if n["id"] == scope["analysis_id"])
-                case = next(
+                case: Data = next(
                     (c for c in node.get("cases") or [] if c["id"] == scope["case_id"]),
                     {},
                 )

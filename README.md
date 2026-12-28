@@ -2,11 +2,28 @@
 
 面向个人工程师的本地工程管理与 CAD / CAE 工作台，当前为 **V1 开发预览**。用项目组织系统，在 VibeFlow 里把零件、设计版本、仿真、需求和报告关联起来，追溯每次计算用的设计和条件。
 
-[快速开始 · Windows 从安装到 Codex 支架复算](docs/quickstart.md) · [开发指南](docs/development.md) · [当前进度与原型核对](docs/progress.md) · [后续计划](docs/roadmap.md)
+[快速开始 · 桌面工作台与 Codex 支架建模](docs/quickstart.md) · [开发指南](docs/development.md) · [当前进度与原型核对](docs/progress.md) · [后续计划](docs/roadmap.md)
 
 ## 本地启动
 
-准备 Python 3.12、uv、Node.js 24 或更高版本和 npm。在仓库根目录运行，macOS 与 Windows 使用相同命令。
+源码版需要 [uv](https://docs.astral.sh/uv/)、[Node.js 24+](https://nodejs.org/) 和 npm，Python 3.12 可由 uv 准备。首次启动会联网安装锁定的依赖并构建工作台，之后根据本地源码和依赖变化按需构建。
+
+| 系统 | 从仓库根目录启动 |
+| --- | --- |
+| macOS | 安装 Xcode 命令行工具，双击 `Vibe Engineering.command`。首次生成同目录的 `Vibe Engineering CE.app`，以后双击应用即可。关窗收起到菜单栏 **VE**，选择「退出」结束服务。 |
+| Windows | 双击 `VibeEngineering.cmd`，使用 Edge 独立应用窗口。工作期间保留服务窗口。 |
+
+首次点 **新建项目**，填写项目和系统名称，编号自动生成。保存后可直接工作，或在 **本机配置** 连接已登录的 Codex。缺少工具时，点「如何配置」查看步骤。以后可从底栏帮助重开配置。内置示例由你选择查看。
+
+- **原生建模**　将 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) `Vibe-Engineering-Personal-V1.zip` 放入仓库根目录的 `kit/`，退出工作台后重开。启动器校验后提取 SolidCraft 和手册。
+- **网格与求解**　当前的 Gmsh 和 CalculiX 适配器需要 Windows。按[快速开始第 3 步](docs/quickstart.md#3-接入-solidcraftgmsh-和-calculix)准备工具，预检查、冻结输入和确认计算分开进行。
+
+默认工作区是 `workspace/preview`。以前指定过其他目录的用户，请用原来的 `--workspace` 和 `--agent-home` 参数启动脚本。不要同时运行两个服务操作同一工作区。
+
+<details>
+<summary>按需使用浏览器</summary>
+
+在仓库根目录执行以下命令。
 
 ```sh
 uv sync --locked --no-dev
@@ -15,15 +32,9 @@ npm --prefix frontend run build
 uv run --locked --no-dev vibe-ce-api --workspace ./workspace/preview
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765/)。首次启动进入发动机示例。浏览项目、建节点、切换方案无需安装 CAD、求解器或外部助手。
+打开[本机工作台](http://127.0.0.1:8765/)，网页首次进入内置示例。可从底栏「帮助 → 本机配置」新建项目。
 
-已安装 Xcode 命令行工具的 Mac 还可在前端构建后用下方命令启动菜单栏工作台。同一工作区选一个启动方式即可。
-
-```sh
-uv run --locked --no-dev python -I -B scripts/start_macos.py --workspace ./workspace/preview
-```
-
-关闭窗口会收起到菜单栏。要结束本机服务，请在菜单栏选择「退出」，先处理未保存的编辑和运行中的作业。
+</details>
 
 ## 从自己的项目开始
 

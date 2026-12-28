@@ -15,7 +15,7 @@ from typing import Any
 from ..application.session import MissingReceipt, SessionCommand, SessionService
 from ..workspace.project import MissingCheckpoint, ProjectStore
 from ..workspace.project_files import entry
-from . import script_reviews
+from . import codex, script_reviews
 from .actions import apply_setting, propose, valid_frequency
 from .coverage import inspect_coverage
 from .journal import Journal, Memory
@@ -247,6 +247,9 @@ class Host:
         except ValueError:
             self.runtime = Runtime({})
             self.configured = False
+        self.codex = codex.Builtin(
+            self.registry, workspace, self.configured, codex.ID in (commands or {})
+        )
         self.journal = Journal(root)
         self.review_root = root
         self.sessions = SessionService(workspace)
@@ -267,7 +270,121 @@ class Host:
             ref = (item["id"], item["digest"])
             item["default"] = item["enabled"] and ref in defaults
             item["tested"] = (scope, *ref) in self.tested
+            if ref == (codex.ID, self.codex.digest) and self.codex.state == "available":
+                item["builtin_codex"] = True
         return {"plugins": plugins, "activity": self.journal.recent(scope)}
+
+    def _runtime(self, plugin: Plugin) -> Runtime:
+        if plugin[1:] == (codex.ID, self.codex.digest):
+            self.codex.verify()
+            return self.codex.runtime
+        return self.runtime
+
+    def _codex_view(self, ctx: Context) -> Data:
+        tool = self.codex
+        rows = self._list(ctx.scope)["plugins"]
+        versions = [row for row in rows if row["id"] == codex.ID]
+        current: Data = next((r for r in versions if r["digest"] == tool.digest), {})
+        state, message = tool.state, tool.message
+        if any(r["digest"] != tool.digest for r in versions):
+            state, message = (
+                "configured",
+                "已有其他 Codex 安装，请在插件中核对版本与配置。",
+            )
+        elif any(
+            r["default"] and r["manifest"]["kind"] == "cli" and r["id"] != codex.ID
+            for r in rows
+        ):
+            state, message = (
+                "configured",
+                "当前项目已有其他默认 CLI，请在插件中管理默认连接。",
+            )
+        flags = {k: bool(current.get(k)) for k in ("tested", "enabled", "default")}
+        result: Data = {
+            "id": codex.ID,
+            "digest": tool.digest,
+            **flags,
+            "state": state,
+            "message": message,
+        }
+        if state == "available":
+            result["fingerprint"] = fingerprint(
+                [
+                    tool.salt,
+                    ctx.key,
+                    tool.digest,
+                    bool(current),
+                    flags,
+                    self.journal.connection_revision(ctx.scope),
+                ]
+            )
+        return result
+
+    def _codex_status(self, ctx: Context) -> Data:
+        with self.lock:
+            status = self._codex_view(ctx)
+        if status["state"] != "available":
+            return status
+        try:
+            self.codex.verify()
+            result = self.codex.runtime.probe(self.codex.manifest)
+            self.codex.verify()
+            with self.lock:
+                if self._codex_view(ctx) != status:
+                    raise ValueError
+            if result["logged_in"]:
+                return status
+            status.update(
+                state="signed-out", message="请先在本机完成 Codex 登录，再重新检测。"
+            )
+        except (OSError, ValueError):
+            status.update(
+                state="error",
+                message="Codex 检测失败，请核对本机安装和登录状态后重试。",
+            )
+        status.pop("fingerprint", None)
+        return status
+
+    def _connect_codex(self, ctx: Context, data: Data) -> Data:
+        tool = self.codex
+        plugin = (ctx.scope, codex.ID, tool.digest)
+        ref = {"id": codex.ID, "digest": tool.digest}
+
+        def check() -> None:
+            status = self._codex_view(ctx)
+            if (
+                data.get("confirmed") is not True
+                or status["state"] != "available"
+                or data["fingerprint"] != status["fingerprint"]
+            ):
+                raise ValueError("Codex 连接、默认工具或工程已变化，请重新检测并确认。")
+
+        with self.lock:
+            check()
+            marker = object()
+            self.probing[plugin] = marker
+        try:
+            # Verify the fixed, packaged descriptor before publishing any installation.
+            self._probe(plugin, tool.manifest)
+            with self.lock:
+                latest = self.sessions.snapshot()
+                if (
+                    self.probing.get(plugin) is not marker
+                    or latest.project_id != ctx.project
+                    or latest.revision != ctx.revision
+                ):
+                    raise ValueError("工程、连接或测试已变化，本次确认已失效。")
+                check()
+                tool.verify()
+                self.registry.install(tool.source, tool.digest)
+                self.tested.add(plugin)
+                self._manage(ctx.scope, "enable", ref)
+                self._manage(ctx.scope, "default", ref, preserve_default=True)
+                return self._list(ctx.scope)
+        finally:
+            with self.lock:
+                if self.probing.get(plugin) is marker:
+                    del self.probing[plugin]
 
     def _invalidate(self, plugin: Plugin) -> None:
         self.tested.discard(plugin)
@@ -279,7 +396,7 @@ class Host:
         for request, ref in list(self.pending.items()):
             if ref == plugin:
                 del self.pending[request]
-                self.runtime.cancel(request)
+                self.runtime.cancel(request) or self.codex.runtime.cancel(request)
         self.journal.select(*plugin)
 
     def _method(self, plugin: Plugin, manifest: Data) -> str:
@@ -342,7 +459,7 @@ class Host:
                 raise ValueError("请核对 CLI 或 MCP 的只读权限。")
             if not self.configured:
                 raise ValueError("本机 commands.json 无效，请核对配置并重启服务。")
-            result = self.runtime.probe(manifest)
+            result = self._runtime(plugin).probe(manifest)
             if not result.get("logged_in"):
                 raise ValueError("请先在本机完成工具登录。")
             return result
@@ -352,7 +469,9 @@ class Host:
             "logged_in": True,
         }
 
-    def _manage(self, scope: str, op: str, data: Data) -> Data:
+    def _manage(
+        self, scope: str, op: str, data: Data, *, preserve_default: bool = False
+    ) -> Data:
         plugin = (scope, data["id"], data["digest"])
         _, name, digest = plugin
         if op == "probe":
@@ -408,7 +527,9 @@ class Host:
                 self._invalidate(plugin)
                 return result
             if op == "default":
-                self.journal.select(*plugin, manifest["kind"])
+                self.journal.select(
+                    *plugin, manifest["kind"], preserve=preserve_default
+                )
                 return {"id": name, "digest": digest}
         raise ValueError("不支持此操作。")
 
@@ -474,7 +595,7 @@ class Host:
             "case_id": case_id,
             "context": summary,
         }
-        answer = self.runtime.ask(manifest, payload, request)
+        answer = self._runtime(plugin).ask(manifest, payload, request)
         reference = {
             **summary,
             "node_id": node_id,
@@ -658,6 +779,8 @@ class Host:
         if op == "list":
             with self.lock:
                 return self._list(scope)
+        if op == "codex-status":
+            return self._codex_status(ctx)
         if op == "preview":
             return self.registry.preview(data["source"])
         if op == "memories":
@@ -666,7 +789,10 @@ class Host:
         name = data.get("id", "")
         detail = data.get("request_id", "")
         try:
-            if op == "recall":
+            if op == "codex-connect":
+                name = codex.ID
+                result = self._connect_codex(ctx, data)
+            elif op == "recall":
                 result = {"items": self.journal.memories(scope, True)}
             elif op == "remember":
                 result = self.journal.remember(scope, Memory.model_validate(data))
@@ -689,7 +815,10 @@ class Host:
                     key = fingerprint([ctx.key, data["request_id"]])
                     if not self.pending.pop(key, None):
                         raise ValueError("没有可取消的调用。")
-                    result = {"cancelled": self.runtime.cancel(key)}
+                    result = {
+                        "cancelled": self.runtime.cancel(key)
+                        or self.codex.runtime.cancel(key)
+                    }
             else:
                 result = self._manage(scope, op, data)
         except Exception:

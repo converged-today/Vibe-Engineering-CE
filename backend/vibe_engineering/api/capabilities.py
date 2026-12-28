@@ -1,5 +1,6 @@
 """工作台能力来自已通过启动检查的路由配置，不包含文件路径或执行授权。"""
 
+import sys
 from typing import Literal
 
 from pydantic import BaseModel
@@ -15,6 +16,9 @@ class Capabilities(BaseModel):
     features: dict[str, Feature]
     replay_sources: list[str]
     deck: str | None
+    desktop: bool = False
+    platform: str = sys.platform
+    unavailable: list[Literal["kit", "gmsh", "ccx"]] = []
 
     def legacy_headers(self) -> dict[str, str]:
         headers = {"X-VE-Capabilities": str(self.schema_version)}

@@ -153,6 +153,7 @@ function promptStep(view,independent,node,returning) {
       <button type="button" class="btn" data-native-cover>${view.ico('box')}打开原生端盖</button>`:''}
       <button type="button" class="btn" data-external-import>${view.ico('upload')}导入外部网格</button>
     </div>`:''}
+    ${!session.hasMesh&&!previous?'<div class="ve-note">本机未接入 Gmsh。仅记录来源会保存文件名，不会读取几何或生成网格。 '+view.button('setup','本机配置','settings-2','btn')+'</div>':''}
     <form class="vm-settings">
       <fieldset>
         ${previous?`<b>${E(node.name)}</b>`:field('STEP 文件','<input id="stepfile" type="file" accept=".step,.stp" required>')}
@@ -222,7 +223,7 @@ function promptStep(view,independent,node,returning) {
         if (item && (!valid || go?.disabled)) err.textContent='请选择 8 MiB 以内的非空 STEP 或 STP 文件。'
       }
     }
-    if (!go) return
+    if (!go) {form.onsubmit=e=>e.preventDefault();return}
     if (file && returning?.picked) {
       const transfer=new DataTransfer()
       transfer.items.add(returning.picked)

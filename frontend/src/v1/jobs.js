@@ -33,7 +33,7 @@ function queue(list,path=false,trial=null){
  try{graph=planDemo(V,s,ids,path)}catch(error){return T(error.message)}
  if(!graph.ordered.length)return T('请运行分析、工具或下游资料节点')
  if(!demoSystem(V,s)||graph.ordered.some(n=>!demoNode(s,n))){
-  const message='实算请使用本机计算服务，未进入演示队列'
+  const message=V.session?.hasModels?'请在分析工作页核对输入、冻结并确认运行。':'尚未配置求解器。请在本机配置中查看接入步骤。'
   // 自建系统保留不可执行的提示行，禁止冻结、模拟或传递外部输入。
   if(!s.systemKey&&!s.recoveredFrom)for(const n of graph.ordered.filter(n=>ids.includes(n.id)&&demoNode(s,n))){
    s.jobs.unshift({id:U('J'),node:n.id,name:n.name,status:'blocked',stage:message,progress:0,output:'',input:{},demo:false})
@@ -247,6 +247,15 @@ if(footer){
    (run+wait?' · 演示 '+run+' 运行 · '+wait+' 排队':''):`${run} 运行 · ${wait} 排队`)+
  (host?.active?' · 请保持本机服务运行':'')+(count('unknown')?' · '+count('unknown')+' 待核实':'')+
  (s.paused?(real?' · 演示暂停派发':' · 暂停派发'):'')+(V.scheduler?(!dispatch?' · 调度待核实':dispatch.paused?' · 实算暂停派发':''):'')+(failures?' · '+failures+' 异常':'')+(real?.unavailable?' · 实机状态待核实':'')+(dispatch?.startup_hold?' · 旧票据待核实':'')
+}
+if(!demoSystem(V,s)){
+ if(footer&&!real)footer.textContent='未配置求解器'
+ if(!V.jobsShown){layer.innerHTML='';return}
+ const hint=real?'完成预检查并冻结输入后，在分析工作页确认运行。':'尚未接入本机求解器。可继续准备设计、资料和分析条件。'
+ const status=real?('实算 '+(count('running')+count('starting'))+' 运行 · '+count('queued')+' 排队'):''
+ layer.innerHTML=`<div class="ve-job ve-job-head"><b>本机作业</b><span class="ve-sub">${status}</span><span class="ve-fill"></span>${real?.launch()||''}${V.scheduler?B('dispatchPrefs','实算调度','settings-2'):''}${B('setup','本机配置','settings-2')}${B('jobs','','x')}</div>`+
+  (real?.rows()||'')+(real?.hasRows?'':`<div class="ve-note">${hint}</div>`)
+ return
 }
 if(!V.jobsShown){layer.innerHTML='';return}
 let cfg=s.jobsConfig

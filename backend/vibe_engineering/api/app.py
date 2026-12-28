@@ -67,6 +67,8 @@ def create_app(
     solver: Path | None = None,
     deck: Path | None = None,
     gmsh: Path | None = None,
+    desktop: bool = False,
+    unavailable: tuple[str, ...] = (),
 ) -> FastAPI:
     scheduler = LocalScheduler() if solver is not None else None
 
@@ -183,6 +185,13 @@ def create_app(
         replay_sources=replay_sources,
         deck=deck_sha or None,
     )
+    catalog.desktop = desktop
+    if "kit" in unavailable and not personal_kit:
+        catalog.unavailable.append("kit")
+    if "gmsh" in unavailable and not gmsh:
+        catalog.unavailable.append("gmsh")
+    if "ccx" in unavailable and not solver:
+        catalog.unavailable.append("ccx")
     session_headers = catalog.legacy_headers()
 
     @app.get("/api/personal/capabilities")

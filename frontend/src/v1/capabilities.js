@@ -27,6 +27,9 @@ export async function readCapabilities(headers, workspace) {
     }
   }
   const result = {
+    desktop: catalog?.desktop === true,
+    platform: catalog?.platform,
+    unavailable: Array.isArray(catalog?.unavailable) ? catalog.unavailable : [],
     deck: catalog ? catalog.deck : headers.get('X-VE-Deck'),
     replaySources: catalog ? catalog.replay_sources : (headers.get('X-VE-Replay-Sources') || '').split(',').filter(Boolean),
   }

@@ -44,9 +44,9 @@ _MODELS = "b9fc5bce6346d6a8ee3fe9883b260889907a5063eba0c301064898fba715a2c3"
 _ICON_SHA = "043f4d9fd0f4e27ee52dcd7254cf816d6b3f5fc33b0bdf6c452f60bca6733626"
 # 已知脱敏和路径拦截测试中的虚构输入。文件发生任何变化都必须重新复核。
 _FIXTURES = {
-    "assistant-panel.mjs": "493d6f2be7aadd64c8d8e992ec659b5112bfec5356611d9607f9df41dc480ebe",
+    "assistant-panel.mjs": "ea7eeded8507f9aab7f08b30bea20a5725063fee25fa2f825c665e17fadd7416",
     "test_m0_probe.py": "9ae37fc5444324b705b894669094a6f4d0cbfb3fdf8c85b8ece2e55236d2db37",
-    "test_acceptance_kit.py": "02168f5a8bd2fd3d3a431d58fbe5a6a4dbd25c90ba7e45972fccb6a392377f1f",
+    "test_acceptance_kit.py": "1e44883daac339d7cdc6b2d91cc3dc7e9902965956ea5c1a3d6a5ec6d9138543",
     "test_agent_runtime.py": "ebc2400d0ba930b1b58c4bf5bb4e6f6b6bf4c02ae0f455294df7317b02fdaa38",
     "test_job_live_log.py": "07c7556cffc427967007d6806debfe3c0650e83abd929eb18956ea9768687565",
     "test_job_log_export.py": "a1dc62f627f89c549211ea66b274b5984d97c62a3a5c178fa88688b7e20d4406",
@@ -488,7 +488,7 @@ def _deps(files: Entries, installed: bool, wheels: Path | None) -> list[Data]:
 def _permitted(key: str) -> bool:
     p = PurePosixPath(key)
     if (
-        not re.fullmatch(r"[\w./-]+", key)
+        (not re.fullmatch(r"[\w./-]+", key) and key != "Vibe Engineering.command")
         or _USER.search(key)
         or _SECRET.search(key)
         or p.is_absolute()
@@ -500,14 +500,23 @@ def _permitted(key: str) -> bool:
     ):
         return False
     if len(p.parts) == 1:
-        return key in _REQUIRED | {"AGENTS.md", ".gitignore", ".python-version"}
+        return key in _REQUIRED | {
+            "AGENTS.md",
+            ".gitignore",
+            ".python-version",
+            "Vibe Engineering.command",
+            "VibeEngineering.cmd",
+        }
     if p.parts[0] not in _ROOTS:
         return False
     if "workspace" in key.casefold().split("/") and not key.startswith(
         "backend/vibe_engineering/workspace/"
     ):
         return False
-    if key == "scripts/MacWorkbench.swift":
+    if key in {
+        "scripts/MacWorkbench.swift",
+        "backend/vibe_engineering/agent/codex.json",
+    }:
         return True
     if key == _ICON or key.startswith("examples/personal-v1/"):
         return True

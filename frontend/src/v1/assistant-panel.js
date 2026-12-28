@@ -2,6 +2,7 @@
 import {confirmedReceipt, pendingReceipts, validHz} from './assistant-receipts.js'
 import {bracketPlan,bracketVolume,widthTarget} from './bracket.js'
 import {addReviewDraft, reviewDialog} from './script-reviews.js'
+import {builtinDefault, codexId, connectCodex} from './codex-connection.js'
 
 function display(value) {
   if (typeof value === 'string') return value
@@ -80,14 +81,17 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   const local = () => visible() && !V.active()?.vtLook && !V.active()?.readOnly && !['archive','cadHistory','caeHistory','evidence','staticResult'].includes(V.active()?.k)
   let service, selection, pending, plan, checking
   const receipts = pendingReceipts(V)
-  const online = () => same(service)
+  const online = () => available() && same(service)
   const busy = () => same(pending)
   const save = () => { V.save(); render() }
 
   const ready = p => p?.manifest?.kind === 'cli' && p.enabled === true &&
     p.tested === true && p.id && p.digest
-  const selectedService = (x,p) => ({...x,id:p.id,digest:p.digest,name:p.manifest.name || p.id})
-  const status = () => same(selection) ? selection.status : ''
+  const selectedService = (x,p) => ({...x,id:p.id,digest:p.digest,name:p.manifest.name || p.id,
+    network:p.manifest.network===true || p.id===codexId,
+    builtin:p.id===codexId && p.builtin_codex===true})
+  const status = () => same(service) && !available() ? 'unavailable' : same(selection) ? selection.status : ''
+  const retestCodex = () => status()==='retest' && selection.retest
 
   // 每次进入系统或打开新会话只查一次。读取目录不测试、不启用、也不发送问题。
   async function restoreDefault() {
@@ -108,6 +112,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       const p = defaults[0]
       if (defaults.length > 1) throw Error('项目默认 CLI 不唯一')
       x.status = p && !ready(p) ? 'retest' : ''
+      if (builtinDefault(p) && !ready(p)) x.retest = p.digest
       if (ready(p)) {
         dropDemo()
         service = selectedService(x,p)
@@ -124,15 +129,16 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   function choose(p) {
     reset()
-    selection = {...context(),status:''}
+    selection = {...context(),status:'',manual:true}
     if (p) {
       dropDemo()
       service = selectedService(selection,p)
     }
   }
 
-  V.selectAssistantCLI = p => {
+  V.selectAssistantCLI = (p,afterProbe=false) => {
     if (!available() || !ready(p)) return
+    if (afterProbe && (online() || same(selection) && selection.manual || busy() || plan)) return
     choose(p)
     if (local()) render()
   }
@@ -143,12 +149,15 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   }
 
   function services() {
+    if (!available()) return V.actions.setup?.()
     const x = context()
     M('选择助手服务', note('仅在确认外发后调用 CLI。') +
       '<div id="cliList">正在读取当前工程的服务…</div>' +
-      B('plugins:CLI', '插件与集成', 'puzzle', 've-q') +
-      '<button class="ve-q" id="cliOffline">使用离线规则演示</button>', async body => {
+      B('connectCodex',retestCodex()?'重新测试 Codex':'连接 Codex','terminal','ve-q') +
+      B('plugins', '插件与集成', 'puzzle', 've-q') +
+      '<button class="ve-q" id="cliOffline">'+(V.isExample?.()?'使用离线规则演示':'本次会话停用 CLI，仅手动操作')+'</button>', async body => {
       body.querySelector('#cliOffline').onclick = () => {
+        if (!same(x) || !body.isConnected) return
         choose()
         closeDialog()
         render()
@@ -157,7 +166,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       try {
         const {plugins} = await request('list')
         if (!same(x) || !body.isConnected) return
-        const choices = plugins.filter(p => p.enabled && p.tested !== false && p.manifest?.kind === 'cli' && p.id && p.digest).sort((a,b)=>Number(!!b.default)-Number(!!a.default))
+        const choices = plugins.filter(ready).sort((a,b)=>Number(!!b.default)-Number(!!a.default))
         list.innerHTML = choices.map(p => '<button class="ve-q">' + E(p.manifest.name || p.id) +
           (p.default ? ' · 默认' : '') + '</button>').join('') || note('当前工程没有就绪的 CLI。请在插件中心测试并启用，服务重启后需重新测试。')
         list.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
@@ -175,12 +184,14 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   function preview(question) {
     if (receipts.read()) return toast('请先核对上一条助手操作的回执。')
     if (busy() || plan) return toast('请先结束当前请求或撤回授权。')
-    if (!online() || !available() || !local()) return toast('CLI 不可用，请切换到工作区或离线规则。')
+    if (!online() || !local()) return toast('请返回工作区并核对 CLI 连接。')
     const origin = selected()
     if (!origin) return toast('请先选择工程对象。')
     const x = {...service, origin, question, request_id: crypto.randomUUID(), meshRecord:meshRecord(V,origin)}
     M('确认外发范围', note('CLI 服务 · ' + x.name + '（' + x.id + '）\n服务摘要 ' + x.digest + '\n问题\n' + question) +
-      '<p>选中对象的 ID、类型、修订、工况、映射提示、网格与配置摘要</p>' + note(summary(origin)) +
+      (x.network?'<p>本次将通过本机 CLI 联网发送至 '+E(x.id===codexId?'Codex':x.name)+'。</p>':'')+
+      (x.builtin?'<p>内置适配器仅发送本次问题和固定咨询提示。下方对象信息仅在本机核对，不随问题外发。</p>':
+        '<p>选中对象的 ID、类型、修订、工况、映射提示、网格与配置摘要</p>') + note(summary(origin)) +
       '<p>仅本次只读咨询。手动带入问题的内容会一并发送，不自动附加工程记忆、历史会话、模型文件或日志。写入须单独授权。</p>' +
       '<div class="ve-act">' + B('close','取消','','btn') +
       '<button class="primary" id="cliConfirm">确认发送</button></div>', body => {
@@ -264,7 +275,14 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       x.messages.push(message)
       V.save()
     } catch (error) {
-      if (pending === x && same(x)) toast('CLI 咨询失败 · ' + error.message)
+      if (pending === x && same(x)) {
+        if (!V.s.chatDraft) V.s.chatDraft = question
+        if (service?.id===codexId) {
+          service = undefined
+          selection = {...context(),status:'unavailable'}
+        }
+        toast('CLI 咨询失败 · ' + error.message)
+      }
     } finally {
       if (pending === x) {
         pending = undefined
@@ -296,7 +314,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       (!target || widthTarget(x.state,recipe)===target) &&
       JSON.stringify(bracketPlan(message))===JSON.stringify(recipe)
     if(!recipe || !valid()) return toast('原问题或工程状态已变化，请回到当前设计重新提问。')
-    if(!V.session.hasKit) return toast('请先接入 SolidCraft。')
+    if(!V.session.hasKit) return M('需要 SolidCraft',note(V.toolStatus?.('solid')?.detail||'请先接入 SolidCraft。')+
+      '<div class="ve-act">'+B('close','取消','','btn')+B('setup','本机配置','settings','primary')+'</div>')
     const details=target?note(target.name+' · '+target.rev+'\n原生文档 SHA-256 '+target.native_sha256+
       '\n只填入候选筋宽，仍需试改、核对并另存设计。原网格和已有计算保持不变。'):
       '<p>两条直筋沿 X 方向对称布置，孔中心到相邻两边等距。预期净体积 '+
@@ -467,7 +486,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
         (!checking ? B('cliReceipt','查询原回执','search','ve-q') : '') +
         (plan?.grant ? B('cliRevoke','撤回授权 · 不影响作业','x','ve-q') : '')
     }
-    if (!plan || !same(plan)) return online() && local() && selected()?.mappingSource ?
+    if (!plan || !same(plan)) return online() && !service.builtin && local() && selected()?.mappingSource ?
       B('cliMapping','解释映射歧义','search','ve-q') : ''
     const {phase, timer, command, origin, diff, field} = plan
     if (!matches(plan) && phase !== 'applying') {
@@ -560,6 +579,17 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   }
 
   Object.assign(V.actions, {
+    connectCodex: () => {
+      if (busy() || plan || receipts.read()) return toast('请先结束当前咨询、核对回执或撤回助手授权。')
+      if (online() && service.id!==codexId) return toast('已选择其他 CLI，请先在助手服务中停用本次连接。')
+      const selectionAtStart = selection
+      connectCodex(V,{
+        recheck:status()==='unavailable',
+        expected:retestCodex(),
+        current:()=>selectionAtStart===selection && !(online() && service.id!==codexId) && !busy() && !plan,
+        select:p=>V.selectAssistantCLI(p)
+      })
+    },
     scriptReviews: () => {
       if (!available() || V.isExample()) return toast('请在本机服务中打开自建系统')
       const x=context()
@@ -577,6 +607,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     },
     cliRecall: () => memory(true), cliLegacy: offlineMemory
   })
-  return {available, online, controls, preview, deauthorize, reset, restoreDefault, status,
+  return {available, online, controls, preview, deauthorize, reset, restoreDefault, status, retestCodex,
+    builtinCodex:()=>online() && service.builtin,
     memory: () => memory(), name: () => service?.name, authorized: () => !!plan?.grant}
 }

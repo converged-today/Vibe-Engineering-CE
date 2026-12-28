@@ -25,6 +25,7 @@ workspace/
 /run-evidence-*/
 /acceptance/
 /kit/
+/Vibe Engineering CE.app/
 *.sqlite
 *.sqlite-*
 *.sqlite3

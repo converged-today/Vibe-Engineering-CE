@@ -1,14 +1,26 @@
-# 快速开始 · 从空目录到第一次支架复算
+# 快速开始 · 从自己的项目到支架复算
 
-以下以 **Windows x64、PowerShell 和源码仓库**为例。只想看工作台，完成第 1、2 步即可。要用 Codex 从零建模并实算，继续完成第 3–6 步。macOS 的基础启动见 [README](../README.md#本地启动)，下文的 Gmsh 和 CalculiX 校验针对 Windows 二进制文件。
+## 直接打开工作台
 
-| 目标 | 准备内容 | 成功标志 |
-| --- | --- | --- |
-| 浏览项目、创建系统、读写 PDF | Git、Node.js 24、uv 和 Python 3.12 | 能打开工作台，PyMuPDF 导入成功 |
-| 原生 CAD、STEP 网格和静力分析 | 再加个人版离线包、Gmsh 和 CalculiX | 服务报告 `kit`、`mesh`、`mechanics-v3` 可用 |
-| 用自然语言建立支架、修改筋宽 | 再加已登录的 Codex CLI 和项目插件 | 工程助手出现「核对尺寸并建模」 |
+准备 uv、Node.js 24+ 和 npm。Mac 另需 Xcode 命令行工具，缺少时执行 `xcode-select --install`。首次构建需要联网。
 
-如果只需要基础工作台，且已安装 Python 3.12、uv 和 Node.js 24，可直接按 [README 的四条命令](../README.md#本地启动)启动。下文使用独立的工具目录，方便在新机上复现完整流程。
+1. **启动**　Mac 双击根目录的 `Vibe Engineering.command`，以后直接打开同目录的 `Vibe Engineering CE.app`。Windows 双击 `VibeEngineering.cmd`，保留配套服务窗口。
+2. **建项目**　点「新建项目」，填项目名和第一个系统名，例如“工装设计”和“夹紧机构”。展开「编号」可修改自动编号。点「创建并打开」，等待保存成功。
+3. **连接助手**　已安装并登录 Codex CLI 时，在「本机配置」点「连接 Codex」，核对项目后点「确认连接并设为默认」。每次发送问题前会列出外发内容。未连接时可手动工作，输入的草稿留在本机。
+4. **打开 CAD**　从[发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)取得 `Vibe-Engineering-Personal-V1.zip`，放入仓库的 `kit/` 文件夹。完全退出后重新启动，看到 SolidCraft「已就绪」即可点击「＋ → 独立 CAD 设计」，也可直接试第 6 步的建模问题。
+
+**找不到配置时**，从底栏「帮助 → 本机配置」重新打开。Mac 关窗只收起，重启前从菜单栏 VE 选择「退出」。生成的应用依赖同级源码，移动时请保留整个文件夹。默认工作区为 `workspace/preview`。下面的手动教程使用另一套工作区，已有项目请沿用原目录。
+
+| 提示 | 下一步 |
+| --- | --- |
+| CLI 未安装或未登录 | 在终端安装 `npm install -g @openai/codex`，执行 `codex login`。首次安装后重启，再回到项目连接。不要在助手里输入密钥。 |
+| 待测试或手动配置 | 服务重启后点「重新测试 Codex」。手动配置从「插件与集成」测试并选为默认，工作台会保留原设置。 |
+| SolidCraft 需修复 | 核对第 3 步的发布包摘要。若已有损坏的解压目录，退出后先移走该目录留作备份，保留校验正确的 ZIP 再重开。 |
+| 需 Windows | Mac 可以保存原生模型、导出 STEP。当前 Gmsh 和 CalculiX 适配器只接受下文指定的 Windows 工具。 |
+
+## Windows 手动安装与完整复算
+
+以下命令用于 Windows x64 和 PowerShell。用默认工作区的用户按需准备第 3 步的工具后重开桌面窗口即可。使用下文独立数据目录时，可在仓库根目录运行 `.\VibeEngineering.cmd --workspace ..\ve-data\workspace --agent-home ..\ve-data\agent`。
 
 ## 1. 安装基础环境
 
@@ -116,30 +128,7 @@ codex.exe login status
 # codex.exe login status
 ```
 
-服务启动时读取 `commands.json`。下面的命令会复制[插件清单](../examples/agent/codex/manifest.json)，把 [CLI 适配器](../scripts/codex_bracket.py) 和已登录的 Codex 主目录登记到工作区之外。文件里只写命令与路径，不要写入令牌或复制登录凭据。
-
-```powershell
-$agent = Join-Path (Resolve-Path ..).Path 've-data\agent'
-$plugin = Join-Path $agent 'imports\codex'
-New-Item -ItemType Directory -Force -Path $plugin | Out-Null
-Copy-Item -LiteralPath .\examples\agent\codex\manifest.json -Destination $plugin
-$cli = (Get-Command codex.exe -CommandType Application -ErrorAction Stop).Source
-$cliHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$config = Join-Path $agent 'commands.json'
-$cmd = @(
-    (Resolve-Path .\.venv\Scripts\python.exe).Path
-    '-I', '-B', '-X', 'utf8'
-    (Resolve-Path .\scripts\codex_bracket.py).Path
-    $cli
-    (Resolve-Path $cliHome).Path
-)
-$json = @{ 'ce.codex.bracket' = $cmd } | ConvertTo-Json -Depth 4
-if (Test-Path -LiteralPath $config) {
-    $json
-    throw "已保留原配置。请将上面的插件项合并到 $config"
-}
-[IO.File]::WriteAllText($config, $json, [Text.UTF8Encoding]::new($false))
-```
+使用内置 Codex 连接时，无需复制插件或编辑配置文件。以前已手动配置 `commands.json` 的用户可按[开发指南](development.md#codex-支架项目--第-030709-章)保留原连接。
 
 ## 5. 启动完整工作台并检查连接
 
@@ -162,13 +151,7 @@ $features = (Invoke-RestMethod 'http://127.0.0.1:8778/api/personal/capabilities'
 }
 ```
 
-若已完成第 4 步，打开 `CX-LAB` 下的 `BRK-01`，按以下步骤把 Codex 设为项目默认助手。
-
-1. 在「插件 → 添加插件」选择「本地目录」，相对路径填 `codex`。点「检查清单」，核对只读咨询和联网权限后安装。已安装时可直接打开「Codex · 支架设计」。
-2. 依次点「测试连接」「连接到项目」「设为默认」，按界面提示确认。点「打开 Agent」回到工作台，输入框上方应显示 **CLI · Codex · 支架设计**。
-3. 刷新页面、新建会话或切换系统时，助手自动选中对应项目已连接且测试通过的默认 CLI。同项目的系统共享默认项。其他项目须分别连接并设为默认。
-
-仅刷新浏览器无需重新测试。**重启后端服务**后若显示「CLI · 待测试」，进入「插件 → Codex · 支架设计 → 测试连接」。临时切换时，点击输入框上方的 CLI 按钮，可选择其他服务或「使用离线规则演示」。默认项不会自动发送问题或授予写入权限。
+打开 `CX-LAB` 下的 `BRK-01`，在工程助手点「连接 Codex → 确认连接并设为默认」。同项目内各系统共享默认连接，其他项目要单独启用。刷新页面会恢复已测试的连接。服务重启后点「重新测试 Codex」。已手动配置的用户从「插件与集成」安装并测试自己的清单。
 
 ## 6. 用支架验证完整流程
 
@@ -176,7 +159,7 @@ $features = (Invoke-RestMethod 'http://127.0.0.1:8778/api/personal/capabilities'
 
 > 建立四孔双筋安装支架。底板长 200、宽 120、厚 10 mm，四角通孔直径 12 mm，孔中心距相邻边 18 mm。顶面两条对称 X 向加强筋，长 150、宽 8、高 20 mm，中心距 50 mm。全部尺寸单位为 mm。
 
-1. **建立 R01**　点「核对尺寸并建模 → 创建原生草稿」。确认 1 个闭合实体、7 个特征、体积约 283,476 mm³，保存设计并点「使用此 STEP」。
+1. **建立 R01**　点「核对尺寸并建模 → 创建原生草稿」。确认 1 个闭合实体、7 个特征、体积约 283,476 mm³，点「保存设计」。Mac 可在此停下，从「＋ → 打开本地 STEP → 打开原生模型」回看 R01。已配置 Windows 完整工具链时，点「使用此 STEP」继续。
 2. **划分网格**　选择标准四面体、二次 C3D10、手动尺寸，目标边长输入 **`0.012` m**，即 12 mm。生成网格后将零件「加入 Flow」，选择当前系统根节点。
 3. **设置静力条件**　打开对应网格的「静力分析工作页」。试算取弹性模量 70,000 MPa、泊松比 0.33。固定四个孔的圆柱内壁。在同一个力载荷里选中两个筋顶面，填入 XYZ 分量 `0, 0, -1000` N，两个面合计 −1,000 N。
 4. **核对和求解**　逐项检查材料、支承、受力面与合力，点「应用并保存 → 预检查」。核对冻结输入后再确认运行。从「本机作业」打开结果，查看位移和等效应力，导出计算报告，点「在 Flow 关联本次运行」。

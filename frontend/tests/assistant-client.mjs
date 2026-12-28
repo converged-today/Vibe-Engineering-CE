@@ -59,13 +59,13 @@ test('授权和外发在保存前、返回后分别核对原会话与工作区�
     duringFlush=duringReply=()=>{}
     sent.length=0
   }
-  for(const op of ['ask','grant','apply'])for(const change of changes){
+  for(const op of ['ask','grant','apply','codex-connect'])for(const change of changes){
     duringFlush=change
     await assert.rejects(client.request(op),/未发送/)
     assert.equal(sent.length,0)
     reset()
   }
-  for(const op of ['ask','grant','apply','invoke','list','enable'])for(const change of changes){
+  for(const op of ['ask','grant','apply','invoke','list','enable','codex-status','codex-connect'])for(const change of changes){
     duringReply=change
     await assert.rejects(client.request(op),/已切换/)
     assert.equal(sent.length,1)

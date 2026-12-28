@@ -205,11 +205,11 @@ export function pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo:info,pgHint:hi
     if(!card||op==='uninstall'||op==='probe'&&!card.record.tested||op==='enable'&&!card.record.enabled||
         op==='disable'&&card.record.enabled||op==='default'&&!card.record.default)
       throw Error('插件状态已变化，请返回目录重新核对。')
-      if(card.record.manifest.kind==='cli'){
-        if(op==='default'||(op==='probe'&&card.record.default))V.selectAssistantCLI?.(card.record)
-        else if(op==='disable'||op==='enable')V.invalidateAssistantCLI?.(card.key)
-      }
-      detail(card,note)
+    if(card.record.manifest.kind==='cli'){
+      if(op==='default'||(op==='probe'&&card.record.default))V.selectAssistantCLI?.(card.record,op==='probe')
+      else if(op==='disable'||op==='enable')V.invalidateAssistantCLI?.(card.key)
+    }
+    detail(card,note)
   }
 
   function detail(p,note=''){
@@ -217,7 +217,7 @@ export function pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo:info,pgHint:hi
     const next={cli:'打开 Agent',skill:'查看方法说明',mcp:'选择查询工具',engineering:'检查安装孔支承'}[m.kind]
     const use=enabled?B('use',next,'pri','',!tested):B('enable',labels.enable,'pri','',!tested)
     const stateLabel=enabled?'已启用'+(p.record.default?' · 默认':''):'未启用'
-    const help=m.kind==='cli'?'在 Agent 选择该服务，核对上下文后再发送。登录请在本机客户端完成。':
+    const help=m.kind==='cli'?(m.network?'联网只读咨询。每次发送前核对并确认外发范围。':'在 Agent 选择该服务，核对上下文后再发送。')+'登录请在本机客户端完成。':
       m.kind==='mcp'?'先选择本次查询的工具并填写关键词，确认后仅发送查询文本。':
       m.kind==='skill'?'只读方法说明，内容不会自动执行。':'选取包含孔、网格和支承摘要的 JSON 文件，检查结果只供复核。'
     const actions=B('probe',labels.probe)+(enabled?B('disable',labels.disable,'link pg-danger'):'')+

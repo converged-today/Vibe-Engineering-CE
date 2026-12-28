@@ -66,7 +66,7 @@ def execute(folder: Path, solver: Path | None, frozen: Data, data: bytes) -> Non
 def manifest(run: Path, kind: str) -> dict[str, str]:
     r05.check_path(run.parent, directory=True)
     r05.check_path(run, directory=True)
-    names = ("spectrum.json", "cycles.json") if kind == "fatigue" else (
+    names: tuple[str, ...] = ("spectrum.json", "cycles.json") if kind == "fatigue" else (
         "mod.inp", "mod.dat", "mod.frd", "ccx.log"
     )
     if kind == "plastic":

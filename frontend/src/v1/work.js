@@ -286,7 +286,7 @@ function join(id){
 }
 Object.assign(V,{addNode,newAnalysis,detail,cad,impact,versions,compare:id=>O('compare',id||''),comparePage:compare,storage,guess,download})
 Object.assign(V.actions,{plus,objectHistory:id=>openObjectHistory(V,id),new:()=>newAnalysis(),anof:id=>newAnalysis(id),impact,adopt,cadver:commit,snapshot:saveSnapshot,snapview,record,standcad:()=>independent(),standcae:()=>newAnalysis('block',[0],'',true),join,
-import:()=>V.session.hasMesh||S().nodes.some(n=>n.stepMesh)?V.openStep(independent):M('导入 STEP · 来源演示',`<input id="stepfile" type="file" accept=".step,.stp">${note('只读取文件名并建立演示工作副本。正式版测量与直接编辑需要实体内核验证。')}`,()=>{$('stepfile').onchange=()=>{if($('stepfile').files[0])independent($('stepfile').files[0].name)}}),
+import:()=>!V.isExample()||V.session.hasKit||V.session.hasMesh||S().nodes.some(n=>n.stepMesh)?V.openStep(independent):M('导入 STEP · 来源演示',`<input id="stepfile" type="file" accept=".step,.stp">${note('只读取文件名并建立演示工作副本。正式版测量与直接编辑需要实体内核验证。')}`,()=>{$('stepfile').onchange=()=>{if($('stepfile').files[0])independent($('stepfile').files[0].name)}}),
 derive:rev=>{let s=S(),v=s.cadVersions.find(x=>x.rev===rev);if(!v)return;M('基于 '+rev+' 继续设计',note('将把当前设计复制为独立工作副本，原设计、草稿和历史不变。')+footer('<button class="btn primary" id="fromold">创建工作副本</button>'),()=>{$('fromold').onclick=()=>{let id=U('cad');s.nodes.push({id,name:'气缸体 · 派生自 '+rev,type:'part',rev:'V1',parent:'engine',rib:v.rib,source:rev,standalone:true});O('cad',id)}})},
 backup,
 projectHistory:()=>projectHistory(V),cleanup:()=>previewCleanup(V)

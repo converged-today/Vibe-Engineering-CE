@@ -27,7 +27,7 @@ async function fixture() {
     assist:{scope:()=>'project',available:()=>true,async request(op,body,check){
       if (check && !check()) throw Error('已失效')
       calls.push({op,body})
-      if(op==='list')return {plugins:[{enabled:true,id:'cli',digest:'cli1',manifest:{kind:'cli'}}]}
+      if(op==='list')return {plugins:[{tested:true,enabled:true,id:'cli',digest:'cli1',manifest:{kind:'cli'}}]}
       if(op==='ask')return answer
       if(op==='grant')return {grant:'once'}
       if(op==='apply')return {...answer.proposal,revision:9,applied_version:5,

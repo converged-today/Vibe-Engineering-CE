@@ -35,6 +35,8 @@ _FIELDS = {
     "rsi_export": {"report"},
     "rsi_settings": {"enabled", "batch", "days"},
     "list": set(),
+    "codex-status": set(),
+    "codex-connect": {"confirmed", "fingerprint"},
     "memories": set(),
     "recall": set(),
     "remember": {"title", "condition", "evidence", "content", "revision", "active"},
@@ -89,7 +91,7 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
     config = root / "commands.json"
     commands: dict[str, list[str]] | None = {}
     try:
-        if config.exists():
+        if config.exists() or config.is_symlink():
             if (
                 config.is_symlink()
                 or not config.is_file()
@@ -129,6 +131,8 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
                 if host is None:
                     host = Host(root, workspace, commands)
             ctx = host.context(project, catalog, system)
+            if op == "codex-connect" and ctx.revision != revision:
+                raise ValueError("工程已变更，请重新确认连接。")
             if (op == "ask" or op.startswith("rsi")) and ctx.revision != revision:
                 raise ValueError("工程已变更，请核对外发内容后重新发送。")
             return host.run(ctx, op, data)
