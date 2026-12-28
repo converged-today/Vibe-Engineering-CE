@@ -9,6 +9,9 @@ from pathlib import Path
 def main() -> None:
     from odbAccess import openOdb  # type: ignore[import-not-found]
 
+    if len(sys.argv) == 1:
+        Path("odb.ready").write_bytes(b"ok")
+        return
     db = openOdb(path=sys.argv[1], readOnly=True)
     try:
         step = db.steps[list(db.steps.keys())[-1]]

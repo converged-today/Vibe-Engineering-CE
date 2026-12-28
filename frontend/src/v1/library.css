@@ -17,6 +17,8 @@
 #vedlg:has(>.pg-scroll) .pg-info b,#vedlg:has(>.pg-scroll) .pg-id h2,#vedlg:has(>.pg-scroll) .pg-event{overflow-wrap:anywhere;min-width:0}
 #vedlg:has(>.pg-scroll) .pg-id h2{margin:0;font-size:20px;font-weight:600}
 #vedlg:has(>.pg-scroll) .pg-setup input{display:block;width:100%;margin-top:6px}
+#vedlg:has([data-odb-status])>footer.pg-row{flex-wrap:wrap;height:auto;row-gap:6px}
+#vedlg select[data-odb]{max-width:100%}
 #vedlg:has(>.pg-scroll) .pg-options{border-top:1px solid #e8eaf0;margin-top:15px;padding-top:13px;gap:15px}
 #vedlg:has(>.pg-scroll) .pg-check{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
 #vedlg:has(>.pg-scroll) .pg-check label{display:flex;align-items:center;gap:3px}

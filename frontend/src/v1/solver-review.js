@@ -2,6 +2,8 @@
 import {benchKind} from './analysis-bench.js'
 
 export function solverIssue(view, solver) {
+  if (solver==='Abaqus'&&view.session?.hasAbaqusOdb)
+    return '本机 Abaqus 已接入 ODB 读取。当前分析还不能直接提交到 Abaqus。'
   if (!['CalculiX','Abaqus','疲劳计算'].includes(solver))
     return '该求解器仅保留历史配置，尚未接入。'
   if (view.s.enabled?.[solver]!==true)
@@ -10,6 +12,8 @@ export function solverIssue(view, solver) {
 }
 
 export function capability(view,solver,kind) {
+  if (solver==='Abaqus'&&view.session?.hasAbaqusOdb)
+    return '本机 Abaqus 2026 LE 可在插件页读取 ODB 并在 CAE 打开副本。此处的原厂编辑和回传仍为演练。'
   const enabled=view.s.enabled?.[solver]===true
   const plugin=enabled?'插件已启用':'插件未启用'
   if (solver==='Abaqus')

@@ -33,6 +33,7 @@ class Capabilities(BaseModel):
 
 def capabilities(
     *,
+    abaqus: bool = False,
     gmsh: bool,
     solver: bool,
     kit: bool,
@@ -41,6 +42,7 @@ def capabilities(
     deck: str | None,
 ) -> Capabilities:
     configured = {
+        "abaqus-le": abaqus,
         "gmsh": gmsh,
         "calculix": solver,
         "personal-kit": kit,
@@ -58,6 +60,7 @@ def capabilities(
         "assistant assistant-receipts analysis-bench analysis-trials document-pdf cleanup object-transactions object-history object-patch session-patch session-events project-activity blob-chunks session-receipts recovery material-library"
     )
     register("kit", "personal-kit")
+    register("abaqus-odb", "abaqus-le")
     register("validation-runs")
     register("archive", "modal-archive")
     register(

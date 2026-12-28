@@ -201,6 +201,28 @@ $tool = (Resolve-Path .\.venv\Scripts\vibe-tools.exe).Path
 - `export --report 2` 导出指定编号。面板显示最近 30 份报告，每组最多显示最新 100 条来源，导出包含该报告的所有来源。
 - 也可把 `--project` 指到独立的可写目录。该目录会包含 `scripts` 和 `reviews.sqlite3`。工作台的复盘库在本机助手目录下，不随工程 ZIP 迁移，迁移前按需另存 Markdown 和原脚本。
 
+## 8. 在插件与集成中读取 Abaqus 结果
+
+Windows 本机服务可以检查 Abaqus 2026 学习版及其 `odbAccess` 模块。工作台按系统管理已有的 ODB，支持读取最后一步的最后一帧、登记到脚本复盘，以及在 Abaqus/CAE 中只读打开独立副本。这项连接不自动转换当前模型，也不提交 Abaqus 求解。求解器面板的原厂交接演练仍然独立。
+
+如果「插件与集成 → Abaqus」已显示「ODB 已就绪」，直接从下方第 1 步读取即可。配置新机器时，先核对安装来源，使用与启动参数 `--agent-home` 相同的助手目录，并填写真实的 2026 LE 启动器路径。以下 PowerShell 只用于首次创建配置，更新软件后请先核对新版启动器和原配置再更换摘要。
+
+```powershell
+$agent = (Resolve-Path ..\ve-data\agent).Path
+$exe = (Resolve-Path 'D:\Program Files\SIMULIA\CAE\2026LE\win_b64\code\bin\SMALauncherLE.exe').Path
+$target = Join-Path $agent 'abaqus.json'
+if (Test-Path -LiteralPath $target) { throw '已有配置，请先核对' }
+@{launcher=$exe;sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash} |
+    ConvertTo-Json | Set-Content -LiteralPath $target -Encoding UTF8
+```
+
+1. 打开自建项目的系统，在「插件与集成 → Abaqus」点「测试连接」。测试只核对启动器版本和 ODB 读取模块。旧服务首次升级后需要重启。
+2. 展开「添加本机结果」，将可信的 `.odb` 文件复制到显示的目录，点「刷新」。只列出当前系统的普通文件，单个至多 512 MiB。请使用字母、数字、下划线、空格、连字符或圆括号命名。
+3. 选中文件，点「读取 ODB」。核对文件名、摘要、位移模长与合反力分量。末帧必须有 U 输出，只有存在 RF 才会显示反力。单位沿用原模型，结果不自动绑定到当前 CAD、工况或验收结论。
+4. 点「在 CAE 打开副本」后，服务再次比对文件摘要，在本系统的 `abaqus-views` 新建工作副本。文件已替换或服务已重启时请重新读取。工作副本保留在本机，需要时请自行整理。
+
+「Codex CLI」是项目助手的唯一连接入口。已装的支架设计适配器使用原插件标识和项目权限，安装记录替代静态介绍卡。已有手动配置的项目在同一张卡上测试和管理默认连接，不需要再次安装。
+
 ## 常见问题
 
 | 现象 | 处理方法 |

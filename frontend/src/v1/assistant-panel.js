@@ -87,7 +87,8 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
 
   const ready = p => p?.manifest?.kind === 'cli' && p.enabled === true &&
     p.tested === true && p.id && p.digest
-  const selectedService = (x,p) => ({...x,id:p.id,digest:p.digest,name:p.manifest.name || p.id,
+  const serviceName = p => p.id===codexId?'Codex CLI':p.manifest.name || p.id
+  const selectedService = (x,p) => ({...x,id:p.id,digest:p.digest,name:serviceName(p),
     network:p.manifest.network===true || p.id===codexId,
     builtin:p.id===codexId && p.builtin_codex===true})
   const status = () => same(service) && !available() ? 'unavailable' : same(selection) ? selection.status : ''
@@ -167,7 +168,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
         const {plugins} = await request('list')
         if (!same(x) || !body.isConnected) return
         const choices = plugins.filter(ready).sort((a,b)=>Number(!!b.default)-Number(!!a.default))
-        list.innerHTML = choices.map(p => '<button class="ve-q">' + E(p.manifest.name || p.id) +
+        list.innerHTML = choices.map(p => '<button class="ve-q">' + E(serviceName(p)) +
           (p.default ? ' · 默认' : '') + '</button>').join('') || note('当前工程没有就绪的 CLI。请在插件中心测试并启用，服务重启后需重新测试。')
         list.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
           if (!same(x) || !body.isConnected) return

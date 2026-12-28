@@ -3,6 +3,8 @@ import * as Files from './document-files.js'
 import {exportPdf,pdfPages,valueCandidates} from './document-values.js'
 import {fingerprint} from './portable.js'
 import {massLedger,massReport,showMassLedger} from './mass-ledger.js'
+import {pluginCatalog} from './plugin-center.js'
+import {abaqusResults} from './abaqus-results.js'
 
 ;(()=>{
 
@@ -1050,6 +1052,14 @@ V.plugins=(el,requested)=>{
  const cb=(act,html,cl='btn',disabled=false)=>`<button type="button" data-a="${e(act)}" class="${e(cl)}" ${disabled?'disabled':''}>${html}</button>`;
  const B=(act,label,cl='btn',icon='',disabled=false)=>cb(act,(icon?ci(icon,15):'')+e(label),cl,disabled);
  const builtins=builtinPlugins.map(p=>({...p,key:pluginKeys[p.id]}));
+ if(live)Object.assign(builtins.find(p=>p.id==='aba'),{
+   desc:'连接本机 Abaqus 2026 学习版，读取 ODB 结果并在 CAE 打开独立副本。',
+   kind:'本机软件',access:'只读结果'
+ })
+ if(live)Object.assign(builtins.find(p=>p.id==='cli'),{
+   desc:'连接本机 Codex CLI，为当前项目提供工程咨询与支架建模草案。',
+   readiness:['未连接','off']
+ })
  let plugs=[...builtins],center;
  for(const ext of live?[]:l.ext){
   if(!ext||!/^ext[a-zA-Z0-9_-]+$/.test(ext.id))continue;
@@ -1060,6 +1070,7 @@ V.plugins=(el,requested)=>{
  const conf=p=>l.extConfig[p.key]||={path:p.env,allowed:!!s.enabled[p.key],healthy:p.id!=='mcp'||!!s.enabled.MCP};
  function pgStatus(key){
   const p=pgFind(key);if(p.plan)return ['规划中','plan'];
+  if(live&&key==='aba')return V.session.hasAbaqusOdb?['ODB 已就绪','on']:['未连接','off']
   if(live&&V.toolStatus&&['solid','ccx','gmsh'].includes(key)){
     const t=V.toolStatus(key)
     return [t.label,t.ready?'on':t.invalid?'fix':'off']
@@ -1101,7 +1112,8 @@ function pgBadge(id){
 }
 function pgCard(p){
  const [,s]=pgStatus(p.id)
- const verb=live&&!p.plan&&!p.record?'查看范围':{off:'连接',on:'管理',fix:'修复',plan:'查看规划'}[s]
+ const verb=live&&p.id==='aba'?(s==='on'?'本机结果':'测试连接'):
+  live&&!p.plan&&!p.record?'查看范围':{off:'连接',on:'管理',fix:'修复',plan:'查看规划'}[s]
  return `<button type="button" class="pg-card pg-${s}" data-a="pgDetail:${p.id}" data-lib="select" data-id="${e(p.key||p.id)}" aria-label="${verb} ${e(p.name)}">
  <span class="pg-row">${pgMark(p)}<strong>${e(p.name)}</strong>${pgBadge(p.id)}</span>
  <span class="pg-desc">${e(p.desc)}</span>
@@ -1198,13 +1210,16 @@ function pgDetail(id,selection='',tested=false){
  }
  if(live){
   if(p.record)return center.detail(p)
+  if(p.id==='aba')return abaqusResults(V,{dialog,pgDialog,pgInfo,pgHint,B,
+    refresh(){if(el.isConnected)$(el,'.pg-results').innerHTML=pgResults()}
+  })
   if(V.toolStatus&&['solid','ccx','gmsh'].includes(p.id)){
     const t=V.toolStatus(p.id)
     return pgDialog('插件详情',pgIntro(p)+'<h3>本机连接</h3>'+pgInfo(t.task,t.label)+pgInfo('允许操作',p.access)+
       pgHint(e(t.detail),t.ready?'ok':t.invalid?'err':''),
       B('close','返回目录')+B('pgSetup','本机配置','pri'))
   }
-  if(p.id==='cli')return pgDialog('Codex CLI',pgIntro(p)+pgHint('此卡片仅展示内置示例。可另行检测本机 Codex，为当前项目启用联网只读咨询。每次发送前须单独确认外发范围。'),
+  if(p.id==='cli')return pgDialog('Codex CLI',pgIntro(p)+pgHint('检测本机 Codex，为当前项目启用联网只读咨询。每次发送前须单独确认外发范围。'),
     B('close','返回目录')+B('pgAgent','打开 Agent')+B('pgCodex','连接 Codex','pri'))
   const action=B('pgInstall','添加插件','pri')
   return pgDialog('插件详情',pgIntro(p)+'<h3>接入范围</h3>'+pgInfo('交付阶段',p.stage)+pgInfo('允许操作',p.access)+
@@ -1305,7 +1320,7 @@ function pgDetail(id,selection='',tested=false){
  el.onclick=evt=>{const b=evt.target.closest('[data-a]');if(b&&el.contains(b))pgAction(b.dataset.a)};
  const tab=V.active?.(),target=node(requested)?.plugin||node(requested)?.solver||requested;
  function openRequested(){
-  const entry=target&&plugs.find(p=>p.id===target||p.key===target);
+  const entry=target&&plugs.find(p=>p.id===target||p.key===target||(['CLI','cli'].includes(target)&&p.key==='ce.codex.bracket'));
   if(entry&&tab?.k==='plugins'&&tab.id===requested&&!seenPluginTabs.has(tab)&&!dialog.open){
    seenPluginTabs.add(tab);pgDetail(entry.id)
   }
@@ -1313,7 +1328,7 @@ function pgDetail(id,selection='',tested=false){
  if(live){
   center=V.pluginCenter(V,{el,dialog,B,pgMark,pgIntro,pgInfo,pgHint,pgDialog,dependencies,
    update(cards,message){
-    plugs=[...cards,...builtins]
+    plugs=pluginCatalog(cards,builtins)
     $(el,'.pg-sub').textContent=message
     $(el,'.pg-results').innerHTML=pgResults()
     openRequested()

@@ -1,5 +1,7 @@
 # 当前进度与原型核对
 
+第 04、07 章 PL-05、AC-063–069 扩展。插件页按真实安装记录显示 Codex CLI，保留项目的默认项、摘要和授权。Abaqus 2026 LE 可检测版本、导入 odbAccess、读取系统专属的 ODB、记录复盘，并请求 CAE 打开结果副本。实机分别读取支架 981 条、拉伸试样 44 条节点位移。合成测试见 `tests/unit/test_abaqus_connection.py` 和 `frontend/tests/plugin-center.mjs`。原厂模型接管、自动回传与工作台派发 Abaqus 求解仍未开放。
+
 2026-12-28 · 个人版开发预览 · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
 
 第 07 章工程助手扩展已接入[项目脚本复盘](quickstart.md#7-给自己的项目启用脚本复盘rsi)。同一系统内支持跟踪版本、按条数或天数总结、导出、手动转工程记忆和草稿。实测覆盖支架项目和[拉伸回归算例](../examples/rsi/README.md)，后者用 Abaqus 2026 LE 与 CalculiX 2.24 分别核对位移及反力。Abaqus 通过本机命令行运行，工作台只读复盘。此项扩展不改变原 AC 放行状态。

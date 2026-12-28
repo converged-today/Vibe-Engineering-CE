@@ -1,7 +1,23 @@
 // 第 07 章 AC-018、067–069。文件均在内存中，模拟插件注册表和抽屉。
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {pluginSource,pluginCard,pluginCenter,checkedCoverage} from '../src/v1/plugin-center.js'
+import {pluginSource,pluginCard,pluginCenter,checkedCoverage,pluginCatalog} from '../src/v1/plugin-center.js'
+
+test('本机 Codex CLI 替代静态入口，保留真实插件摘要、连接状态和其他工具',()=>{
+  const record=sample()
+  record.id=record.manifest.id='ce.codex.bracket'
+  record.manifest.kind='cli'
+  record.manifest.name='Codex · 支架设计'
+  record.enabled=record.tested=record.default=true
+  const builtin=[{id:'cli'},{id:'aba'}]
+  const cli=pluginCard(record)
+  assert.equal(cli.name,'Codex CLI')
+  assert.equal(cli.record.manifest.name,'Codex · 支架设计')
+  assert.deepEqual(cli.readiness,['已连接','on'])
+  assert.deepEqual(pluginCatalog([cli],builtin),[cli,builtin[1]])
+  assert.deepEqual(pluginCatalog([],builtin),builtin)
+  assert.equal(pluginCatalog([pluginCard(sample())],builtin).length,3)
+})
 
 const file=(path,text='abc')=>({name:path.split('/').at(-1),webkitRelativePath:path,size:Buffer.byteLength(text),
   arrayBuffer:async()=>new TextEncoder().encode(text).buffer})

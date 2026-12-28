@@ -13,11 +13,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from vibe_engineering.agent.abaqus import Abaqus
 from vibe_engineering.api.analysis_bench import router as analysis_bench_router
 from vibe_engineering.api.analysis_trials import trials_router
 from vibe_engineering.api.archive_media import archive_media_router
 from vibe_engineering.api.assistant import assistant_router
-from vibe_engineering.api.capabilities import Capabilities, capabilities
+from vibe_engineering.api.capabilities import Capabilities, Feature, capabilities
 from vibe_engineering.api.cleanup import cleanup_router
 from vibe_engineering.api.document_pdf import document_router
 from vibe_engineering.api.material_library import material_library_router
@@ -103,7 +104,8 @@ def create_app(
     ).resolve()
     if agent_root.is_relative_to(workspace):
         raise ValueError("助手目录必须独立于工程工作区。")
-    app.include_router(assistant_router(workspace, agent_root))
+    abaqus = Abaqus(agent_root)
+    app.include_router(assistant_router(workspace, agent_root, abaqus))
     app.include_router(material_library_router(workspace))
 
     app.include_router(portable_router(workspace))
@@ -178,6 +180,7 @@ def create_app(
             return FileResponse(manual)
 
     catalog = capabilities(
+        abaqus=abaqus.ready,
         gmsh=gmsh is not None,
         solver=solver is not None,
         kit=personal_kit is not None,
@@ -196,7 +199,13 @@ def create_app(
 
     @app.get("/api/personal/capabilities")
     def get_capabilities() -> Capabilities:
-        return catalog
+        ready = abaqus.ready
+        if ready == catalog.features["abaqus-odb"].available:
+            return catalog
+        feature = Feature(available=ready, missing=[] if ready else ["abaqus-le"])
+        return catalog.model_copy(
+            update={"features": {**catalog.features, "abaqus-odb": feature}}
+        )
 
     store = FlowStore(workspace, initialize=False)
 
@@ -258,6 +267,7 @@ def create_app(
             response.headers["X-VE-Workspace"] = project
         if path == "/api/personal/session":
             response.headers.update(session_headers)
+            response.headers["X-VE-Abaqus-Odb"] = "1" if abaqus.ready else "0"
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         policy = "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"

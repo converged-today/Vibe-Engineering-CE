@@ -110,6 +110,10 @@ def _deck(file: Path) -> tuple[str, str]:
 
 
 def inspect_artifact(file: Path, launcher: Path | None) -> Fact:
+    return inspect_with_digest(file, launcher)[0]
+
+
+def inspect_with_digest(file: Path, launcher: Path | None) -> tuple[Fact, str]:
     kind = file.suffix.lower()
     names = {".pdf": "PyMuPDF", ".odb": "Abaqus", ".inp": "INP", ".dat": "DAT"}
     if kind not in names or not file.is_file() or file.is_symlink():
@@ -142,7 +146,7 @@ def inspect_artifact(file: Path, launcher: Path | None) -> Fact:
     version = digest((sha + status + detail).encode())
     return Fact(
         names[kind], "artifact", key, version, status, detail + f" 文件 SHA-256 {sha}"
-    )
+    ), sha
 
 
 def main() -> None:

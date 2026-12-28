@@ -287,10 +287,15 @@ class Host:
         current: Data = next((r for r in versions if r["digest"] == tool.digest), {})
         state, message = tool.state, tool.message
         if any(r["digest"] != tool.digest for r in versions):
-            state, message = (
-                "configured",
-                "已有其他 Codex 安装，请在插件中核对版本与配置。",
-            )
+            # 已手动安装的 CLI 可能与内置清单使用不同的包摘要。展示项目实际连接状态，
+            # 保持 configured，避免自动连接流程接管该安装或沿用其他版本的授权。
+            state = "configured"
+            selected = [r for r in versions if r["default"]]
+            if len(selected) == 1 or len(versions) == 1:
+                current = (selected or versions)[0]
+                message = "已保留 Codex CLI 的手动配置。请在插件与集成中管理连接。"
+            else:
+                message = "已安装多个 Codex CLI 版本，请在插件与集成中核对默认连接。"
         elif any(
             r["default"] and r["manifest"]["kind"] == "cli" and r["id"] != codex.ID
             for r in rows
@@ -302,7 +307,7 @@ class Host:
         flags = {k: bool(current.get(k)) for k in ("tested", "enabled", "default")}
         result: Data = {
             "id": codex.ID,
-            "digest": tool.digest,
+            "digest": current.get("digest", tool.digest),
             **flags,
             "state": state,
             "message": message,

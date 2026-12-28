@@ -82,7 +82,9 @@ test('桌面首启创建空白工程，检查工具不自动连接或派发，�
 
 test('工具校验失败与未安装分开，入口可在帮助中重开，不影响示例工作流',async({page})=>{
  const {dialog,click,check}=await setup(page,{platform:'win32',unavailable:['gmsh','kit']})
- await expect(dialog.locator('[data-state]')).toHaveText(['按项目连接','需修复','需修复','未配置'])
+ await expect(dialog.locator('[data-state]')).toHaveText(['按项目连接','需修复','需修复','未配置','未配置'])
+ await dialog.locator('[data-guide=aba]').click()
+ await expect(dialog.locator('#tool-aba')).toContainText('abaqus.json')
  await dialog.locator('[data-guide=gmsh]').click()
  await expect(dialog.locator('#tool-gmsh')).toContainText('启动校验未通过')
  await dialog.getByRole('button',{name:'查看内置示例'}).click()

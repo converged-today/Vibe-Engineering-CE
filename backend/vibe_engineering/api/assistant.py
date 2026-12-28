@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from vibe_engineering.agent.abaqus import Abaqus
 from vibe_engineering.agent.host import Host, lookup_receipt
 from vibe_engineering.application.session import (
     DamagedCAD,
@@ -27,6 +28,10 @@ from vibe_engineering.workspace.project_state import InvalidPatch, decode
 _REF = {"id", "digest"}
 _CALL = _REF | {"confirmed", "request_id"}
 _FIELDS = {
+    "abaqus-list": set(),
+    "abaqus-check": set(),
+    "abaqus-read": {"name"},
+    "abaqus-open": {"name", "digest", "confirmed"},
     "rsi": set(),
     "rsi_tick": set(),
     "rsi_review": set(),
@@ -83,7 +88,7 @@ def _validate(op: str, data: dict[str, Any]) -> None:
         raise ValueError("请求号无效。")
 
 
-def assistant_router(workspace: Path, root: Path) -> APIRouter:
+def assistant_router(workspace: Path, root: Path, abaqus: Abaqus) -> APIRouter:
     router = APIRouter(prefix="/api/personal/agent")
     lock = Lock()
     host: Host | None = None
@@ -131,6 +136,10 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
                 if host is None:
                     host = Host(root, workspace, commands)
             ctx = host.context(project, catalog, system)
+            if op.startswith("abaqus-"):
+                if ctx.revision != revision:
+                    raise ValueError("工程已变更，请回到当前系统重新核对。")
+                return abaqus.handle(ctx, op, data)
             if op == "codex-connect" and ctx.revision != revision:
                 raise ValueError("工程已变更，请重新确认连接。")
             if (op == "ask" or op.startswith("rsi")) and ctx.revision != revision:

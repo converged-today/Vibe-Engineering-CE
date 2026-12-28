@@ -44,10 +44,16 @@ export function pluginCard(record) {
       !Array.isArray(m.permissions)||!Array.isArray(m.capabilities))throw Error('本机插件清单或文件摘要不完整。')
   const [kind,icon]=kinds[m.kind]
   return {id:'installed-'+sha,key:id,record,icon,cat:'tools',color:'#4258a7',
-    name:m.name||id,desc:m.description||m.capabilities.join('、')||'查看清单和权限',
+    name:id==='ce.codex.bracket'&&m.kind==='cli'?'Codex CLI':m.name||id,
+    desc:m.description||m.capabilities.join('、')||'查看清单和权限',
     kind:kind+' '+m.version+(record.default?' · 默认':''),access:m.network?'申请联网':'本机',
     readiness:enabled===true?(tested===true?['已连接','on']:['待修复','fix']):['未连接','off'],
-    keys:[id,source.name,kind,m.version,...m.capabilities,...m.permissions].join(' ')}
+    keys:[id,m.name,source.name,kind,m.version,...m.capabilities,...m.permissions].join(' ')}
+}
+
+export function pluginCatalog(cards,builtins) {
+  const installed=cards.some(p=>p.key==='ce.codex.bracket'&&p.record.manifest.kind==='cli')
+  return [...cards,...builtins.filter(p=>p.id!=='cli'||!installed)]
 }
 
 const pluginRef=p=>({id:p.key,digest:p.record.digest})

@@ -1,18 +1,20 @@
 // 首次启动只创建用户明确填写的项目。工具可用性以本机服务的启动检查为准。
 export function localTool(V,key) {
   const s=V.session, windows=s.platform==='win32', desktop=s.desktop
-  const ready=!!({solid:s.hasKit,gmsh:s.hasMesh,ccx:s.hasModels})[key]
+  const ready=!!({solid:s.hasKit,gmsh:s.hasMesh,ccx:s.hasModels,aba:s.hasAbaqusOdb})[key]
   const invalid=s.unavailable?.includes(key==='solid'?'kit':key)
   const unsupported=key!=='solid'&&s.platform&&!windows
   const label=ready?'已就绪':invalid?'需修复':unsupported?'需 Windows':'未配置'
-  const name={solid:'SolidCraft',gmsh:'Gmsh',ccx:'CalculiX'}[key]
-  const task={solid:'原生建模',gmsh:'STEP 划分网格',ccx:'本机求解'}[key]
+  const name={solid:'SolidCraft',gmsh:'Gmsh',ccx:'CalculiX',aba:'Abaqus 2026 LE'}[key]
+  const task={solid:'原生建模',gmsh:'STEP 划分网格',ccx:'本机求解',aba:'读取本机 ODB'}[key]
   const usage={
+    aba:'从「插件与集成 → Abaqus」选择本系统的 ODB，读取末帧位移与反力，或在 CAE 打开副本。此连接不提交求解。',
     solid:'从「＋ → 独立 CAD 设计」打开编辑器，或用 Codex 提议支架尺寸。',
     gmsh:'从「＋ → 打开本地 STEP」生成网格。材料、支承和载荷需单独设置。',
     ccx:'可对已绑定的外部网格进行预检查和求解。STEP 静力分析还需要 Gmsh。'
   }
   const missing={
+    aba:'在助手目录中配置 abaqus.json，再到「插件与集成 → Abaqus」测试连接。详见快速开始的 Abaqus 小节。',
     solid:desktop?'将 personal-v1 发布附件 Vibe-Engineering-Personal-V1.zip 放入仓库根目录的 kit 文件夹，退出工作台后重新打开。':'完整解压 personal-v1 发布附件，用 --personal-kit 指定包含 SolidCraft 和手册的目录，重启服务。',
     gmsh:'按快速开始第 3 步准备 Gmsh 4.15.2 环境。'+(desktop?'放在仓库同级 ve-tools/gmsh，退出后重开。':'用 --gmsh-env 指定环境后重启服务。'),
     ccx:'按快速开始第 3 步准备 CalculiX 2.24。'+(desktop?'放在仓库同级 ve-tools/ccx.exe，退出后重开。':'用 --ccx 指定 ccx.exe 后重启服务。')
@@ -93,11 +95,11 @@ function showSetup(V,created=false) {
       <span class="ve-tag" data-state>${status}</span>${action}
       <div hidden class="ve-setup-detail" id="tool-${key}">${detail}</div>
     </div>`
-  const tools=['solid','gmsh','ccx'].map((key,i)=>{
+  const tools=['solid','gmsh','ccx',...(s.platform==='win32'?['aba']:[])].map((key,i)=>{
     const t=localTool(V,key)
     const toggle=`<button type="button" class="btn" data-guide="${key}" aria-expanded="false" aria-controls="tool-${key}">${t.ready?'使用说明':'如何配置'}</button>`
     const resource=key==='solid'&&!t.ready?`<p>下载地址</p><input readonly aria-label="个人版发布页地址" value="https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1">`:''
-    return row(['box','boxes','activity'][i],t.name,t.task,t.label,toggle,E(t.detail)+resource,key)
+    return row(['box','boxes','activity','file'][i],t.name,t.task,t.label,toggle,E(t.detail)+resource,key)
   }).join('')
   const title=first?'开始使用 Vibe Engineering':'本机配置'
   V.modal(title,`<section class="ve-setup" data-workbench-setup>
@@ -106,7 +108,7 @@ function showSetup(V,created=false) {
       ${own?B('projects','切换项目','layout-grid','btn'):B('quickProject','新建项目','plus','primary')}</div>
     ${created?'<p class="ve-setup-saved" role="status">已保存。现在可以连接助手，或直接进入空白工作台。</p>':''}
     <h3>本机工具</h3>
-    ${row('terminal','Codex','工程咨询与支架设计',s.hasAssistant?(own?'待检测':'按项目连接'):'服务未开放',
+    ${row('terminal','Codex CLI','工程咨询与支架设计',s.hasAssistant?(own?'待检测':'按项目连接'):'服务未开放',
       own&&s.hasAssistant?B('connectCodex','连接 Codex','','btn'):'<button class="btn" data-guide="cli" aria-controls="tool-cli" aria-expanded="false">如何连接</button>',
       s.hasAssistant?'请先新建或打开自己的项目。在本机安装 Codex CLI 并登录，连接时会检查登录状态。':'请升级并重启本机服务。','cli')}
     ${tools}
