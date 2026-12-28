@@ -21,6 +21,8 @@ import './agent.js'
 import './plugin-center.js'
 import './library.js'
 import {assistantClient} from './assistant-client.js'
+import {scheduleReviews} from './script-reviews.js'
+import './script-reviews.css'
 import {caseEvidence} from './external-evidence.js'
 import {benchKind,openBench} from './analysis-bench.js'
 import {canSimulate,openSimulation} from './analysis-trials.js'
@@ -58,6 +60,7 @@ try {
   view.evidence = el => mountEvidence(el, view.tickets)
   view.start(view.session.state)
   await view.session.flush()
+  scheduleReviews(view)
 } catch (error) {
   const shell = document.getElementById('shell')
   const message = document.createElement('p')

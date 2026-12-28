@@ -1,6 +1,11 @@
 # 当前进度与原型核对
 
-2026-12-25 · 个人版开发预览 · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
+2026-12-28 · 个人版开发预览 · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)
+
+第 07 章工程助手扩展已接入[项目脚本复盘](quickstart.md#7-给自己的项目启用脚本复盘rsi)。同一系统内支持跟踪版本、按条数或天数总结、导出、手动转工程记忆和草稿。实测覆盖支架项目和[拉伸回归算例](../examples/rsi/README.md)，后者用 Abaqus 2026 LE 与 CalculiX 2.24 分别核对位移及反力。Abaqus 通过本机命令行运行，工作台只读复盘。此项扩展不改变原 AC 放行状态。
+
+- 第 07、09 章，关联 AC-063–069。合成回归运行 `uv run pytest tests/unit/test_script_reviews.py tests/unit/test_agent_api.py` 和 `node --test frontend/tests/assistant-script-reviews.mjs frontend/tests/assistant-panel.mjs`，检查重复扫描、计时、暂停、并发、跨项目隔离和未发送草稿。
+- 本机验收使用「脚本复盘」查看支架已保存的两轮工程引用和四份 Abaqus 脚本快照。独立拉伸算例用 44 个节点和 10 个 C3D8 单元验证两种求解器，右端 U1 均为 0.005 mm，左端 X 向合反力均为 −1,000 N。更改最小时间增量后再次求解，脚本换版进入新一批复盘。结果只适用于该算例。
 
 **五个架构阶段均可运行，V1 仍有缺口。** 第 10 章矩阵共 75 项，含 57 项 P0、17 项 P1 和 1 项 P2。以下是分项证据，尚无整项工程放行记录。
 

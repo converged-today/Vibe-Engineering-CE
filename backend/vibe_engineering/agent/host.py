@@ -6,6 +6,7 @@ import secrets
 import sqlite3
 import threading
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Any
 from ..application.session import MissingReceipt, SessionCommand, SessionService
 from ..workspace.project import MissingCheckpoint, ProjectStore
 from ..workspace.project_files import entry
+from . import script_reviews
 from .actions import apply_setting, propose, valid_frequency
 from .coverage import inspect_coverage
 from .journal import Journal, Memory
@@ -246,6 +248,7 @@ class Host:
             self.runtime = Runtime({})
             self.configured = False
         self.journal = Journal(root)
+        self.review_root = root
         self.sessions = SessionService(workspace)
         self.lock = threading.RLock()
         self.tested: set[Plugin] = set()
@@ -566,6 +569,11 @@ class Host:
                     raise ValueError("调用已取消或插件已停用。")
                 self.registry.require(*plugin)
             return result
+        except Exception:
+            if op == "ask":
+                with suppress(OSError, ValueError, sqlite3.Error):
+                    script_reviews.note_call(self.review_root, ctx, data, False)
+            raise
         finally:
             with self.lock:
                 self.pending.pop(request, None)
@@ -637,6 +645,16 @@ class Host:
 
     def run(self, ctx: Context, op: str, data: Data) -> Data:
         scope = ctx.scope
+        if op in {
+            "rsi",
+            "rsi_tick",
+            "rsi_review",
+            "rsi_import",
+            "rsi_history",
+            "rsi_export",
+            "rsi_settings",
+        }:
+            return script_reviews.handle(self.review_root, ctx, op, data)
         if op == "list":
             with self.lock:
                 return self._list(scope)
@@ -678,4 +696,10 @@ class Host:
             self.journal.record(scope, name, op, "失败", detail)
             raise
         self.journal.record(scope, name, op, "成功", detail)
+        if op == "ask":
+            with suppress(OSError, ValueError, sqlite3.Error):
+                returned = not str(result.get("text", "")).startswith(
+                    ("Codex 未返回有效结果", "Codex 咨询超时", "Codex 答复不符合")
+                )
+                script_reviews.note_call(self.review_root, ctx, data, returned)
         return result

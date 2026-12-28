@@ -184,6 +184,40 @@ $features = (Invoke-RestMethod 'http://127.0.0.1:8778/api/personal/capabilities'
 
 本机参考结果为 R01 最大位移约 0.00829 mm，R02 约 0.00754 mm，Z 向支反力均约 +1,000 N。这里只核对联调流程，未做网格收敛或强度验收。当前自然语言建模限四孔双直筋支架和两条筋同步改宽。详见[开发指南](development.md#工程助手与插件)。
 
+## 7. 给自己的项目启用脚本复盘（RSI）
+
+按第 5 步启动带 `--agent-home` 的本机服务。新建项目与系统，打开 Flow 右侧的「工程助手 → 脚本复盘」。内置演示不收集记录。复盘按工程、目录项目、系统分别保存，未接入模型时也能使用。
+
+1. 展开「脚本目录与周期设置」，复制目录。将常用脚本放进该目录，后续在这里改版即可。也可以选择「导入脚本快照」一次性核对单个文件。快照通过本机服务提取摘要，不会跟踪原文件的后续修改。
+2. 默认每 **5 条新记录或 7 天** 总结一次，先满足的条件生效。计时从第一条待总结记录开始。保存后、页面切回时及当前页面可见期间每分钟检查一次。关页期间到期的记录会在下次打开该系统时补查。可设 1–100 条、1–90 天，也可暂停自动总结并保留记录，随时点「立即总结」。
+3. 查看本批要点、前后版本、需复核的脚本和来源。工作台已保存的 SolidCraft、Gmsh、CalculiX 记录只表示工程关联。Codex 支架咨询只登记调用状态与版本标识。需要读取真实文件时，按下文运行本机工具。
+4. 选择「整理为工程记忆」，填写适用条件、依据、验证过的做法，确认后才启用。记忆沿用项目级存储，同项目的其他系统可按对象召回。也可以从报告或召回结果「带入提问草稿」，先编辑内容，发送前检查外发范围。复盘不会自动外发、修改脚本、提交作业或批准结论。
+
+目录仅扫描本层最多 64 个脚本，单个不超过 512 KiB。Python 使用静态语法树识别部分工程调用，JS、MJS、PowerShell 记录版本与行数。脚本名称和来源相同、内容未变时去重。静态识别无法证明代码已执行。目录里的文件由你管理，复盘数据库只记录元数据和摘要，不保存脚本正文。请勿将敏感信息写入文件名。
+
+### 把命令行检查归入当前系统
+
+在「脚本目录与周期设置」点「复制 CLI 项目路径」，回到仓库根目录的 PowerShell。刚更新代码时先按前文重新同步 Python 环境、构建前端并重启服务。
+
+```powershell
+$project = Get-Clipboard -Raw
+$env:PYTHONUTF8 = '1'
+$tool = (Resolve-Path .\.venv\Scripts\vibe-tools.exe).Path
+& $tool --project $project scan
+& $tool --project $project inspect .\case.inp
+& $tool --project $project inspect .\case.dat
+& $tool --project $project inspect .\spec.pdf
+& $tool --project $project review
+& $tool --project $project export | Set-Content -Encoding UTF8 .\review.md
+```
+
+将示例文件名替换为自己的文件，按需选用命令。INP 仅盘点显式节点行和单元类型。DAT 支持单增量、各打印一组位移和节点力的 Abaqus 或 CalculiX 文本。PDF 通过 PyMuPDF 提取页数和字符数。ODB 需要本机 Abaqus 启动器，示例见[拉伸回归算例](../examples/rsi/README.md)。读取结果沿用原输入单位，必须核对模型、工况和输出集。
+
+- `settings --batch 8 --days 14` 设定周期，追加 `--pause` 暂停自动总结。手动 `review` 不会生成空报告。
+- `watch` 在终端保持打开时每分钟检查一次脚本目录与已有待总结记录，按 Ctrl+C 结束。它不读取工作台未保存的修改。结果文件需显式执行 `inspect`。
+- `export --report 2` 导出指定编号。面板显示最近 30 份报告，每组最多显示最新 100 条来源，导出包含该报告的所有来源。
+- 也可把 `--project` 指到独立的可写目录。该目录会包含 `scripts` 和 `reviews.sqlite3`。工作台的复盘库在本机助手目录下，不随工程 ZIP 迁移，迁移前按需另存 Markdown 和原脚本。
+
 ## 常见问题
 
 | 现象 | 处理方法 |

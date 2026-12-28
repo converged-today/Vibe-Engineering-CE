@@ -1,0 +1,23 @@
+#veagent .rsi-entry {font-size:12px;white-space:nowrap;color:#215eaa;background:#eef6ff;border-radius:6px;padding:5px 7px}
+#veagent .rsi-entry:hover {background:#ddeeff}
+.rsi {color:#25374c;line-height:1.65;font-size:13px;overflow-wrap:anywhere}
+.rsi[aria-busy=true] {opacity:.65;pointer-events:none}
+.rsi .rsi-row,.rsi .rsi-count,.rsi .rsi-path {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+.rsi .rsi-row>b,.rsi .rsi-count>div,.rsi .rsi-path code {flex:1;min-width:110px}
+.rsi .rsi-row span,.rsi small,.rsi .rsi-foot,.rsi .rsi-count>div>div {font-size:12px;color:#536981}
+.rsi .rsi-count {padding:10px 16px;border:1px solid #c2dbee;background:#f1f8ff;border-radius:9px}
+.rsi .rsi-count strong {color:#125f9c;font-size:24px;margin-right:4px}
+.rsi details {padding:9px 0;border-block:1px solid #e0e7ef;margin:12px 0}
+.rsi summary {cursor:pointer;color:#1f5787;font-weight:600}
+.rsi ul {margin:0;padding:0;list-style:none}
+.rsi ul li {border-top:1px solid #e5ecf1;margin-top:10px}
+.rsi .rsi-key {font:12px/1.6 Consolas,monospace;color:#395975}
+.rsi .rsi-detail {white-space:pre-wrap}
+.rsi .rsi-row .rsi-state {background:#edf4f8;padding:1px 7px;border-radius:5px;color:#31556e}
+.rsi .rsi-row .warning,.rsi .rsi-row .failed,.rsi [role=alert] {background:#fff4dc;color:#8c4a00}
+.rsi .rsi-summary {padding:9px 12px;background:#f5f7fa;border-left:3px solid #3c83b7}
+.rsi ol {padding-left:22px}
+.rsi .rsi-row input[type=number] {width:68px}
+.rsi select {max-width:100%}
+.rsi .rsi-path code {user-select:all;white-space:normal}
+.rsi .rsi-foot {margin-bottom:0}

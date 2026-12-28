@@ -151,6 +151,7 @@ export async function openSession(view) {
         pending = undefined
         revision = saved
         journal.afterSave()
+        view.afterScriptSave?.()
       } catch (error) {
         failure = error instanceof TypeError ? '保存失败，请检查本机服务后按 Ctrl+S 重试' : error.message
         lastWarning = failure

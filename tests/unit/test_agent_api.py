@@ -143,6 +143,45 @@ def bench(tmp_path: Path) -> Workbench:
     return Workbench(tmp_path)
 
 
+def test_script_reviews_scoped_to_user_system(bench: Workbench) -> None:
+    bench.post("rsi", error=409)
+    project = _project()
+    for row in project["systems"]:
+        row.extend([0, "user"])
+    project["states"]["ice"]["nodes"][0]["stepMesh"] = {
+        "versions": [
+            {
+                "mesh_id": "a" * 64,
+                "element_type": "C3D10",
+                "nodes": 1001,
+                "elements": 220,
+            }
+        ]
+    }
+    bench.save(project, 1)
+    bench.post("rsi_tick")
+    a = bench.post("rsi")
+    assert a["pending"] == 1 and "学习版" in a["inbox"][0]["detail"]
+    bench.post("rsi_settings", {"enabled": True, "batch": 2, "days": 5})
+    data = {"name": "model.py", "source": "import abaqus\nmdb.saveAs('private-label')"}
+    report = bench.post("rsi_import", data)
+    assert report["selected"] == 1 and report["pending"] == 0
+    assert "private-label" not in str(report)
+    assert "另存工程" in bench.post("rsi_export", {"report": 1})["markdown"]
+    bench.start()
+    assert bench.post("rsi_import", data)["pending"] == 0
+    assert not bench.post("memories")["items"]
+    b = bench.post("rsi", second=True)
+    assert a["folder"] != b["folder"] and not b["reports"] and not b["pending"]
+    assert b["settings"]["batch"] == 5
+    bench.post("rsi_history", {"report": 1}, second=True, error=409)
+    bench.post("rsi_export", {"report": True}, error=409)
+    bench.post("rsi_import", dict(data, path="C:/test"), error=409)
+    bench.post("rsi_import", dict(data, name="../test.py"), error=409)
+    bench.post("rsi_settings", {"enabled": True, "batch": 2, "days": 0}, error=409)
+    assert bench.post("rsi_review")["selected"] == 1
+
+
 def test_ask_grant_revoke_restart_and_duplicate(bench: Workbench) -> None:
     old = bench.snapshot()
     cli = bench.connect("cli")

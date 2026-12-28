@@ -1,6 +1,7 @@
 // 从本机插件目录读取项目默认 CLI。手动选择、待处理请求与授权只在当前窗口有效。
 import {confirmedReceipt, pendingReceipts, validHz} from './assistant-receipts.js'
 import {bracketPlan,bracketVolume,widthTarget} from './bracket.js'
+import {addReviewDraft, reviewDialog} from './script-reviews.js'
 
 function display(value) {
   if (typeof value === 'string') return value
@@ -180,7 +181,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
     const x = {...service, origin, question, request_id: crypto.randomUUID(), meshRecord:meshRecord(V,origin)}
     M('确认外发范围', note('CLI 服务 · ' + x.name + '（' + x.id + '）\n服务摘要 ' + x.digest + '\n问题\n' + question) +
       '<p>选中对象的 ID、类型、修订、工况、映射提示、网格与配置摘要</p>' + note(summary(origin)) +
-      '<p>仅本次只读咨询。不会附带工程记忆、历史会话、模型文件或日志。写入须单独授权。</p>' +
+      '<p>仅本次只读咨询。手动带入问题的内容会一并发送，不自动附加工程记忆、历史会话、模型文件或日志。写入须单独授权。</p>' +
       '<div class="ve-act">' + B('close','取消','','btn') +
       '<button class="primary" id="cliConfirm">确认发送</button></div>', body => {
         body.querySelector('#cliConfirm').onclick = () => {
@@ -500,6 +501,7 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
       '<div class="ve-act">' +
       (recall ? B('memory','管理条目','notebook-pen','btn') :
         B('cliLegacy','离线约定','','btn') + B('cliRecall','按当前对象召回','history','btn') +
+        (V.isExample?.() === false ? B('scriptReviews','脚本复盘','','btn') : '') +
         '<button class="primary" id="cliAdd">新增记忆</button>') +
       '</div><div id="cliItems">正在读取…</div>', async body => {
         const list = body.querySelector('#cliItems')
@@ -511,9 +513,15 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
           list.innerHTML = rows.map(item =>
             '<h3>' + E(item.title) + ' · ' + (item.active ? '已确认' : '已停用') + '</h3>' +
             note('条件 ' + item.condition + ' · 修订 ' + item.revision + '\n' + item.content + '\n证据 ' + item.evidence) +
-            (recall ? '' : '<button class="ve-q">编辑记忆</button>')).join('') ||
+            (recall ? '<button class="ve-q">带入提问草稿</button>' : '<button class="ve-q">编辑记忆</button>')).join('') ||
             note(recall ? '没有适用于当前对象的已确认记忆。' : '暂无工程记忆。')
-          list.querySelectorAll('button').forEach((button, i) => button.onclick = () => edit(x, rows[i]))
+          list.querySelectorAll('button').forEach((button, i) => button.onclick = () => {
+            if (!same(x) || !body.isConnected) return
+            if (!recall) return edit(x, rows[i])
+            if (!sameOrigin(origin,selected())) return toast('当前对象已变化，请重新召回')
+            const item = rows[i]
+            addReviewDraft(V,'工程记忆「'+item.title+'」','适用条件 · '+item.condition+'\n'+item.content)
+          })
         } catch (error) {
           if (same(x)) list.textContent = error.message
         }
@@ -552,6 +560,11 @@ export function assistantPanel(V, render, offlineMemory, dropDemo, visible = () 
   }
 
   Object.assign(V.actions, {
+    scriptReviews: () => {
+      if (!available() || V.isExample()) return toast('请在本机服务中打开自建系统')
+      const x=context()
+      reviewDialog(V,{request,active:()=>same(x),remember:item=>edit(x,{...item,condition:selected()?.node_id||''})})
+    },
     cliMapping: () => preview('请引用当前选区和网格证据解释映射歧义，列出需人工复核的项目。'),
     cliServices: services, cliReference: reference, cliBracket: bracket, cliCancel: cancel,
     cliGrant: () => authorize(false), cliContinuous: () => authorize(true),

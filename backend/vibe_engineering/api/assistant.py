@@ -27,6 +27,13 @@ from vibe_engineering.workspace.project_state import InvalidPatch, decode
 _REF = {"id", "digest"}
 _CALL = _REF | {"confirmed", "request_id"}
 _FIELDS = {
+    "rsi": set(),
+    "rsi_tick": set(),
+    "rsi_review": set(),
+    "rsi_import": {"name", "source"},
+    "rsi_history": {"report"},
+    "rsi_export": {"report"},
+    "rsi_settings": {"enabled", "batch", "days"},
     "list": set(),
     "memories": set(),
     "recall": set(),
@@ -50,6 +57,8 @@ def _validate(op: str, data: dict[str, Any]) -> None:
         required = required | ({"id"} if "id" in data else set())
     if required != data.keys():
         raise ValueError("请求字段不符合当前操作。")
+    if op.startswith("rsi"):
+        return  # 复盘服务逐项检查类型、范围，禁止透传工具命令。
     for name, value in data.items():
         if name in ("source", "arguments"):
             if not isinstance(value, dict):
@@ -120,7 +129,7 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
                 if host is None:
                     host = Host(root, workspace, commands)
             ctx = host.context(project, catalog, system)
-            if op == "ask" and ctx.revision != revision:
+            if (op == "ask" or op.startswith("rsi")) and ctx.revision != revision:
                 raise ValueError("工程已变更，请核对外发内容后重新发送。")
             return host.run(ctx, op, data)
         except (Conflict, ResyncRequired, RequestIdReused) as exc:
@@ -194,7 +203,9 @@ def assistant_router(workspace: Path, root: Path) -> APIRouter:
             raise HTTPException(415, "请提交 JSON。")
         body = bytearray()
         limit = (
-            (3 if operation in ("install", "preview", "invoke") else 1) * 1024 * 1024
+            (3 if operation in ("install", "preview", "invoke", "rsi_import") else 1)
+            * 1024
+            * 1024
         )
         async for chunk in request.stream():
             if len(body) + len(chunk) > limit:

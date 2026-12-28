@@ -18,6 +18,7 @@ dependencies = [
 [project.scripts]
 vibe-ce = "vibe_engineering.cli:main"
 vibe-ce-api = "vibe_engineering.api.server:main"
+vibe-tools = "vibe_engineering.tools.engineering:main"
 
 [dependency-groups]
 dev = ["httpx2>=2.18,<3", "mypy>=1.15", "pytest>=8", "ruff>=0.12"]
