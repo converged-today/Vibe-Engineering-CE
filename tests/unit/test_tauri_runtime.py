@@ -1,9 +1,11 @@
 """第 09、10 章 AC-070、074，运行时构建的隔离回归，不下载或运行外部工具。"""
 
+import json
 import sys
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -78,15 +80,16 @@ def test_mac_skips_development_paths(runtime: ModuleType, tmp_path: Path) -> Non
             config,
         ],
     )
-    (src / config).write_text(f"build_time_vars = {{'prefix': '{src}'}}", "utf-8")
+    prefix = json.dumps(str(src), ensure_ascii=False)
+    (src / config).write_text(f"build_time_vars = {{'prefix': {prefix}}}", "utf-8")
     exe, site = runtime.interpreter(src, dest, False)
     assert exe == dest / "bin/python3.12"
     assert site == dest / "lib/python3.12/site-packages"
     assert (dest / "lib/python3.12/LICENSE.txt").exists()
     assert not (dest / "lib/libpython3.12.dylib").exists()
     assert not list(dest.rglob("*.pyc"))
-    assert str(src) not in (dest / config).read_text("utf-8")
-    assert str(src) in (src / config).read_text("utf-8")
+    assert prefix not in (dest / config).read_text("utf-8")
+    assert prefix in (src / config).read_text("utf-8")
 
 
 @pytest.mark.parametrize("notice", ["COPYING", "licenses/LICENSE.md"])
@@ -126,9 +129,9 @@ def test_reuse_only_complete_build(
     runtime: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
-    calls = []
+    calls: list[tuple[Any, ...]] = []
 
-    def uv(*args):
+    def uv(*args: Any) -> None:
         calls.append(args)
         if args[0] == "python":
             src = args[args.index("--install-dir") + 1] / (
@@ -160,16 +163,16 @@ def test_cross_windows_checks_target_without_running_windows(
     runtime: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
-    calls: list[tuple] = []
+    calls: list[tuple[Any, ...]] = []
     checked: list[Path] = []
 
-    def uv(*args):
+    def uv(*args: Any) -> None:
         calls.append(args)
         if args[0] == "python":
             src = args[args.index("--install-dir") + 1] / args[-1]
             fixture_files(src, ["python.exe", "BUILD", "LICENSE.txt", "DLLs/_ssl.pyd"])
 
-    def forbid(*args):
+    def forbid(*args: object) -> None:
         pytest.fail("交叉构建不能运行 Windows 程序")
 
     monkeypatch.setattr(runtime, "uv", uv)

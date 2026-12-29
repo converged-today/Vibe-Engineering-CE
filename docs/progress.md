@@ -1,5 +1,7 @@
 # 当前进度与原型核对
 
+2026-12-29 · 第 09、10 章 AC-070、074 扩展。已生成并重新解压 [Windows x64 离线整包](quickstart.md#windows-离线整包一键启动)。本机隔离目录、最小 PATH 和不可用下载代理下，首启补齐 SolidCraft、Gmsh、CalculiX 和 Codex CLI，复启复用缓存。实测 Tauri 自检、支架 STEP 回读、PDF 读写、Gmsh 立方体 339 节点、CalculiX 拉伸算例轴向位移 0.005 mm 与合反力 −1000 N。原工程复用了工具和 Abaqus 2026 LE 配置。系统运行库已安装，缺失安装、校验失败及重启分支用合成测试覆盖。尚未在另一台干净的断网 Windows 上验收。
+
 第 04、07 章 PL-05、AC-063–069 扩展。插件页按真实安装记录显示 Codex CLI，保留项目的默认项、摘要和授权。Abaqus 2026 LE 可检测版本、导入 odbAccess、读取系统专属的 ODB、记录复盘，并请求 CAE 打开结果副本。实机分别读取支架 981 条、拉伸试样 44 条节点位移。合成测试见 `tests/unit/test_abaqus_connection.py` 和 `frontend/tests/plugin-center.mjs`。原厂模型接管、自动回传与工作台派发 Abaqus 求解仍未开放。
 
 2026-12-28 · 个人版开发预览 · 基线 `personal-v1 / 8660ff1` · [开发指南](development.md) · [后续计划](roadmap.md)

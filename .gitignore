@@ -54,5 +54,6 @@ blob-report/
 /src-tauri/gen/
 /src-tauri/runtime/
 /src-tauri/.build/
+/offline/
 *.key.pub
 *.sig

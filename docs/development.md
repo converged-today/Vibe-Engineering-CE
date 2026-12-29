@@ -208,6 +208,30 @@ uv run --locked python -I -B scripts/tauri_updates.py --version 0.1.0 --base-url
 
 构建命令不会发布文件。完成授权和安装复验后将更新附件与 `latest.json` 放到对应 GitHub Release。内置公钥的版本启动时或从托盘查询更新，下载和重启安装分别确认，校验签名与版本后复用退出保护。私钥、测试签名和真实工程不得入库。
 
+## 制作 Windows x64 离线整包
+
+对应第 09、10 章 AC-070、074。先按上节构建并自检 Windows Tauri，再在构建机准备一次 `offline/sources/`。打包程序只读本地介质，按 [PINS](../scripts/build_windows_offline.py) 与 [SYSTEM](../scripts/offline_windows.py) 中的 SHA-256 核验。前端、后台和第三方库沿用 Tauri 的装配清单。构建机上的工程、助手、登录目录、工具链和全局 Python 环境不参与复制。
+
+| 介质 | 构建机来源 |
+| --- | --- |
+| `Vibe-Engineering-Personal-V1.zip` | [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)，只取编辑器、手册及随附声明 |
+| `calculix_2.24_4win.zip`、`ccx_2.24.src.tar.bz2` | [CalculiX 2.24](https://www.dhondt.de/)，只使用 i4 静态程序，保留说明和对应源码 |
+| `python.3.12.10.nupkg`、`gmsh-4.15.2-py2.py3-none-win_amd64.whl` | [NuGet Python](https://www.nuget.org/packages/python/3.12.10)、[Gmsh wheel](https://pypi.org/project/gmsh/4.15.2/#files)，用于独立网格进程 |
+| `openai-codex-0.180.0-win32-x64.tgz`、`codex-LICENSE.txt` | 在介质目录运行 `npm pack @openai/codex@0.180.0-win32-x64 --ignore-scripts`，保留 [Codex 许可证](https://github.com/openai/codex/blob/main/LICENSE) |
+| `MicrosoftEdgeWebView2RuntimeInstallerX64.exe`、`vc_redist.x64.exe` | [WebView2 Evergreen 独立安装器 x64](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#offline-deployment)、[VC++ v14 x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)。使用完整离线安装器。微软链接内容会更新，需先核验数字签名、发布者及版本，复验后再更新锁定摘要。 |
+
+```powershell
+uv run --locked python -I -B scripts/build_windows_offline.py
+& '.\offline\windows-x64\一键启动.cmd' --check
+& '.\offline\windows-x64\一键启动.cmd' --prepare-only
+& '.\offline\windows-x64\一键启动.cmd' --self-test
+uv run --locked pytest -q tests/unit/test_offline_windows.py tests/unit/test_tauri_runtime.py
+```
+
+默认输出为 `offline/windows-x64/`、同名 ZIP 和 `.zip.sha256`。再次制作时可用 `--output offline/windows-x64-v2` 指定新目录。大文件只保存在构建机，Git 不跟踪 `offline/`。测试交付时只用 ZIP 和独立提供的摘要。受理工程路径时可沿用桌面参数。优先检查显式工具路径、`--tools`、当前用户工具目录、工程相邻的工具目录，再使用按版本隔离的离线缓存。不会重写全局 PATH，也不会替换已有 Abaqus 配置。
+
+离线包沿用 Windows Tauri 应用，入口跳过 NSIS 联网引导。仅支持 Windows x64，现阶段供本地验收。发布前还需核对组件再分发条件、对应源码和声明，完成发行签名及干净 Windows 实机断网验收。个人账号、Abaqus 安装介质、授权和业务工程不得混入通用包。
+
 ## macOS 日常开发
 
 [Tauri 窗口入口](../VibeEngineering-Tauri.command)依次查找用户应用目录、系统应用目录和本仓的 macOS 构建，按应用标识和运行文件排除旧 Swift 版。没有可用应用且构建工具已就绪时，首次启动会执行 `scripts/build_tauri.py --app-only`。已有应用时直接唤回，修改源码后需重新构建并打开对应产物。快捷方式仅保存在本机，遇到同名文件不会覆盖。
