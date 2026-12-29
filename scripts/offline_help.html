@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工作台离线使用说明 · Vibe Engineering CE</title>
+<style>
+body { max-width: 46rem; margin: 5vh auto; padding: 0 1.5rem; color: #243042;
+       font: 16px/1.8 system-ui, "Microsoft YaHei", sans-serif; }
+h1 { line-height: 1.35; font-size: 1.8rem; }
+h2 { margin-top: 2em; font-size: 1.2rem; color: #1c5572; }
+code { overflow-wrap: anywhere; background: #eff4f8; padding: .1rem .3rem; }
+li + li { margin-top: .65rem; }
+</style>
+<main>
+<p>Vibe Engineering CE　·　Windows x64 预览版</p>
+<h1>工作台离线使用说明</h1>
+<h2>从一个新项目开始</h2>
+<ol>
+<li>在项目中心选择「新建项目」，填写项目名和第一个系统名，点击「创建并打开」。</li>
+<li>在工作台选择「＋ → 独立 CAD 设计」，打开本地编辑器，完成建模并保存。第一次加载可能需要一些时间。</li>
+<li>需要分析时，先核对几何和单位，再划分网格，设置材料、支承与载荷。核对预检查结果后再确认计算。重新划分网格后，请重新检查原来的选面和约束。</li>
+</ol>
+<h2>连接在线助手</h2>
+<p>离线工作无需登录。需要在线助手时，联网双击解压目录中的「登录 Codex.cmd」，使用自己的账号登录。然后在工作台「本机配置」中连接 Codex，确认项目和发送内容。</p>
+<h2>保存、更新和排查</h2>
+<p>关窗会收起应用。退出请从 Windows 托盘选择「保存并退出」。默认工程保存在 <code>%LOCALAPPDATA%\org.vibeengineering.ce.desktop\workspace</code>，更新时先备份工程，再把新版本完整解压到另一个目录。</p>
+<p>双击「一键启动.cmd」可重新检测工具。校验失败时请核对 ZIP 的 SHA-256 并重新解压。Abaqus 需要本机另行安装和授权。</p>
+</main>
+</html>

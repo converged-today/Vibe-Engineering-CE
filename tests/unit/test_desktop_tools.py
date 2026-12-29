@@ -1,10 +1,12 @@
 """第 05、07、09 章。首启只探测本机条件，不启动真实建模和求解。"""
 
 import hashlib
+import subprocess
 import sys
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from zipfile import ZipFile
 
 import pytest
@@ -68,6 +70,44 @@ def test_corrupt_tool_never_substituted(tmp_path: Path, launcher: ModuleType) ->
         )
 
 
+def test_public_kit_only_ships_customer_help(
+    tmp_path: Path, launcher: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = import_module("build_windows_offline")
+    archive = tmp_path / "source.zip"
+    with ZipFile(archive, "w") as z:
+        z.writestr(launcher.TITLE + "/SolidCraft/embed.js", b"editor")
+        z.writestr(launcher.TITLE + "/" + launcher.MANUAL, b"internal manual")
+        z.writestr(launcher.TITLE + "/private.txt", b"private")
+    public = (builder.ROOT / "scripts/offline_help.html").read_text("utf-8").strip()
+    expected = {
+        "SolidCraft/embed.js": b"editor",
+        launcher.PUBLIC_HELP: (public + "\n").encode(),
+    }
+    digest = hashlib.sha256()
+    for name, data in sorted(expected.items()):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    for module in (builder, launcher):
+        monkeypatch.setattr(module, "PUBLIC_PAYLOAD", digest.hexdigest())
+    with ZipFile(archive) as z:
+        files = builder.public_kit(z)
+    assert files == expected
+    folder = tmp_path.resolve() / "public"
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    launcher.verify_kit(folder)
+    assert not (folder / launcher.MANUAL).exists()
+    with TestClient(
+        create_app(tmp_path / "project", personal_kit=folder),
+        base_url="http://localhost",
+    ) as client:
+        assert client.get("/" + launcher.MANUAL).content == files[launcher.PUBLIC_HELP]
+    (folder / launcher.PUBLIC_HELP).write_text("edited", encoding="utf-8")
+    with pytest.raises(ValueError, match="不一致"):
+        launcher.verify_kit(folder)
+
+
 def test_zip_verification_and_reopen(
     tmp_path: Path, launcher: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -125,13 +165,11 @@ def test_codex_mac_proxy_is_local_only(
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(codex_bracket, "getproxies", lambda: {"https": address})
 
-    def probe(argv, **opts):
+    def probe(argv: list[str], **opts: Any) -> subprocess.CompletedProcess[bytes]:
         assert opts["env"].get("HTTPS_PROXY") == (address if accepted else None)
-        return codex_bracket.subprocess.CompletedProcess(
-            argv, 0, stdout=b"codex-cli 1.2.3"
-        )
+        return subprocess.CompletedProcess(argv, 0, stdout=b"codex-cli 1.2.3")
 
-    monkeypatch.setattr(codex_bracket.subprocess, "run", probe)
+    monkeypatch.setattr(subprocess, "run", probe)
     result = codex_bracket.respond(
         {"schema": 1, "method": "probe"}, tmp_path / "cli", tmp_path
     )

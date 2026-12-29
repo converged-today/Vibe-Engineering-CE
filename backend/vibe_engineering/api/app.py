@@ -21,6 +21,7 @@ from vibe_engineering.api.assistant import assistant_router
 from vibe_engineering.api.capabilities import Capabilities, Feature, capabilities
 from vibe_engineering.api.cleanup import cleanup_router
 from vibe_engineering.api.document_pdf import document_router
+from vibe_engineering.api.kit import kit_help
 from vibe_engineering.api.material_library import material_library_router
 from vibe_engineering.api.modal import ModalArchive
 from vibe_engineering.api.personal import personal_router
@@ -172,7 +173,8 @@ def create_app(
 
     if personal_kit is not None:
         # 仅挂载指定的编辑器与开发手册，避免暴露上级目录和本机工程。
-        manual = personal_kit / "02-开发文档.html"
+        # 保留旧版工作台的帮助 URL，公开包仅提供本机使用说明。
+        manual = kit_help(personal_kit)
         app.mount("/SolidCraft", StaticFiles(directory=personal_kit / "SolidCraft"))
 
         @app.get("/02-开发文档.html")

@@ -2,6 +2,21 @@
 
 ## Windows 离线整包一键启动
 
+**[下载 windows-x64.zip（699.2 MiB）](https://github.com/converged-today/Vibe-Engineering-CE/releases/download/v0.1.0-preview.1/windows-x64.zip)** · [下载校验文件](https://github.com/converged-today/Vibe-Engineering-CE/releases/download/v0.1.0-preview.1/windows-x64.zip.sha256) · [GitHub Releases 发布页](https://github.com/converged-today/Vibe-Engineering-CE/releases/tag/v0.1.0-preview.1)
+
+当前客户版为 `v0.1.0-preview.1`，适用于 Windows x64。也可在发布页展开 **Assets**，下载上述两个文件到同一目录。GitHub 自动生成的 `Source code` 归档只含源码。离线版自带 SolidCraft 与客户使用说明，无需访问内部文档仓库。
+
+**解压前核对文件。** 这是未做发行签名的预览版。在下载目录打开 PowerShell，执行以下命令。若不匹配，请停止安装并从上述链接重新下载。
+
+```powershell
+$actual = (Get-FileHash -LiteralPath '.\windows-x64.zip' -Algorithm SHA256).Hash
+$expected = ((Get-Content -LiteralPath '.\windows-x64.zip.sha256' -Raw) -split '\s+')[0]
+if ($actual -ne $expected -or $actual -ne 'db8d4506dbb424ca5b46ef266eecd17a488c57b3d1f8b89503b522e83d1b5a95') {
+    throw '离线包与 v0.1.0-preview.1 的校验值不一致'
+}
+Write-Output '校验通过，可以解压'
+```
+
 拿到 `windows-x64.zip` 后，完整解压到本地磁盘，例如 `D:\VibeCE`，双击 **一键启动.cmd**。不要在压缩包预览里直接运行。若已经有一个工作台在运行，请先从托盘保存并退出。离线包已经带有桌面程序、编译好的界面、Python 3.12.16、PyMuPDF 和工具介质，无需自行配置 Python、Node.js、Rust 或环境变量。
 
 启动时会检查本机可用的组件。已有的兼容版本会继续使用。缺少或不兼容时，程序从 `packages` 补齐。解压目录中的 `app`、`packages`、清单和脚本请一起保留。

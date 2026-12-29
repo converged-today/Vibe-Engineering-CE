@@ -214,7 +214,7 @@ uv run --locked python -I -B scripts/tauri_updates.py --version 0.1.0 --base-url
 
 | 介质 | 构建机来源 |
 | --- | --- |
-| `Vibe-Engineering-Personal-V1.zip` | [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)，只取编辑器、手册及随附声明 |
+| `Vibe-Engineering-Personal-V1.zip` | 有权限的构建机从 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) 只取编辑器及随附声明，公开包使用 [客户使用说明](../scripts/offline_help.html) |
 | `calculix_2.24_4win.zip`、`ccx_2.24.src.tar.bz2` | [CalculiX 2.24](https://www.dhondt.de/)，只使用 i4 静态程序，保留说明和对应源码 |
 | `python.3.12.10.nupkg`、`gmsh-4.15.2-py2.py3-none-win_amd64.whl` | [NuGet Python](https://www.nuget.org/packages/python/3.12.10)、[Gmsh wheel](https://pypi.org/project/gmsh/4.15.2/#files)，用于独立网格进程 |
 | `openai-codex-0.180.0-win32-x64.tgz`、`codex-LICENSE.txt` | 在介质目录运行 `npm pack @openai/codex@0.180.0-win32-x64 --ignore-scripts`，保留 [Codex 许可证](https://github.com/openai/codex/blob/main/LICENSE) |
@@ -230,7 +230,9 @@ uv run --locked pytest -q tests/unit/test_offline_windows.py tests/unit/test_tau
 
 默认输出为 `offline/windows-x64/`、同名 ZIP 和 `.zip.sha256`。再次制作时可用 `--output offline/windows-x64-v2` 指定新目录。大文件只保存在构建机，Git 不跟踪 `offline/`。测试交付时只用 ZIP 和独立提供的摘要。受理工程路径时可沿用桌面参数。优先检查显式工具路径、`--tools`、当前用户工具目录、工程相邻的工具目录，再使用按版本隔离的离线缓存。不会重写全局 PATH，也不会替换已有 Abaqus 配置。
 
-离线包沿用 Windows Tauri 应用，入口跳过 NSIS 联网引导。仅支持 Windows x64，现阶段供本地验收。发布前还需核对组件再分发条件、对应源码和声明，完成发行签名及干净 Windows 实机断网验收。个人账号、Abaqus 安装介质、授权和业务工程不得混入通用包。
+离线包沿用 Windows Tauri 应用，入口跳过 NSIS 联网引导。客户预览版通过 [GitHub Releases](https://github.com/converged-today/Vibe-Engineering-CE/releases/tag/v0.1.0-preview.1) 发布，仅上传核验后的 `windows-x64.zip` 及同名 `.sha256` 文件。请使用新输出目录，切勿误传早期的本地验收包或构建介质。发布前检查嵌套的 `packages/SolidCraft.zip` 只含 `SolidCraft/` 与 `offline-help.html`，在独立用户目录复验首启和真实建模。旧版帮助链接在客户版中打开使用说明。内部开发手册、个人账号、Abaqus 安装介质、授权和业务工程均不进入客户版。
+
+预览版尚未做发行签名。正式发行前仍需完成组件分发条件、对应源码与声明复核，以及干净 Windows 实机断网验收。
 
 ## macOS 日常开发
 

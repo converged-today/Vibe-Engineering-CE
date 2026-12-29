@@ -14,9 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from build_tauri import stage as stage_resources
-from desktop_launch import EXPECTED, MANUAL, TITLE
+from desktop_launch import EXPECTED, PUBLIC_PAYLOAD, TITLE
 from offline_windows import APP, SYSTEM, checked, digest
 from tauri_runtime import inventory
+from vibe_engineering.api.kit import PUBLIC_HELP
 
 CAD = "Vibe-Engineering-Personal-V1.zip"
 CCX = "calculix_2.24_4win.zip"
@@ -37,6 +38,23 @@ PINS = {
 }
 
 
+def public_kit(cad: ZipFile) -> dict[str, bytes]:
+    # 保留工作台的本地帮助 URL，仅从发布附件中读取编辑器和随附声明。
+    files = {
+        name.removeprefix(TITLE + "/"): cad.read(name)
+        for name in cad.namelist()
+        if name.startswith(f"{TITLE}/SolidCraft/") and not name.endswith("/")
+    }
+    help_page = ROOT / "scripts/offline_help.html"
+    files[PUBLIC_HELP] = (help_page.read_text("utf-8").rstrip() + "\n").encode()
+    fingerprint = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        fingerprint.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    if fingerprint.hexdigest() != PUBLIC_PAYLOAD:
+        raise ValueError("离线版编辑器或使用说明与发布清单不符。")
+    return files
+
+
 def components(sources: Path, media: Path) -> dict[str, object]:
     index: dict[str, object] = {}
 
@@ -54,18 +72,7 @@ def components(sources: Path, media: Path) -> dict[str, object]:
         }
 
     with ZipFile(sources / CAD) as cad:
-        package(
-            "SolidCraft",
-            {
-                name.removeprefix(TITLE + "/"): cad.read(name)
-                for name in cad.namelist()
-                if not name.endswith("/")
-                and (
-                    name == f"{TITLE}/{MANUAL}"
-                    or name.startswith(f"{TITLE}/SolidCraft/")
-                )
-            },
-        )
+        package("SolidCraft", public_kit(cad))
     with ZipFile(sources / CCX) as ccx:
         package(
             "CalculiX",
@@ -169,7 +176,7 @@ def build(sources: Path, release: Path, output: Path) -> None:
             "工程保存在 %LOCALAPPDATA%\\org.vibeengineering.ce.desktop\\workspace。升级前请保存并退出。\n"
             "建模、网格和 CalculiX 可离线使用。要使用在线助手，请联网双击“登录 Codex.cmd”，"
             "并在工作台的本机配置里确认连接。Abaqus 需客户另有已授权的 2026 LE 安装。\n"
-            "此包用于本机验收。请保留许可证及来源声明，外部分发前核对各组件授权和发布签名。\n",
+            "此包为未做发行签名的预览版。请从 GitHub Releases 下载，核对 SHA-256，并保留许可证及来源声明。\n",
             encoding="utf-8-sig",
         )
         print("正在生成交付 ZIP…", flush=True)

@@ -28,6 +28,7 @@ from vibe_engineering.solver.job_catalog import registrations
 from vibe_engineering.solver.scheduler import LocalScheduler
 
 from .app import create_app
+from .kit import kit_complete
 
 type Data = dict[str, Any]
 
@@ -386,10 +387,7 @@ def arguments() -> Launch:
         parser.error("请先构建前端，并指定有效的本机端口。")
     if a.modal_deck and not a.ccx:
         parser.error("--modal-deck 需要 --ccx")
-    if a.personal_kit and not all(
-        (a.personal_kit / name).is_file()
-        for name in ("SolidCraft/embed.js", "02-开发文档.html")
-    ):
+    if a.personal_kit and not kit_complete(a.personal_kit):
         parser.error("请指定完整的 personal-v1 目录。")
     return Launch(
         a.workspace.resolve(),

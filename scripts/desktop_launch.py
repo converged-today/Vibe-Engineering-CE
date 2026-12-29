@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
+from vibe_engineering.api.kit import MANUAL, PUBLIC_HELP, kit_help
 from vibe_engineering.solver.r05 import check_solver
 from vibe_engineering.solver.step_mesh import check_gmsh
 
@@ -18,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TITLE = "Vibe-Engineering-开源个人版V1文档"
 ARCHIVE = "Vibe-Engineering-Personal-V1.zip"
 EXPECTED = "2f6b5d0e6d7f47ff6486dd7e61c54279c6e4667708295ce097c9900d09356616"
-MANUAL = "02-开发文档.html"
 # personal-v1 发布附件中实际提供给工作台的文件，含第三方声明和数据分片。
 PAYLOAD = "4358fc43d832c26155ce38444a38c673b9340ebef97f0f1b795e59af362ad495"
+# 公开离线包独立校验编辑器和客户使用说明。
+PUBLIC_PAYLOAD = "4fd83543abe4ca21f7492d2e44cdf54bf6f217381abf58f8ebd5dd76c92c7f1f"
 
 
 def digest(path: Path) -> str:
@@ -29,11 +31,11 @@ def digest(path: Path) -> str:
 
 
 def verify_kit(folder: Path) -> None:
-    for name in ("SolidCraft/embed.js", MANUAL):
-        entry = folder / name
+    help_page = kit_help(folder)
+    for entry in (folder / "SolidCraft/embed.js", help_page):
         if not entry.is_file() or entry.resolve() != entry or not entry.stat().st_size:
             raise ValueError("缺少 SolidCraft 或手册，请使用 personal-v1 完整发布包。")
-    entries = [folder / MANUAL, *(folder / "SolidCraft").rglob("*")]
+    entries = [help_page, *(folder / "SolidCraft").rglob("*")]
     fingerprint = hashlib.sha256()
     for entry in sorted(entries, key=lambda p: p.relative_to(folder).as_posix()):
         if entry.is_symlink() or entry.resolve() != entry:
@@ -44,8 +46,9 @@ def verify_kit(folder: Path) -> None:
             raise ValueError("编辑器文件异常。")
         fingerprint.update(entry.relative_to(folder).as_posix().encode() + b"\0")
         fingerprint.update(bytes.fromhex(digest(entry)))
-    if fingerprint.hexdigest() != PAYLOAD:
-        raise ValueError("编辑器或手册与 personal-v1 发布附件不一致，未加载。")
+    expected = PUBLIC_PAYLOAD if help_page.name == PUBLIC_HELP else PAYLOAD
+    if fingerprint.hexdigest() != expected:
+        raise ValueError("编辑器或手册与已核验的发布附件不一致，未加载。")
 
 
 def unpack(archive: Path, check: bool) -> Path:

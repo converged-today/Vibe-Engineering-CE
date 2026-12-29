@@ -4,6 +4,14 @@
 
 [快速开始 · 桌面工作台与 Codex 支架建模](docs/quickstart.md) · [开发指南](docs/development.md) · [当前进度与原型核对](docs/progress.md) · [后续计划](docs/roadmap.md)
 
+## Windows x64 离线下载
+
+**[下载客户版 windows-x64.zip（699.2 MiB）](https://github.com/converged-today/Vibe-Engineering-CE/releases/download/v0.1.0-preview.1/windows-x64.zip)** · [SHA-256 校验文件](https://github.com/converged-today/Vibe-Engineering-CE/releases/download/v0.1.0-preview.1/windows-x64.zip.sha256) · [发布说明 v0.1.0-preview.1](https://github.com/converged-today/Vibe-Engineering-CE/releases/tag/v0.1.0-preview.1)
+
+完整解压到本地目录，双击 **一键启动.cmd**。启动器先检查本机已有环境，缺少的组件从包内补齐。离线包已包含建模、网格和 CalculiX 求解工具，无需下载源码或另取 CAD 附件。首次使用在线助手时，联网双击 **登录 Codex.cmd**。Abaqus 需另行安装并授权。
+
+这是未做发行签名的预览版，请先按[快速开始](docs/quickstart.md#windows-离线整包一键启动)核对下载文件。应用自带客户使用说明。
+
 ## 本地启动
 
 **桌面安装版** 使用 Tauri 2，内含前端、Python 和本机服务。日常打开应用即可，无需启动终端。安装包可按[桌面构建](docs/development.md#tauri-2-桌面构建)生成，目前用于本地验证。
@@ -19,7 +27,9 @@
 
 首次点 **新建项目**，填写项目和系统名称，编号自动生成。保存后可直接工作，或在 **本机配置** 连接已登录的 Codex。缺少工具时，点「如何配置」查看步骤。以后可从底栏帮助重开配置。内置示例由你选择查看。
 
-- **原生建模**　将 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) `Vibe-Engineering-Personal-V1.zip` 放入托盘「打开工具目录」所示的目录，退出工作台后重开。启动器校验后提取 SolidCraft 和手册。
+以下两项供未使用离线整包的用户配置工具。
+
+- **原生建模**　有文档仓库访问权限时，将 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) `Vibe-Engineering-Personal-V1.zip` 放入托盘「打开工具目录」所示的目录，退出工作台后重开。启动器校验后提取 SolidCraft 和手册。
 - **网格与求解**　当前的 Gmsh 和 CalculiX 适配器需要 Windows。按[快速开始第 3 步](docs/quickstart.md#3-接入-solidcraftgmsh-和-calculix)准备工具，预检查、冻结输入和确认计算分开进行。
 
 **源码兼容入口** 仍保留。准备 [uv](https://docs.astral.sh/uv/)、[Node.js 24+](https://nodejs.org/) 和 npm。Mac 另需 Xcode 命令行工具，双击 `Vibe Engineering.command` 生成依赖源码的 Swift 应用。Windows 双击 `VibeEngineering.cmd` 启动 Edge 应用窗口，保留服务窗口。源码版使用 `kit/` 和 `workspace/preview`。已有工程按[工作区说明](docs/quickstart.md#直接打开工作台)打开。

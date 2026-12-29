@@ -6,6 +6,7 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
+from .kit import kit_complete
 
 
 def serve(
@@ -86,10 +87,7 @@ def main() -> None:
         parser.error("本机设计模式需要 --modal-archive 及独立的 --workspace")
     if args.web_dist and not (args.web_dist / "index.html").is_file():
         parser.error("请指定包含 index.html 的工作台构建目录")
-    if args.personal_kit and not all(
-        (args.personal_kit / name).is_file()
-        for name in ("SolidCraft/embed.js", "02-开发文档.html")
-    ):
+    if args.personal_kit and not kit_complete(args.personal_kit):
         parser.error("请指定完整的 personal-v1 目录")
     if (
         args.agent_home
