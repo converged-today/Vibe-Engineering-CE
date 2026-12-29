@@ -1,6 +1,7 @@
 import {activeConnectors,contactKinds,hasPreload,matched,requireJoint,same,savedContact,validateSettings,verifyFrozen}
   from './mechanics-state.js'
 import {axes,bindEditor,bindFaces,draftValues,fields,fmt} from './mechanics-fields.js'
+import {confirmCondition} from './condition-dialog.js'
 
 const drafts=new WeakMap()
 const connectedFaces=c=>c.type==='pin'?c.faces:[c.headEdge||c.head,c.thread||c.nutEdge||c.nut]
@@ -126,7 +127,9 @@ export function setupJoint(view,el,v,mesh,renderer) {
           if (!live()) return
           checkVersion(items)
           if (!same(v.joint,baseline)) throw Error('条件已变化，请重新检查。')
-          if (savedContact(v)&&!window.confirm('以连接器静力替换当前网格的接触工况？已冻结的作业不受影响。')) return
+          if (savedContact(v) && !await confirmCondition(view,v,form,
+              '以连接器静力替换当前网格的接触工况？已冻结的作业不受影响。')) return
+          checkVersion(items)
           for (const key of contactKinds) delete v[key]
           v.joint=structuredClone(conditions)
           current=baseline=conditions

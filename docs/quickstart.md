@@ -2,25 +2,28 @@
 
 ## 直接打开工作台
 
-准备 uv、Node.js 24+ 和 npm。Mac 另需 Xcode 命令行工具，缺少时执行 `xcode-select --install`。首次构建需要联网。
-
-1. **启动**　Mac 双击根目录的 `Vibe Engineering.command`，以后直接打开同目录的 `Vibe Engineering CE.app`。Windows 双击 `VibeEngineering.cmd`，保留配套服务窗口。
+1. **安装**　Mac 从 DMG 拖入应用程序，Windows x64 运行安装器。打开 Vibe Engineering CE，等待「从自己的项目开始」。安装版自带本机服务。只有源码开发需要准备 [开发环境](development.md#tauri-2-桌面构建)。
 2. **建项目**　点「新建项目」，填项目名和第一个系统名，例如“工装设计”和“夹紧机构”。展开「编号」可修改自动编号。点「创建并打开」，等待保存成功。
 3. **连接助手**　已安装并登录 Codex CLI 时，在「本机配置」点「连接 Codex」，核对项目后点「确认连接并设为默认」。每次发送问题前会列出外发内容。未连接时可手动工作，输入的草稿留在本机。
-4. **打开 CAD**　从[发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)取得 `Vibe-Engineering-Personal-V1.zip`，放入仓库的 `kit/` 文件夹。完全退出后重新启动，看到 SolidCraft「已就绪」即可点击「＋ → 独立 CAD 设计」，也可直接试第 6 步的建模问题。
+4. **打开 CAD**　从[发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1)取得 `Vibe-Engineering-Personal-V1.zip`，放入菜单栏或托盘「打开工具目录」显示的文件夹。完全退出后重新启动，看到 SolidCraft「已就绪」即可点击「＋ → 独立 CAD 设计」，也可直接试第 6 步的建模问题。
 
-**找不到配置时**，从底栏「帮助 → 本机配置」重新打开。Mac 关窗只收起，重启前从菜单栏 VE 选择「退出」。生成的应用依赖同级源码，移动时请保留整个文件夹。默认工作区为 `workspace/preview`。下面的手动教程使用另一套工作区，已有项目请沿用原目录。
+**Mac 窗口快捷方式**　在项目根目录双击 `VibeEngineering-Tauri.command`，首次会打开终端并创建 `Vibe Engineering Tauri.app` 快捷方式。以后双击快捷方式直接打开或唤回工作台，沿用 Tauri 的工作区。解压后脚本无法双击时，在项目根目录执行 `/bin/zsh -f ./VibeEngineering-Tauri.command`。原来的 `Vibe Engineering.command` 仍启动 Swift 兼容版。
+
+**退出和重开**　点关闭只收起。Mac 点击菜单栏 V 图标，Windows 右击托盘图标，选「显示工作台」「本机配置」或「保存并退出」。作业、写入、下载或未处理的表单可能阻止退出。工作台底栏也有「本机配置」。
+
+**已有工程**　安装版与源码版各有独立工作区。安装版默认在 Mac 的 `~/Library/Application Support/org.vibeengineering.ce.desktop/` 或 Windows 的 `%LOCALAPPDATA%\org.vibeengineering.ce.desktop\` 保存 `workspace`、`tools`、`assistant`。源码入口默认使用 `workspace/preview`、`kit/` 和同级 `../ve-tools/`。需要打开原目录时，先保存并退出两个版本，再给安装版程序传入 `--workspace "原工作区绝对路径"`。以前指定过助手目录时也要传入原 `--agent-home`。自定义参数只对当次启动有效。不要让两个服务同时写入同一工程。
 
 | 提示 | 下一步 |
 | --- | --- |
 | CLI 未安装或未登录 | 在终端安装 `npm install -g @openai/codex`，执行 `codex login`。首次安装后重启，再回到项目连接。不要在助手里输入密钥。 |
 | 待测试或手动配置 | 服务重启后点「重新测试 Codex」。手动配置从「插件与集成」测试并选为默认，工作台会保留原设置。 |
 | SolidCraft 需修复 | 核对第 3 步的发布包摘要。若已有损坏的解压目录，退出后先移走该目录留作备份，保留校验正确的 ZIP 再重开。 |
+| Windows 无法处理 PDF | 按提示安装 [微软 Visual C++ v14 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist?view=msvc-170) 的 x64 版本，重开后再试。 |
 | 需 Windows | Mac 可以保存原生模型、导出 STEP。当前 Gmsh 和 CalculiX 适配器只接受下文指定的 Windows 工具。 |
 
 ## Windows 手动安装与完整复算
 
-以下命令用于 Windows x64 和 PowerShell。用默认工作区的用户按需准备第 3 步的工具后重开桌面窗口即可。使用下文独立数据目录时，可在仓库根目录运行 `.\VibeEngineering.cmd --workspace ..\ve-data\workspace --agent-home ..\ve-data\agent`。
+以下命令用于 Windows x64 和 PowerShell。安装版只需按需准备工具。在第 1、3 步把 `$kit` 设为托盘「打开工具目录」显示的实际路径，保持各工具相邻，完成后保存退出并重开。使用安装版时跳过源码构建、手动解压 SolidCraft 和启动服务的命令。使用下文独立数据目录时，可在仓库根目录运行 `.\VibeEngineering.cmd --workspace ..\ve-data\workspace --agent-home ..\ve-data\agent`。
 
 ## 1. 安装基础环境
 
@@ -204,6 +207,8 @@ $tool = (Resolve-Path .\.venv\Scripts\vibe-tools.exe).Path
 ## 8. 在插件与集成中读取 Abaqus 结果
 
 Windows 本机服务可以检查 Abaqus 2026 学习版及其 `odbAccess` 模块。工作台按系统管理已有的 ODB，支持读取最后一步的最后一帧、登记到脚本复盘，以及在 Abaqus/CAE 中只读打开独立副本。这项连接不自动转换当前模型，也不提交 Abaqus 求解。求解器面板的原厂交接演练仍然独立。
+
+安装版先选托盘「打开助手目录」，将下方 `$agent` 替换为该目录的绝对路径。
 
 如果「插件与集成 → Abaqus」已显示「ODB 已就绪」，直接从下方第 1 步读取即可。配置新机器时，先核对安装来源，使用与启动参数 `--agent-home` 相同的助手目录，并填写真实的 2026 LE 启动器路径。以下 PowerShell 只用于首次创建配置，更新软件后请先核对新版启动器和原配置再更换摘要。
 

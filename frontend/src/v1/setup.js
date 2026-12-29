@@ -19,6 +19,13 @@ export function localTool(V,key) {
     gmsh:'按快速开始第 3 步准备 Gmsh 4.15.2 环境。'+(desktop?'放在仓库同级 ve-tools/gmsh，退出后重开。':'用 --gmsh-env 指定环境后重启服务。'),
     ccx:'按快速开始第 3 步准备 CalculiX 2.24。'+(desktop?'放在仓库同级 ve-tools/ccx.exe，退出后重开。':'用 --ccx 指定 ccx.exe 后重启服务。')
   }
+  if(globalThis.window?.__VE_TAURI__){
+    const guide='从系统托盘选「打开工具目录」，'
+    missing.aba='从系统托盘选「打开助手目录」，按快速开始的 Abaqus 小节配置 abaqus.json。重新启动后到「插件与集成 → Abaqus」测试连接。'
+    missing.solid=guide+'将 personal-v1 发布附件 Vibe-Engineering-Personal-V1.zip 放入其中。选「保存并退出」后重开工作台。'
+    missing.gmsh=guide+'按快速开始第 3 步在其中准备 gmsh 目录（4.15.2）。保存退出后重开。'
+    missing.ccx=guide+'放入已核验的 CalculiX 2.24，文件名为 ccx.exe。保存退出后重开。'
+  }
   const detail=ready?usage[key]:unsupported?'当前版本只接入 Windows 工具链。可在本机准备资料和设计，转到 Windows 继续。':
     (invalid?'启动校验未通过，请先核对文件完整性和版本。':'')+missing[key]
   return {name,task,ready,label,detail,invalid}
@@ -68,9 +75,11 @@ function createProject(V) {
       }
       busy=true
       const id=V.uid('sys')
-      db.catalog.push([p,name,'user'])
-      db.systems.push([id,p,part,c,'blank',0,'user'])
-      V.cmd('sys:'+id)
+      const opened=await V.switchSystem(id,()=>{
+        db.catalog.push([p,name,'user'])
+        db.systems.push([id,p,part,c,'blank',0,'user'])
+      })
+      if(!opened){busy=false;return}
       V.modal('正在保存项目','<p role="status" data-saving-project>正在写入本机工作区…</p>')
       const saving=document.querySelector('[data-saving-project]')
       const saved=await V.session.flush()
@@ -88,18 +97,19 @@ function showSetup(V,created=false) {
   const {session:s,button:B,esc:E,ico:I}=V, db=V.db(), system=db.systems.find(row=>row[0]===db.index)
   const project=db.catalog.find(row=>row[0]===system[1])
   const own=!V.isExample(), first=!db.systems.some(row=>row[6]!=='builtin')
-  const row=(icon,title,caption,status,action,detail,key)=>`
+  const row=(icon,title,caption,status,action,detail,key,tone)=>`
     <div class="ve-setup-tool" data-local-tool="${key}">
       <span class="ve-setup-icon">${I(icon,19)}</span>
       <div><b>${title}</b><div class="ve-sub">${caption}</div></div>
-      <span class="ve-tag" data-state>${status}</span>${action}
+      <span class="ve-tag" role="status" data-state="${tone}">${status}</span>${action}
       <div hidden class="ve-setup-detail" id="tool-${key}">${detail}</div>
     </div>`
   const tools=['solid','gmsh','ccx',...(s.platform==='win32'?['aba']:[])].map((key,i)=>{
     const t=localTool(V,key)
     const toggle=`<button type="button" class="btn" data-guide="${key}" aria-expanded="false" aria-controls="tool-${key}">${t.ready?'使用说明':'如何配置'}</button>`
     const resource=key==='solid'&&!t.ready?`<p>下载地址</p><input readonly aria-label="个人版发布页地址" value="https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1">`:''
-    return row(['box','boxes','activity','file'][i],t.name,t.task,t.label,toggle,E(t.detail)+resource,key)
+    return row(['box','boxes','activity','file'][i],t.name,t.task,t.label,toggle,E(t.detail)+resource,key,
+      t.ready?'ready':t.invalid?'check':'idle')
   }).join('')
   const title=first?'开始使用 Vibe Engineering':'本机配置'
   V.modal(title,`<section class="ve-setup" data-workbench-setup>
@@ -110,7 +120,7 @@ function showSetup(V,created=false) {
     <h3>本机工具</h3>
     ${row('terminal','Codex CLI','工程咨询与支架设计',s.hasAssistant?(own?'待检测':'按项目连接'):'服务未开放',
       own&&s.hasAssistant?B('connectCodex','连接 Codex','','btn'):'<button class="btn" data-guide="cli" aria-controls="tool-cli" aria-expanded="false">如何连接</button>',
-      s.hasAssistant?'请先新建或打开自己的项目。在本机安装 Codex CLI 并登录，连接时会检查登录状态。':'请升级并重启本机服务。','cli')}
+      s.hasAssistant?'请先新建或打开自己的项目。在本机安装 Codex CLI 并登录，连接时会检查登录状态。':'请升级并重启本机服务。','cli',s.hasAssistant?'available':'idle')}
     ${tools}
     <p class="ve-sub">连接助手不会发送工程。提问、创建模型和提交计算需要分别确认。</p>
     <div class="ve-act">${own?B('quickProject','新建项目','plus','btn'):B('projects','项目中心','layout-grid','btn')}
@@ -130,12 +140,14 @@ function showSetup(V,created=false) {
     V.assist.request('codex-status',{}).then(info=>{
       if(!panel.isConnected||scope!==V.assist.scope())return
       const connected=info.enabled&&info.tested&&info.default&&['available','configured'].includes(info.state)
+      status.dataset.state=connected?'ready':info.state==='available'?'available':'check'
       status.textContent=connected?'已连接':({missing:'未安装','signed-out':'未登录',available:'已登录',configured:'手动配置',error:'需修复'})[info.state]||'待核对'
       const button=cli.querySelector('button')
       if(connected){
         button.textContent='打开助手'
         button.dataset.ve='setupAgent'
       }else if(info.state==='available'&&info.enabled&&info.default){
+        status.dataset.state='check'
         status.textContent='待测试'
         button.textContent='重新测试 Codex'
       }else if(info.state!=='available'){
@@ -144,7 +156,11 @@ function showSetup(V,created=false) {
         detail.textContent=({missing:'请在终端安装 npm install -g @openai/codex，执行 codex login 后重开工作台。','signed-out':'请在终端执行 codex login，完成登录后点「连接 Codex」。'})[info.state]||info.message||'请在插件与集成中核对服务。'
         if(info.state==='configured'){button.dataset.ve='plugins';button.textContent='打开插件'}
       }
-    }).catch(()=>{if(panel.isConnected)status.textContent='未能检测'})
+    }).catch(()=>{
+      if(!panel.isConnected)return
+      status.dataset.state='check'
+      status.textContent='未能检测'
+    })
   },580)
 }
 

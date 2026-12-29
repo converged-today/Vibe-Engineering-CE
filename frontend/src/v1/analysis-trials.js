@@ -4,6 +4,7 @@ import {samples,compareReadings,readingPair} from './trial-points.js'
 import {identity,checkReceipt,checkHistory,checkExtraction} from './trial-evidence.js'
 import {mountCurves} from './trial-curves.js'
 import {same} from './mechanics-state.js'
+import {askUser} from './desktop-dialog.js'
 import {bindThermalSources,checkedResult,checkValidation,spectrum,validationRows} from './validation-runs.js'
 
 export {checkReceipt}
@@ -119,7 +120,7 @@ export function openSimulation(view,node,validation=false){
         for(const button of list.querySelectorAll('[data-withdraw]')){
           button.onclick=()=>action(async()=>{
             const job=tickets[Number(button.dataset.withdraw)]
-            if(!confirm('撤销尚未领取的算例票据 '+job.ticket_id+'？'))return
+            if(!await askUser(button,'撤销尚未领取的算例票据 '+job.ticket_id+'？'))return
             await request('cancel',identity(job))
             await history()
           })

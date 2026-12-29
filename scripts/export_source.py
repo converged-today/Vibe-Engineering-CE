@@ -36,7 +36,7 @@ GUIDE = f"""Vibe Engineering CE 开源源码包
 
 1. 解压前使用可信来源的 scripts/export_source.py verify 包路径 --sha256 独立取得的摘要 校验。
 2. 许可见 LICENSE，第三方声明见 frontend/public/Lucide-LICENSE.txt、NOTICE-V2.7.txt。
-3. SOURCE-MANIFEST.json 列出文件、原件剔除记录与依赖。Python 和 npm 的锁文件为 uv.lock 和 frontend/package-lock.json。
+3. SOURCE-MANIFEST.json 列出文件、原件剔除记录与依赖。锁文件为 uv.lock、frontend/package-lock.json 和 src-tauri/Cargo.lock。
 4. 安装与启动见 README.md。安装依赖需要联网或已有缓存，包内未附开发环境、建模内核和求解器。
 5. 本包保留内置工程演练和自建工程。可导入自己的受支持文件。缺件处将显示提示。
 6. 运行 docs/development.md 中的 Python 与 Node 单测。仅依赖明确剔除原件的用例会标注缺件。

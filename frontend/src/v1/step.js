@@ -10,6 +10,7 @@ import {bindCaseCopy,bindCaseHistory,guardMesh,stepCaseView,meshTemplate} from '
 import {bindMeshActions,compatibleIndex} from './mesh-actions.js'
 import {replayCover,replayHistory} from './cover-replay.js'
 import {bindMeshPlan,canPlan} from './step-plan.js'
+import {offerDiscard,staticEditLocation} from './statics-drafts.js'
 
 const endpoint='/api/personal/step-mesh'
 const originalProfiles=[['gap-refined','曲面接触加密'],['clamp-refined','螺栓圆边加密']]
@@ -842,8 +843,12 @@ async function showMesh(view,el,id,statics=false) {
 }
 
 export function installStepMesh(view) {
+  view.staticEditLocation=()=>staticEditLocation(view)
+  view.hasStaticEdits=()=>!!view.staticEditLocation()
   view.statics=(el,id)=>showMesh(view,el,id,true).catch(error=>{
-    if (el.isConnected) el.textContent='无法打开静力分析。'+error.message
+    if (!el.isConnected) return
+    el.textContent='无法打开静力分析。'+error.message
+    offerDiscard(view,el,view.node(id))
   })
   view.staticResult=(el,key,analysis)=>{
     el.textContent='正在核对冻结输入、运行号及原始场…'

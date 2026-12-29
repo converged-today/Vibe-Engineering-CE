@@ -26,6 +26,15 @@ test('生产构建独立资源保留原字节、相对路径、手册完整性�
  const paths=[...files.keys()].filter(path=>path.startsWith('assets/'))
  assert.deepEqual(Object.keys(assets).sort(),paths.sort())
  for(const path of paths)assert.equal(digest(files.get(path)),assets[path],path)
+ // 桌面中英文字体和许可必须能随包离线使用。仅用 CSS @import 会漏掉 Vite 的许可收集。
+ const notices=String(files.get('frontend-licenses.md'))
+ for(const family of ['inter','noto-sans-sc']){
+  const fonts=paths.filter(p=>p.startsWith('assets/'+family+'-')&&p.endsWith('.woff2'))
+  assert.ok(fonts.length,family)
+  for(const path of fonts)assert.equal(Buffer.from(files.get(path)).subarray(0,4).toString(),'wOF2')
+  const license=await readFile(root+'node_modules/@fontsource-variable/'+family+'/LICENSE','utf8')
+  assert.ok(notices.includes(license.trim()),family+' OFL')
+ }
  const js=files.get(index.match(/src="\.\/(assets\/index-[\w-]+\.js)"/)[1])
  const scripts=result.output.filter(item=>item.type==='chunk').map(item=>item.code).join('\n')
  const revisionPaths=paths.filter(p=>p.includes('native-revision-A-'))

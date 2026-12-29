@@ -38,13 +38,13 @@ const actions=cli||demo?prompts().map((x,i)=>B('ask:'+i,x,'arrow-up-right','ve-q
  B('docs','查看工程资料','arrow-up-right','ve-q')+B('plugins','查看插件和求解器','arrow-up-right','ve-q')+B('jobs','查看作业日志','arrow-up-right','ve-q')
 pane.innerHTML=`<div class="ve-row"><h3 class="ve-row">${I('sparkles',18)} 工程助手</h3><div class="ve-fill"></div>${!V.isExample()&&panel.available()?B('scriptReviews','脚本复盘','','rsi-entry','title="脚本复盘 · RSI"'):''}${B('memory','','notebook-pen','','title="工程记忆"')}${B('chats','','history','','title="会话记录"')}${B('newchat','','plus','','title="新会话"')}</div>
 <div class="ve-row"><span class="ve-tag ve-ellipsis">${I(V.typeIcon[n?.type])}${E(n?.name||'未选择对象')}</span><span class="ve-sub">${E(n?.rev)}</span></div>
-<div class="ve-thread">${s.messages.length?'':`<div style="padding:22px 4px 12px"><strong>从当前工程开始</strong><p class="ve-sub">${welcome}</p></div>${actions}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.origin&&!m.user?B('cliReference:'+i,'回看引用与证据','history','ve-q'):''}${!V.isExample()&&bracketPlan(m)?B('cliBracket:'+i,'核对尺寸并建模','box','ve-q'):''}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}${panel.controls()}${connect}</div>
+<div class="ve-thread">${s.messages.length?'':`<div style="padding:var(--ve-welcome-padding,22px 4px 12px)"><strong>从当前工程开始</strong><p class="ve-sub">${welcome}</p></div>${actions}`}${s.messages.map((m,i)=>`<div class="ve-msg ${m.user?'user':''}">${!m.user?'<span class="ve-sub">工程助手　·　'+E(m.ctx)+'</span><br>':''}${E(m.text)}${m.origin&&!m.user?B('cliReference:'+i,'回看引用与证据','history','ve-q'):''}${!V.isExample()&&bracketPlan(m)?B('cliBracket:'+i,'核对尺寸并建模','box','ve-q'):''}${m.go?B('carry:'+i,E(m.title),'arrow-up-right','ve-q'):''}</div>`).join('')}${panel.controls()}${connect}</div>
 <div class="ve-row">${mode}<div class="ve-fill"></div>${service}</div>
 <div class="ve-prompt"><textarea id="vask" aria-label="提问" placeholder="${cli||demo?'描述目标，按 Enter 发送…':'写下问题，连接 CLI 后发送…'}"  maxlength="1600" rows="3">${E(s.chatDraft||'')}</textarea><div class="ve-row">${B('find','引用对象','at-sign','ve-sub')}<div class="ve-fill"></div>${B('send',cli||demo?'发送':'选服务','arrow-up','primary')}</div></div><div class="ve-sub">${hint}</div>`
 $('vask').oninput=e=>s.chatDraft=e.target.value
 if(focus){$('vask').focus({preventScroll:true});$('vask').setSelectionRange(...focus)}
 $('vask').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send()}}
-pane.querySelector('.ve-thread').scrollTop=1e6
+if(s.messages.length||!V.session?.desktop)pane.querySelector('.ve-thread').scrollTop=1e6
 }
 function send(i){
 if(V.selectedPosition?.(S()))return

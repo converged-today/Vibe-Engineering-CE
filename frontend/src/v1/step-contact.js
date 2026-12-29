@@ -1,5 +1,6 @@
 // 只把本机候选带入编辑器。检测、应用、冻结和提交均为独立动作。
 import {checkConnectors,savedContact,contactKinds,availableKind,hasPreload,mechanicsName,matched} from './mechanics-state.js'
+import {confirmCondition} from './condition-dialog.js'
 import {resumeMechanics,discardMechanics,inspectMechanics,replaceContact,contactHint,selectedKind} from './step-mechanics.js'
 const value=n=>String(Number(n.toPrecision(7)))
 const mounted=(el,version,view)=>el.isConnected && view.stepActive() && view.s.nodes.some(n=>
@@ -55,9 +56,10 @@ export function setupContact(view,el,version,mesh,renderer) {
       reset()
     })
   }
-  clear.onclick=()=>{
+  clear.onclick=async()=>{
     const kind=savedContact(version)
-    if (!kind || !mounted(el,version,view) || !window.confirm('删除本版已应用的接触与边界条件？原票据和连接器保留。')) return
+    if (!kind || !mounted(el,version,view) || !await confirmCondition(view,version,clear,
+        '删除本版已应用的接触与边界条件？原票据和连接器保留。')) return
     delete version[kind]
     discardMechanics(version)
     view.save()
@@ -169,7 +171,7 @@ export function setupContact(view,el,version,mesh,renderer) {
       editor.querySelector('[data-review]').textContent=`全部实体　已查看 ${seen.size}/2`
     }
     editor.querySelector('[data-cancel]').onclick=reset
-    form.onsubmit=event=>{
+    form.onsubmit=async event=>{
       event.preventDefault()
       if (apply.disabled || !confirmed.checked || seen.size!==2 || !mounted(el,version,view)) return
       const num=k=>form.elements.namedItem(k).valueAsNumber
@@ -178,12 +180,16 @@ export function setupContact(view,el,version,mesh,renderer) {
         alert.textContent='压紧合力除以面积和弹性模量须在 1e−7 至 0.001 之间。'
         return
       }
-      current={...pairData(pair),guide:'xmin-ymin',young_mpa:num('young_mpa'),poisson:num('poisson'),force_n:num('force_n')}
-      if (!replaceContact(version,'contact',current,alert)) return
+      const settings={...pairData(pair),guide:'xmin-ymin',young_mpa:num('young_mpa'),poisson:num('poisson'),force_n:num('force_n')}
+      apply.disabled=true
+      if (!await replaceContact(view,version,'contact',settings,alert,form)) {
+        apply.disabled=!confirmed.checked
+        return
+      }
+      current=settings
       clear.hidden=false
       view.save()
       check.disabled=false
-      apply.disabled=true
       alert.textContent=''
       editor.querySelector('[data-all]').click()
       view.toast('已应用接触和边界条件，请预检查')

@@ -3,9 +3,11 @@
 import importlib.util
 import json
 import sys
+import tarfile
 from base64 import b64encode
 from email.message import Message
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -21,19 +23,30 @@ _spec.loader.exec_module(audit)
 _SAMPLE = "examples/personal-v1/example.step"
 
 
+def crate(name: str, *, declared: str | None = None) -> bytes:
+    out = BytesIO()
+    manifest = f'[package]\nname = "{declared or name}"\nversion = "2.0.0"\nlicense = "MIT"\n'.encode()
+    with tarfile.open(mode="w:gz", fileobj=out) as tar:
+        member = tarfile.TarInfo(f"{name}-2.0.0/Cargo.toml")
+        member.size = len(manifest)
+        tar.addfile(member, BytesIO(manifest))
+    return out.getvalue()
+
+
 @pytest.fixture
-def files(monkeypatch: pytest.MonkeyPatch) -> Files:
+def files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Files:
     manifest = {
+        "name": "example",
         "license": "AGPL-3.0-only",
-        "dependencies": {"test-package": "^1"},
-        "devDependencies": {},
+        "dependencies": {},
+        "devDependencies": {"@tauri-apps/cli": "2.0.0"},
     }
     lock = {
         "": manifest,
-        "node_modules/test-package": {
-            "version": "1.0.0",
+        "node_modules/@tauri-apps/cli": {
+            "version": "2.0.0",
             "license": "MIT",
-            "resolved": "https://registry.npmjs.org/test-package/-/test-package-1.0.0.tgz",
+            "resolved": "https://registry.npmjs.org/@tauri-apps/cli/-/cli-2.0.0.tgz",
             "integrity": "sha512-" + "a" * 86 + "==",
         },
     }
@@ -53,7 +66,50 @@ def files(monkeypatch: pytest.MonkeyPatch) -> Files:
         }
     ).encode()
     monkeypatch.setattr(audit, "_REGISTER_SHA", sha256(origins).hexdigest())
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    cache = tmp_path / "cargo/registry/cache/index.crates.io-fixture"
+    cache.mkdir(parents=True)
+    cargo_lock = """version = 4
+[[package]]
+name = "example"
+version = "0.1.0"
+dependencies = ["tauri", "tauri-build"]
+"""
+    for name in ("tauri", "tauri-build"):
+        archive = crate(name)
+        (cache / f"{name}-2.0.0.crate").write_bytes(archive)
+        cargo_lock += f"""[[package]]
+name = "{name}"
+version = "2.0.0"
+source = "{audit._CRATES}"
+checksum = "{sha256(archive).hexdigest()}"
+"""
+    icon = b"<svg/>"
+    monkeypatch.setattr(audit, "_TAURI_ICON_SHA", sha256(icon).hexdigest())
     bodies = {
+        **dict.fromkeys(audit._DESKTOP, b"code"),
+        audit._TAURI_ICON: icon,
+        audit._CARGO: cargo_lock.encode(),
+        "src-tauri/Cargo.toml": b"""
+[package]
+name = "example"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+publish = false
+[build-dependencies]
+tauri-build = { version = "2" }
+[dependencies]
+tauri = "2"
+""",
+        "src-tauri/tauri.conf.json": json.dumps(
+            {
+                "app": {"security": {"capabilities": []}},
+                "bundle": {
+                    "resources": ["runtime/"],
+                    "windows": {"nsis": {"installerHooks": "windows-hooks.nsh"}},
+                },
+            }
+        ).encode(),
         audit.REGISTER: origins,
         "LICENSE": b"GNU AFFERO GENERAL PUBLIC LICENSE",
         "README.md": b"documentation",
@@ -89,16 +145,22 @@ def test_manifest_is_deterministic_and_strict_requires_review(
     result = audit.audit(files)
     assert result["ok"] and result["tracked"] == len(files)
     assert result["sample_count"] == 1
-    assert result["missing_licenses"] == ["dependency", "builder"]
+    assert result["missing_licenses"] == [
+        "dependency",
+        "builder",
+        "tauri",
+        "tauri-build",
+    ]
     assert result["review"] == [
         "confirm-sample-redistribution",
         "missing-license-metadata",
     ]
-    assert result["licenses"] == {"unknown": 2, "MIT": 1}
+    assert result["licenses"] == {"unknown": 4, "MIT": 1}
     assert result["dependencies_by_source"] == {
         "uv.lock": 1,
         "pyproject.toml": 1,
         "frontend/package-lock.json": 1,
+        "src-tauri/Cargo.lock": 2,
     }
     assert [item["file"] for item in result["files"]] == sorted(files)
     assert audit.audit(dict(reversed(files.items()))) == result
@@ -122,12 +184,13 @@ def test_license_from_exact_distribution_only(
         audit.metadata.Distribution, "discover", lambda **kwargs: [dist]
     )
     result = audit.audit(files, installed=True)
-    dep, builder, npm = result["dependencies"]
+    dep, builder, npm, tauri, build = result["dependencies"]
     assert dep["license_source"] == "importlib.metadata/License-Expression"
     assert dep["notice_count"] == 1 and dep["version"] == "1.0"
     assert builder["installation"] == "unlocked-build-requirement"
     assert "license" not in builder
     assert npm["license_source"] == "frontend/package-lock.json"
+    assert tauri["license_source"] == build["license_source"] == "crate/Cargo.toml"
     assert result["missing_licenses"] == ["builder"]
     dist.version = "2"
     assert audit.audit(files, installed=True)["missing_licenses"] == [
@@ -152,6 +215,19 @@ def test_license_from_exact_distribution_only(
         "tests/local.json",
         "tests/workspace/private.py",
         "docs/Us" + "ers/private-marker/path.md",
+        "src-tauri/.build/local.py",
+        "src-tauri/target/debug/build.rs",
+        "src-tauri/.cargo/config.toml",
+        "src-tauri/gen/schemas/capabilities.json",
+        "src-tauri/runtime/entry.py",
+        "src-tauri/icons/icon.ico",
+        "src-tauri/src/extra.rs",
+        "src-tauri/src/extra.js",
+        "src-tauri/tests/extra.mjs",
+        "src-tauri/extra.nsh",
+        "VibeEngineering-Tauri-copy.command",
+        "Vibe Engineering Tauri.app",
+        "scripts/extra.rs",
     ],
 )
 def test_unexpected_path_not_in_output(name: str, files: Files) -> None:
@@ -193,6 +269,36 @@ def test_reject_sensitive_or_unreadable_contents_without_echo(
         ("frontend/package-lock.json", b"registry.npmjs.org", b"local.test"),
         ("frontend/package-lock.json", b"a" * 86, b"aaa"),
         ("frontend/package-lock.json", b'"MIT"', b'{"unexpected":true}'),
+        ("frontend/package-lock.json", b'"version": "2.0.0"', b'"version": "2.1.0"'),
+        ("src-tauri/Cargo.toml", b"publish = false", b"publish = true"),
+        ("src-tauri/Cargo.toml", b'tauri = "2"', b'tauri = "2.1"'),
+        (
+            "src-tauri/Cargo.toml",
+            b'tauri = "2"',
+            b'tauri = {version="2", path="local"}',
+        ),
+        (
+            "src-tauri/Cargo.toml",
+            b'version = "2" }',
+            b'version = "2", registry="local" }',
+        ),
+        ("src-tauri/Cargo.toml", b"[dependencies]", b"[patch.crates-io]"),
+        (audit._CARGO, b"version = 4", b"version = 3"),
+        (audit._CARGO, b"registry+", b"git+"),
+        (audit._CARGO, b"rust-lang", b"rust-lang-alt"),
+        (audit._CARGO, b'checksum = "', b'checksum = "a'),
+        (audit._CARGO, b"checksum = ", b"typo = "),
+        (audit._CARGO, b"0.1.0", b"0.1.1"),
+        (audit._CARGO, b'"tauri", "tauri-build"', b'"tauri", "tauri"'),
+        (audit._CARGO, b'"tauri", "tauri-build"', b'"tauri", "missing"'),
+        (audit._TAURI_ICON, b"svg", b"svg onload='unsafe'"),
+        ("src-tauri/tauri.conf.json", b"runtime/", b"../workspace/"),
+        ("src-tauri/tauri.conf.json", b"windows-hooks.nsh", b"../extra.nsh"),
+        (
+            "src-tauri/tauri.conf.json",
+            b'"capabilities": []',
+            b'"capabilities": ["all"]',
+        ),
         (_SAMPLE, b"synthetic", b"different"),
     ],
 )
@@ -203,6 +309,68 @@ def test_modified_locks_notices_and_samples_are_blocked(
     assert not audit.audit(files)["ok"]
     del files[name]
     assert not audit.audit(files)["ok"]
+
+
+@pytest.mark.parametrize(
+    "name", [audit._NSIS_HOOK, "src-tauri/tests/exit.mjs", "scripts/tauri_runtime.py"]
+)
+def test_desktop_release_requires_complete_sources(name: str, files: Files) -> None:
+    del files[name]
+    assert audit.audit(files)["blocked"] == [
+        {"reasons": ["missing-release-files"], "missing": [name]}
+    ]
+
+
+def test_cargo_requires_complete_unambiguous_dependency_graph(files: Files) -> None:
+    body = files[audit._CARGO][1]
+    extra = body[body.rindex(b"[[package]]") :].replace(b"2.0.0", b"2.1.0")
+    files[audit._CARGO] = ("100644", body + extra)
+    assert not audit.audit(files)["ok"]
+    body = body.replace(b'"tauri-build"]', b'"tauri-build 2.0.0"]')
+    files[audit._CARGO] = ("100644", body + extra)
+    assert not audit.audit(files)["ok"]  # 无引用的版本
+    body = body.replace(
+        b'name = "tauri"', b'name = "tauri"\ndependencies = ["tauri-build 2.1.0"]'
+    )
+    files[audit._CARGO] = ("100644", body + extra)
+    assert audit.audit(files)["dependencies_by_source"][audit._CARGO] == 3
+    files[audit._CARGO] = ("100644", body)
+    assert not audit.audit(files)["ok"]
+
+
+@pytest.mark.parametrize("fault", ["missing", "digest", "archive", "name", "symlink"])
+def test_rust_license_requires_verified_cache(
+    files: Files, tmp_path: Path, fault: str
+) -> None:
+    path = next(tmp_path.rglob("tauri-2.0.0.crate"))
+    original = path.read_bytes()
+    if fault == "missing":
+        path.unlink()
+    elif fault == "symlink":
+        try:
+            path.symlink_to(path.rename(tmp_path / "moved.crate"))
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("当前 Windows 用户没有创建符号链接的权限")
+            raise
+    elif fault == "digest":
+        path.write_bytes(original + b"unexpected")
+    else:
+        data = b"invalid" if fault == "archive" else crate("tauri", declared="other")
+        path.write_bytes(data)
+        files[audit._CARGO] = (
+            "100644",
+            files[audit._CARGO][1].replace(
+                sha256(original).hexdigest().encode(), sha256(data).hexdigest().encode()
+            ),
+        )
+    assert audit.audit(files)["ok"]  # 默认审计不读取本机缓存
+    result = audit.audit(files, installed=True)
+    assert str(tmp_path) not in json.dumps(result)
+    if fault == "missing":
+        assert result["ok"] and "tauri" in result["missing_licenses"]
+    else:
+        assert result["blocked"] == [{"reasons": ["invalid-lock-or-notice"]}]
 
 
 @pytest.mark.parametrize("fault", ["", "link", "merge", "too-big", "truncated"])
@@ -295,13 +463,22 @@ def test_only_verified_locked_wheel_metadata(
     assert before == {p.name for p in tmp_path.iterdir()}
     assert str(tmp_path) not in json.dumps(report)
     if fault == "other":
-        assert report["ok"] and report["missing_licenses"] == ["dependency", "builder"]
+        assert report["ok"] and report["missing_licenses"] == [
+            "dependency",
+            "builder",
+            "tauri",
+            "tauri-build",
+        ]
     elif fault:
         assert not report["ok"] and report["blocked"] == [
             {"reasons": ["invalid-wheel"]}
         ]
     else:
-        assert report["ok"] and report["missing_licenses"] == ["builder"]
+        assert report["ok"] and report["missing_licenses"] == [
+            "builder",
+            "tauri",
+            "tauri-build",
+        ]
         dep = report["dependencies"][0]
         assert dep["license"] == "MIT" and dep["notice_count"] == 1
         assert dep["license_source"] == "wheel/METADATA/License-Expression"
@@ -389,7 +566,7 @@ def test_clean_export_is_reproducible_and_retains_notices(
     raw = source.build(files)
     assert raw == source.build(dict(reversed(files.items())))
     result = source.verify(raw, sha256(raw).hexdigest())
-    assert result["removed_samples"] == 1 and result["dependencies"] == 3
+    assert result["removed_samples"] == 1 and result["dependencies"] == 5
     public = source._read(raw)
     assert _SAMPLE not in public and audit._ICON not in public
     assert public[audit.PREVIEWS][1] == source.EMPTY

@@ -1,11 +1,14 @@
 """第 06 章 AC-061、062 受管原文、页码与纯文本报告。"""
 
+import subprocess
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 from vibe_engineering.api.app import create_app
+from vibe_engineering.tools import engineering
 
 ROOT = "/api/personal/docs/"
 
@@ -75,3 +78,67 @@ def test_invalid_attachment(tmp_path: Path, data: bytes) -> None:
         )
         c.headers["X-VE-Workspace"] = "other"
         assert c.post(ROOT + "text", json={"blob_sha256": digest}).status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("code", "error"),
+    [
+        (1, b"ImportError: DLL load failed while importing _extra: ..."),
+        (
+            1,
+            (
+                b"ImportError: DLL load failed while importing _mupdf: ...\n"
+                b"ModuleNotFoundError: No module named 'mupdf'"
+            ),
+        ),
+        (1, b"MSVCP140.dll"),
+        (0xC0000135, b""),
+    ],
+)
+def test_windows_pdf_runtime_guidance(tmp_path: Path, code: int, error: bytes) -> None:
+    f = tmp_path / "attachment.pdf"
+    f.write_bytes(b"synthetic")
+    with (
+        _client(tmp_path) as client,
+        patch.object(engineering, "WINDOWS", True),
+        patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
+        patch.object(subprocess, "run") as run,
+    ):
+        run.return_value = subprocess.CompletedProcess(
+            [], code, stdout=b"", stderr=b"private-data " + error
+        )
+        digest = _put(client, f.read_bytes())
+        report = client.post(ROOT + "pdf", json={"title": "A", "body": "B"})
+        text = client.post(ROOT + "text", json={"blob_sha256": digest})
+        record = engineering.inspect_artifact(f, None)
+        assert report.status_code == text.status_code == 503
+        assert record.status == "failed"
+        for detail in (report.json()["detail"], text.json()["detail"], record.detail):
+            assert "Visual C++ v14" in detail
+            assert "https://aka.ms/vc14/vc_redist.x64.exe" in detail
+            assert "private-data" not in detail
+        assert [call.kwargs["timeout"] for call in run.call_args_list] == [25, 25, 30]
+        assert all(
+            call.kwargs["creationflags"] == 0x08000000 for call in run.call_args_list
+        )
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_unrelated_pdf_failure_never_suggests_install(
+    tmp_path: Path, windows: bool
+) -> None:
+    error = b"other error" if windows else b"MSVCP140.dll"
+    f = tmp_path / "attachment.pdf"
+    f.touch()
+    with (
+        _client(tmp_path) as client,
+        patch.object(engineering, "WINDOWS", windows),
+        patch.object(subprocess, "run") as run,
+    ):
+        run.return_value = subprocess.CompletedProcess([], 1, stdout=b"", stderr=error)
+        report = client.post(ROOT + "pdf", json={"title": "A", "body": "B"})
+        record = engineering.inspect_artifact(f, None)
+        assert report.status_code == 422 and record.status == "failed"
+        assert "vc_redist" not in report.text + record.detail
+        if not windows:
+            assert run.call_args.kwargs["creationflags"] == 0

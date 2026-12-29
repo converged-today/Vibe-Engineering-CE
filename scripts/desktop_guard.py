@@ -55,6 +55,34 @@ def _lock(name: str, *, shared: bool = False) -> Iterator[int]:
         yield fd
 
 
+class WorkspaceInUse(ValueError):
+    """旧桌面入口与 Tauri 不能同时接管工作区。"""
+
+
+@contextmanager
+def workspace_lock(workspace: Path) -> Iterator[None]:
+    """同一用户只能为同一工程启动一个独立服务。兼容已有 Mac 入口。"""
+    workspace = workspace.resolve()
+    if sys.platform == "darwin":
+        from vibe_engineering.api.desktop import Launch, exclusive
+
+        lock = exclusive(Launch(workspace, Path(), 0).control.with_suffix(".lock"))
+    else:
+        key = hashlib.sha256(os.fsencode(os.path.normcase(workspace))).hexdigest()
+        lock = _lock("workspace-" + key)
+    acquired = False
+    try:
+        with lock:
+            acquired = True
+            yield
+    except BlockingIOError as exc:
+        if acquired:
+            raise
+        raise WorkspaceInUse(
+            "此工作区已有桌面服务。请先从托盘或菜单栏打开原窗口，保存并退出后再重试。"
+        ) from exc
+
+
 @contextmanager
 def preparing() -> Iterator[None]:
     """同时双击时等前一个初始化完成。不同源码目录也可能共用同一工具目录。"""

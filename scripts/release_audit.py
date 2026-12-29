@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sysconfig
+import tarfile
 import tomllib
 import zipfile
 import zlib
@@ -27,7 +28,32 @@ PREVIEWS = "frontend/src/v1/assets.js"
 CAE = "frontend/src/v1/cae.js"
 HANDBOOK = re.compile(rb'^const handbook27="([a-zA-Z0-9+/=]+)"$', re.MULTILINE)
 _REGISTER_SHA = "4b2d318bb94a178208a53a94db9abeec51525226145beeb2d523957758c0c903"
+_CARGO = "src-tauri/Cargo.lock"
+_CRATES = "registry+https://github.com/rust-lang/crates.io-index"
+_TAURI_ICON = "src-tauri/icon.svg"
+_TAURI_ICON_SHA = "81e11a6fc5c995960d296770f8a6306189077b8d3d140d04c2e481e5cba07c68"
+_NSIS_HOOK = "src-tauri/windows-hooks.nsh"
+_DESKTOP = {
+    _CARGO,
+    "src-tauri/Cargo.toml",
+    "src-tauri/build.rs",
+    _TAURI_ICON,
+    "src-tauri/tauri.conf.json",
+    "src-tauri/src/main.rs",
+    "src-tauri/src/service.rs",
+    "src-tauri/src/tray.rs",
+    "src-tauri/src/update.rs",
+    "src-tauri/src/window.rs",
+    "src-tauri/src/save.js",
+    "src-tauri/tests/exit.mjs",
+    _NSIS_HOOK,
+    "scripts/build_tauri.py",
+    "scripts/tauri_runtime.py",
+    "scripts/tauri_service.py",
+    "scripts/tauri_updates.py",
+}
 _REQUIRED = {
+    *_DESKTOP,
     REGISTER,
     "LICENSE",
     "README.md",
@@ -44,7 +70,7 @@ _MODELS = "b9fc5bce6346d6a8ee3fe9883b260889907a5063eba0c301064898fba715a2c3"
 _ICON_SHA = "043f4d9fd0f4e27ee52dcd7254cf816d6b3f5fc33b0bdf6c452f60bca6733626"
 # 已知脱敏和路径拦截测试中的虚构输入。文件发生任何变化都必须重新复核。
 _FIXTURES = {
-    "assistant-panel.mjs": "ea7eeded8507f9aab7f08b30bea20a5725063fee25fa2f825c665e17fadd7416",
+    "assistant-panel.mjs": "7de0020f96fab4531273b5d9596545cbffe661c0a7e46e83fbcd85a8c38a9e4d",
     "test_m0_probe.py": "9ae37fc5444324b705b894669094a6f4d0cbfb3fdf8c85b8ece2e55236d2db37",
     "test_acceptance_kit.py": "1e44883daac339d7cdc6b2d91cc3dc7e9902965956ea5c1a3d6a5ec6d9138543",
     "test_agent_runtime.py": "ebc2400d0ba930b1b58c4bf5bb4e6f6b6bf4c02ae0f455294df7317b02fdaa38",
@@ -377,6 +403,152 @@ def _wheels(folder: Path, uv: Data, rows: list[Data]) -> None:
             )
 
 
+def _crate(row: Data) -> None:
+    # 不运行 cargo 或 build.rs。只读已下载且与锁定 SHA-256 完全匹配的原始归档。
+    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    stem = row["name"] + "-" + row["version"]
+    cache = home / "registry" / "cache"
+    try:
+        for path in sorted(cache.glob("index.crates.io-*/" + stem + ".crate")):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 32 * 1024**2:
+                raise ValueError("Rust 包类型或大小异常")
+            data = path.read_bytes()
+            if sha256(data).hexdigest() != row["checksum"]:
+                raise ValueError("Rust 包摘要与锁定值不符")
+            with tarfile.open(fileobj=BytesIO(data), mode="r|gz") as archive:
+                for member in archive:
+                    if member.name != stem + "/Cargo.toml":
+                        continue
+                    if not member.isfile() or not 0 < member.size <= 1024**2:
+                        raise ValueError("Rust 包清单格式异常")
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise ValueError("无法读取 Rust 包清单")
+                    pkg = tomllib.load(stream)["package"]
+                    if pkg["name"] != row["name"] or pkg["version"] != row["version"]:
+                        raise ValueError("Rust 包身份与锁不符")
+                    license_text = pkg.get("license", "")
+                    if (
+                        re.fullmatch(r"[a-zA-Z0-9 .()+/-]{1,128}", license_text)
+                        and not _SECRET.search(license_text)
+                        and not _USER.search(license_text)
+                    ):
+                        row.update(
+                            license=license_text, license_source="crate/Cargo.toml"
+                        )
+                    return
+                raise ValueError("Rust 包缺少清单")
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as exc:
+        raise ValueError("Rust 缓存原件不可读取") from exc
+
+
+def _cargo(files: Entries, installed: bool, project: str) -> list[Data]:
+    manifest = tomllib.loads(files["src-tauri/Cargo.toml"][1].decode())
+    package = manifest["package"]
+    lock = tomllib.loads(files[_CARGO][1].decode())
+    config = json.loads(files["src-tauri/tauri.conf.json"][1])
+    bundle = config["bundle"]
+    nsis = bundle["windows"]["nsis"]
+    if (
+        package["name"] != project
+        or package["license"] != "AGPL-3.0-only"
+        or package["publish"] is not False
+        or manifest.keys()
+        - {"package", "dependencies", "build-dependencies", "features", "profile"}
+        or "tauri" not in manifest["dependencies"]
+        or "tauri-build" not in manifest["build-dependencies"]
+        or lock.keys() != {"version", "package"}
+        or lock["version"] != 4
+        or bundle["resources"] != ["runtime/"]
+        or bundle.get("externalBin")
+        or nsis["installerHooks"] != PurePosixPath(_NSIS_HOOK).name
+        or config["app"]["security"]["capabilities"] != []
+        or sha256(files[_TAURI_ICON][1]).hexdigest() != _TAURI_ICON_SHA
+    ):
+        raise ValueError("桌面清单、许可、打包资源或图标未核对")
+    direct = {}
+    for kind in ("dependencies", "build-dependencies"):
+        for name, spec in manifest[kind].items():
+            if isinstance(spec, dict):
+                if spec.keys() - {"version", "features", "default-features"}:
+                    raise ValueError("Rust 直接依赖只允许默认注册表")
+                spec = spec["version"]
+            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){0,2}", spec) or name in direct:
+                raise ValueError("未核对的 Rust 版本要求")
+            direct[name] = spec
+    if not all(
+        direct.get(name, "").split(".")[0] == "2" for name in ("tauri", "tauri-build")
+    ):
+        raise ValueError("缺少 Tauri 依赖")
+
+    # 同名不同版本必须按 Cargo.lock 的完整引用区分。仅本仓主包可缺来源与摘要。
+    names = Counter(p["name"] for p in lock["package"])
+    packages: dict[str, Data] = {}
+    rows = []
+    for item in lock["package"]:
+        name, version = item["name"], item["version"]
+        ref = name if names[name] == 1 else name + " " + version
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]+", name)
+            or not re.fullmatch(
+                r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9_.+-]+)?", version
+            )
+            or ref in packages
+            or item.keys() - {"name", "version", "source", "checksum", "dependencies"}
+        ):
+            raise ValueError("Rust 包名、版本或锁定记录异常")
+        packages[ref] = item
+        if ref == project:
+            if version != package["version"] or "source" in item or "checksum" in item:
+                raise ValueError("桌面主包身份不符")
+            continue
+        if item["source"] != _CRATES or not re.fullmatch(
+            "[0-9a-f]{64}", item["checksum"]
+        ):
+            raise ValueError("Rust 下载来源或内容摘要异常")
+        rows.append(
+            {
+                "source": _CARGO,
+                "name": name,
+                "version": version,
+                "registry": "crates.io",
+                "checksum": item["checksum"],
+            }
+        )
+
+    seen: set[str] = set()
+    pending = [project]
+    while pending:
+        ref = pending.pop()
+        if ref in seen:
+            continue
+        seen.add(ref)
+        deps = packages[ref].get("dependencies", [])
+        if not isinstance(deps, list) or len(set(deps)) != len(deps) or project in deps:
+            raise ValueError("Rust 依赖引用异常")
+        if ref == project:
+            if (
+                len(deps) != len(direct)
+                or {packages[d]["name"] for d in deps} != direct.keys()
+            ):
+                raise ValueError("Rust 直接依赖和锁文件不符")
+            for dep in deps:
+                obj = packages[dep]
+                wanted = direct[obj["name"]]
+                if obj["version"] != wanted and not obj["version"].startswith(
+                    wanted + "."
+                ):
+                    raise ValueError("Rust 直接依赖版本和锁文件不符")
+        pending.extend(deps)
+    if seen != packages.keys():
+        raise ValueError("Rust 锁文件包含未引用的额外依赖")
+    if installed:
+        for row in rows:
+            _crate(row)
+    return rows
+
+
 def _deps(files: Entries, installed: bool, wheels: Path | None) -> list[Data]:
     py = tomllib.loads(files["pyproject.toml"][1].decode())
     uv = tomllib.loads(files["uv.lock"][1].decode())
@@ -482,6 +654,16 @@ def _deps(files: Entries, installed: bool, wheels: Path | None) -> list[Data]:
                 license=pkg["license"], license_source="frontend/package-lock.json"
             )
         rows.append(row)
+    if (
+        npm["name"] != py["project"]["name"]
+        or not re.fullmatch(
+            r"2\.[0-9]+\.[0-9]+", npm["devDependencies"]["@tauri-apps/cli"]
+        )
+        or npm["devDependencies"]["@tauri-apps/cli"]
+        != lock["node_modules/@tauri-apps/cli"]["version"]
+    ):
+        raise ValueError("Tauri CLI 必须与前端锁文件的 2.x 版本一致")
+    rows.extend(_cargo(files, installed, py["project"]["name"]))
     return rows
 
 
@@ -505,8 +687,11 @@ def _permitted(key: str) -> bool:
             ".gitignore",
             ".python-version",
             "Vibe Engineering.command",
+            "VibeEngineering-Tauri.command",
             "VibeEngineering.cmd",
         }
+    if p.parts[0] == "src-tauri":
+        return key in _DESKTOP
     if p.parts[0] not in _ROOTS:
         return False
     if "workspace" in key.casefold().split("/") and not key.startswith(
@@ -659,7 +844,7 @@ def main() -> int:
     parser.add_argument(
         "--installed",
         action="store_true",
-        help="只补充本机 Python 中锁定版本完全相符的包声明",
+        help="补充本机 Python 的匹配版本及 Cargo 缓存里摘要完全匹配的包许可",
     )
     parser.add_argument("--summary", action="store_true", help="省略逐文件与逐依赖明细")
     parser.add_argument(

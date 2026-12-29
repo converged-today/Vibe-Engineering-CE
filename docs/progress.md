@@ -11,6 +11,14 @@
 
 **五个架构阶段均可运行，V1 仍有缺口。** 第 10 章矩阵共 75 项，含 57 项 P0、17 项 P1 和 1 项 P2。以下是分项证据，尚无整项工程放行记录。
 
+## Tauri 2 安装版 · 第 02、03、05–07、09–11 章
+
+[构建与复现](development.md#tauri-2-桌面构建) · AC-007、018、019、024、040、042、061–069、070、074。
+
+- **Mac 实机**　Apple Silicon DMG 挂载、资源签名和安装启动通过。用[项目目录入口](development.md#macos-日常开发)和 Finder 快捷方式重复打开时复用 Tauri 服务，旧 Swift 工作区保持独立。独立工作区实测首启、建项目、表单保护、收起唤回、重复打开、中文 PDF 下载和保存退出。SolidCraft 重建双筋支架，7 个特征，原生和 STEP 体积均为 283,476.106579 mm³，保存 R01。安装版另行探测本机 Codex 登录，未外发问题或派发求解。
+- **Windows 交叉构建**　生成 x64 NSIS 安装器，解包核对 GUI 程序和 1,464 个运行文件。尚未在 Windows 安装此版。下文 Windows 实机记录属于已有工具链和源码版。
+- **合成与发行检查**　Chrome 模拟缩放 100%–200%、异步确认、切换系统及静力草稿保护。用临时密钥分别签署并核对两端更新附件及版本。本地安装包未启用在线更新，正式签名、公证和跨版本升级待实机复验。
+
 ## Windows 验证范围 · 第 03–07、09–12 章
 
 AC-001 本机开发环境已按锁文件重装。Windows x64 使用 CPython 3.12.10、uv 0.14.0、Node 24.24.0、Vite 8.4.1、React 19.3.1、Playwright 1.65.2 和 Chromium 159。SolidCraft 0.64.0-4eaee762965508a4、Gmsh 4.15.2、CalculiX 2.24 及 VibeCAE 参考后端 `1ebfc93` 通过关键文件摘要核验。原始模型、票据、输出和截图保存在仓外。
@@ -37,9 +45,9 @@ TypeScript 类型检查和生产构建通过。Node 测试含生产资源检查 
 
 ## macOS 验证范围 · 第 02–12 章
 
-**桌面实测** · AC-007、018、019、024、063–069。在隔离工作区双击启动、收起重开和退出。Mac 原生窗口加载 SolidCraft 0.64.0，四孔双筋支架重建成功。另用新建实体核对立即退出后的磁盘内容，模拟保存失败时保留窗口。按[快速开始](quickstart.md)在 Chrome 中用本机 Codex 0.180.0 提取公开算例尺寸，确认后建模、保存 R01，再从历史回读。原生与 STEP 体积均为 283,476.106579 mm³。未划分网格或求解。
+**Swift 兼容入口实测** · AC-007、018、019、024、063–069。在隔离工作区双击启动、收起重开和退出。Mac 原生窗口加载 SolidCraft 0.64.0，四孔双筋支架重建成功。另用新建实体核对立即退出后的磁盘内容，模拟保存失败时保留窗口。按[快速开始](quickstart.md)在 Chrome 中用本机 Codex 0.180.0 提取公开算例尺寸，确认后建模、保存 R01，再从历史回读。原生与 STEP 体积均为 283,476.106579 mm³。未划分网格或求解。
 
-[隔离回归](development.md#macos-日常开发)通过 Python 3,768 项、Node 357 项、Chrome 77 项，另通过 4 组浏览器组件、1 项生产资源、助手合成协议和菜单栏自测。依赖实机工具、归档或指定环境的 Python 283 项、Chrome 5 项跳过。[首启测试](../frontend/tests/desktop-setup.spec.mjs)覆盖空白项目、重复点击、校验失败和缺件引导。
+[隔离回归](development.md#macos-日常开发)通过 Python 3,852 项、Node 358 项、Chrome 89 项，另通过 4 组浏览器组件、1 项生产资源、4 项退出保护和 2 项 Rust 单测。依赖实机工具、归档或指定环境的 Python 283 项、Chrome 5 项跳过。[首启测试](../frontend/tests/desktop-setup.spec.mjs)覆盖空白项目、重复点击、校验失败和缺件引导。
 
 **精简源码包**用已缓存的依赖在中文及含空格的临时路径离线复建，Python 3,629 项、Node 322 项、Chrome 74 项通过，分别跳过 328、11、5 项。缺件与实机限制单列，不与完整仓累加。
 
@@ -54,9 +62,11 @@ TypeScript 类型检查和生产构建通过。Node 测试含生产资源检查 
 | 052、055–059 | [静力报告](../frontend/tests/static-report.spec.mjs)按同份合成 FRD 分别引用位移和节点 Mises 峰值，保留单位、节点、单元和平均方法。[静力双视口](../frontend/tests/statics-comparison.spec.mjs)对照同工况、同输入的两次运行，独立探针、剖面与 CSV。模态按原始阶次核对，保留零频与重根。[质量明细](../frontend/tests/mass-ledger.spec.mjs)区分实例、缺项与附加质量。 |
 | 060–062 | [资料](../frontend/tests/document-files.spec.mjs)支持附件换版、外链核对、两版并列锁定、PDF 原文定位、单位冲突处理及导出。[单系统迁移](../tests/unit/test_device_restore_documents.py)复核受管副本，未收存的外链仍需处理。 |
 | 018、063–069 | [助手联测](../tests/live/v1-assistant.cjs)覆盖 CLI、Skill、只读 MCP、暂停撤权、6 → 8 阶及单频 10 → 12.5 Hz。丢失响应后查询原号，仅一次写入。[未知回执](../tests/unit/test_agent_receipts.py)不重发。[映射诊断](../tests/unit/test_agent_mapping.py)只解释歧义，换网格后建议失效。使用本机合成协议。 |
-| 070–074 | [工程事件](../tests/live/v1-project-activity.cjs)刷新后按锚点续读，1 MiB 以上附件分块核验。[旧工程升级](../tests/unit/test_upgrade_flow.py)迁入旧 Flow 判定和合成场证据。[归档介质](../tests/unit/test_archive_media.py)用临时目录模拟断盘，按原摘要补回受管附件，拒绝同名异内容。[清理](../tests/unit/test_cleanup.py)复查引用。[精简源码包](../scripts/export_source.py)从 Git 索引构建，核对 54 项 npm 和 32 项 Python 依赖的许可元数据。 |
+| 070–074 | [工程事件](../tests/live/v1-project-activity.cjs)刷新后按锚点续读，1 MiB 以上附件分块核验。[旧工程升级](../tests/unit/test_upgrade_flow.py)迁入旧 Flow 判定和合成场证据。[归档介质](../tests/unit/test_archive_media.py)用临时目录模拟断盘，按原摘要补回受管附件，拒绝同名异内容。[清理](../tests/unit/test_cleanup.py)复查引用。[精简源码包](../scripts/export_source.py)从 Git 索引构建，核对 68 项 npm、32 项 Python 和 488 项 Rust 依赖的许可元数据。 |
 
 ## 界面和交互 · 第 02、11 章，AC-009、012、017
+
+1440 × 900 同一操作顺序下，浏览器中的关系图、方案、表格和项目中心与同环境原型截图一致。Chrome 启用桌面字体后，目录、工作区、助手宽度仍为 266、864、310 px，四屏差异率为 1.51%–4.94%。这组数据不代表 Windows 和 Mac 的系统 WebView 逐像素一致。
 
 [三屏复测](../tests/live/v1-preview-check.cjs)使用 Chrome 159、1630 × 970、设备缩放 1、画布 62%。参考图为产品仓 `预览/` 中的原始 PNG。差异率统计整屏中任一 RGB 通道绝对差大于 24 的像素占比，仅用于定位差异。
 
@@ -66,7 +76,7 @@ TypeScript 类型检查和生产构建通过。Node 测试含生产资源检查 
 | vtdrawer · 选 T1，打开历史 | 抽屉宽 435 px。5 mm 历史列出 665、668 Hz 及 163 MPa，当前 5.5 mm 无结果 | 4.791% |
 | vtmatrix · 对比并选 T1 的 5 mm 历史 | 对比框 1080 × 688 px。V8、T1 历史、T2 分别为 638、665、651.5 Hz。表格比参照上移约 1 px，高约 2 px | 4.454% |
 
-以上均为演示值。完整离线包已按发布摘要核验。[其余七屏](../tests/live/v1-interface.cjs)按《05-界面核对》原尺寸检查。插件中心和详情、CAE 分屏、CAD 单页和分屏、表格检索、前端盖状态通过。前端盖移除 H04 后显示 7/8，恢复后通过，历史记录仍为 512.4 Hz。除 CAD 分屏外，六屏差异率为 2.143%–6.437%。CAD 分屏的参考图仍在加载左侧历史模型，工作台加载完成后显示只读 V7，整屏差异率为 12.139%。
+以上均为演示值。完整离线包已按发布摘要核验。[其余七屏](../tests/live/v1-interface.cjs)按《05-界面核对》原尺寸检查。插件中心和详情、CAE 分屏、CAD 单页和分屏、表格检索、前端盖状态通过。前端盖移除 H04 后显示 7/8，恢复后通过，历史记录仍为 512.4 Hz。除 CAD 分屏外，六屏差异率为 2.143%–7.681%。CAD 分屏的参考图仍在加载左侧历史模型，工作台加载完成后显示只读 V7，整屏差异率为 12.139%。
 
 [交互原型同屏比对](../tests/live/v1-session.cjs)使用 1440 × 900 的 Chrome 159。整帧软件渲染下 Flow、展开方案、表格和项目中心均为 0 像素差异。默认渲染各差 5、66、2、0 个像素，通道最大差 6、4、5、0。前三屏未过严格门槛。表格选中工况后，CE 按第 02 章展开左栏，原型保留折叠。
 

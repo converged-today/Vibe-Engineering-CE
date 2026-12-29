@@ -1,4 +1,5 @@
 import {pairsOf} from './mechanics-results.js'
+import {confirmCondition} from './condition-dialog.js'
 import {activeConnectors,advanced,checkConnectors,contactKinds,hasPreload,same,savedContact,validateSettings,verifyFrozen,withReview} from './mechanics-state.js'
 import {axes,bindEditor,bindFaces,draftValues,fields,fmt} from './mechanics-fields.js'
 
@@ -29,10 +30,11 @@ export function contactHint(v,kind) {
     `<p>已存 ${pairsOf(v[kind]).length} 对接触，运行前请重新核对。</p>`:
     savedContact(v)?'<p class="ve-note">应用当前工况将替换此版本已存的接触和边界条件。</p>':'')
 }
-export function replaceContact(v,kind,current,alert) {
+export async function replaceContact(view,v,kind,current,alert,form) {
   try {checkConnectors(v,kind)} catch(error) {alert.textContent=error.message;return false}
   const old=savedContact(v)||(v.joint?'joint':null)
-  if (old && old!==kind && !window.confirm('替换此网格版本已应用的接触和边界条件？已冻结的作业不受影响。')) return false
+  if (old && old!==kind && !await confirmCondition(view,v,form,
+      '替换此网格版本已应用的接触和边界条件？已冻结的作业不受影响。')) return false
   for (const key of [...contactKinds,'joint']) delete v[key]
   v[kind]=structuredClone(current)
   return true
@@ -243,7 +245,7 @@ function review(ctx,kind,c,saved,index,values=saved) {
       if (!alive()) return
       guard()
       if (!same(baseline,v[kind])) throw Error('已应用的设置发生变化，请重新检测。')
-      if (!replaceContact(v,kind,settings,alert)) return
+      if (!await replaceContact(view,v,kind,settings,alert,form)) return
       el.querySelector('[data-clear-contact]').hidden=false
       drafts.delete(v)
       current=baseline=settings

@@ -8,7 +8,7 @@
 
 | 要改什么 | 入口 | 产品章节 |
 | --- | --- | --- |
-| 桌面入口与工具检查 | [启动器](../scripts/desktop_launch.py)、[Mac 窗口](../scripts/MacWorkbench.swift)、[首启引导](../frontend/src/v1/setup.js) | 02、07、09、11 |
+| 桌面入口与工具检查 | [Tauri 窗口](../src-tauri/src/main.rs)、[本机服务](../scripts/tauri_service.py)、[工具检查](../scripts/desktop_launch.py)、[首启引导](../frontend/src/v1/setup.js) | 02、07、09、11 |
 | 项目、系统与内置样例 | [shell.js](../frontend/src/v1/shell.js)、[catalog.js](../frontend/src/v1/catalog.js)、[parts.js](../frontend/src/v1/parts.js) | 01、02、11 |
 | 图树表、工作页、方案与历史 | [flow.js](../frontend/src/v1/flow.js)、[directory.js](../frontend/src/v1/directory.js)、[work.js](../frontend/src/v1/work.js)、[trials.js](../frontend/src/v1/trials.js) | 02、03、08、11 |
 | 模型、分析和作业 | [native.js](../frontend/src/v1/native.js)、[cae.js](../frontend/src/v1/cae.js)、[step.js](../frontend/src/v1/step.js)、[tickets.js](../frontend/src/v1/tickets.js)、[后端求解](../backend/vibe_engineering/solver) | 03–05、12 |
@@ -185,9 +185,40 @@ CLI 查询只读。翻页用返回的 `cursor` 作为下次的 `after`，可带�
 node --test frontend/tests/bracket.mjs
 ```
 
+## Tauri 2 桌面构建
+
+第 02、05、07、09–11 章，AC-007、018、040、042、061–069、070、074。使用 Node.js 24+、npm、uv、Rust stable。Mac 需要 Xcode 命令行工具。Windows x64 需要 MSVC C++ 构建工具、Windows SDK、WebView2 和 Visual C++ v14 x64 运行库。在源码根目录运行。
+
+```sh
+uv run --locked python -I -B scripts/build_tauri.py --install
+cargo test --release --locked --features custom-protocol --manifest-path src-tauri/Cargo.toml
+node --test src-tauri/tests/exit.mjs
+uv run --locked pytest -q tests/unit/test_tauri_service.py tests/unit/test_tauri_runtime.py tests/unit/test_tauri_updates.py
+```
+
+[构建脚本](../scripts/build_tauri.py)独立构建前端、核对 CPython 3.12.16 和锁定的生产依赖，生成 `src-tauri/target/release/bundle/` 下的 `macos/*.app`、`dmg/*.dmg` 或 `nsis/*-setup.exe`。首次构建需要联网。后续可省略 `--install`。只准备资源用 `--prepare`，Mac 只产出应用用 `--app-only`。Mac 交叉打 Windows x64 包另需 Rust 的 `x86_64-pc-windows-msvc` 目标、cargo-xwin、LLVM、LLD 和 NSIS，将这些工具加入 PATH 后追加 `--target windows-x86_64`，输出在对应目标子目录。交叉构建跳过实机自检。
+
+本机构建自动运行 `--self-test`。验收使用临时工程、独立助手目录和随机端口，验证首启、表单保护、收起唤回、PDF 导出与保存退出。设置 `VE_TAURI_TEST_KIT` 为已核验的 V1 解压目录可加测真实支架和 STEP 回读。正常启动默认绑定 `127.0.0.1:18766`。传 `--port` 可指定其他端口，`--workspace`、`--agent-home`、`--tools` 可分别指定目录，切换前完全退出。安装包不含用户工作区、Codex 登录信息、CAD 编辑器或求解器。
+
+**签名与更新**　开发包默认关闭在线更新。Mac 本地签名只用于本机验证。正式发布前配置系统分发签名、公证和受保护的 Tauri 签名环境，按 [Tauri 更新指南](https://v2.tauri.app/plugin/updater/) 保存私钥。仅在发布机设置 `TAURI_SIGNING_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，构建时加 `--update-key /path/to/release.key.pub`。对同版本的 `.app.tar.gz` 和 `-setup.exe` 使用 [tauri_updates.py](../scripts/tauri_updates.py) 生成清单，文件名与发布附件保持一致，旁边必须有同名 `.sig`。
+
+```sh
+uv run --locked python -I -B scripts/tauri_updates.py --version 0.1.0 --base-url https://github.com/converged-today/Vibe-Engineering-CE/releases/download/v0.1.0 --asset darwin-aarch64 Vibe-CE.app.tar.gz --asset windows-x86_64 Vibe-CE-setup.exe --output latest.json
+```
+
+构建命令不会发布文件。完成授权和安装复验后将更新附件与 `latest.json` 放到对应 GitHub Release。内置公钥的版本启动时或从托盘查询更新，下载和重启安装分别确认，校验签名与版本后复用退出保护。私钥、测试签名和真实工程不得入库。
+
 ## macOS 日常开发
 
-桌面入口默认读取仓库的 `kit/` 和同级 `../ve-tools/`。可传入 `--tools` 指定另一个工具目录，或逐项传入 `--personal-kit`、`--gmsh-env`、`--ccx`。首次解压只取编辑器和手册，重启会复核文件内容。手动升级发布附件时需同步核对启动器的归档和文件集摘要。测试自建项目时使用仓外临时目录。
+[Tauri 窗口入口](../VibeEngineering-Tauri.command)依次查找用户应用目录、系统应用目录和本仓的 macOS 构建，按应用标识和运行文件排除旧 Swift 版。没有可用应用且构建工具已就绪时，首次启动会执行 `scripts/build_tauri.py --app-only`。已有应用时直接唤回，修改源码后需重新构建并打开对应产物。快捷方式仅保存在本机，遇到同名文件不会覆盖。
+
+```sh
+./VibeEngineering-Tauri.command --check  # 只显示匹配的应用路径，不构建、不启动
+./VibeEngineering-Tauri.command
+uv run --locked pytest -q tests/unit/test_mac_launcher.py tests/unit/test_release_audit.py
+```
+
+源码兼容入口默认读取仓库的 `kit/` 和同级 `../ve-tools/`。可传入 `--tools` 指定另一个工具目录，或逐项传入 `--personal-kit`、`--gmsh-env`、`--ccx`。首次解压只取编辑器和手册，重启会复核文件内容。手动升级发布附件时需同步核对启动器的归档和文件集摘要。测试自建项目时使用仓外临时目录。
 
 ```sh
 ./Vibe\ Engineering.command --check
@@ -199,7 +230,7 @@ work=$(mktemp -d /private/tmp/ve-desktop.XXXXXXXX)
 
 `--check` 仅检查环境，不打开工作区或派发任务。首启、关闭后唤回、退出保存和重复启动可按上面的隔离启动命令复验。关闭测试应用时从菜单栏 VE 退出。真实咨询和 CAD 回读按[支架流程](quickstart.md#6-用支架验证完整流程)单独核对。
 
-**菜单栏工作台**　按 [README](../README.md#本地启动) 构建后启动。Swift 宿主使用系统 WebKit。再次运行原命令按工作区、工具、服务和构建身份重连。先从菜单栏退出，再换版本或改启动参数。若窗口异常关闭后已换版，在原启动命令后加 `--quit-idle`，仅可退出同工作区、同端口、无窗口且无写入或作业的服务。失败提醒默认关闭，启用时由系统授权。服务诊断日志每 1 MiB 轮换，保留 3 份归档。
+**Swift 兼容入口**　按 [README](../README.md#本地启动) 的源码说明启动。Swift 宿主使用系统 WebKit。再次运行原命令按工作区、工具、服务和构建身份重连。先从菜单栏退出，再换版本或改启动参数。若窗口异常关闭后已换版，在原启动命令后加 `--quit-idle`，仅可退出同工作区、同端口、无窗口且无写入或作业的服务。失败提醒默认关闭，启用时由系统授权。服务诊断日志每 1 MiB 轮换，保留 3 份归档。
 
 同一用户的桌面服务共用调度预算，按活动任务和新请求中较低的上限领取。浏览器单独启动的服务只协调本工作区。调度页区分申请量、受管主进程常驻内存、线程数与采样峰值。持续超过内存上限时仅暂停新派发。工作进程失联后不凭 PID 回收，服务异常退出的占位在本次系统启动期间保守保留。
 
@@ -271,10 +302,11 @@ done
 .venv/bin/python -I -B scripts/upgrade_personal.py --inspect --workspace ./upgraded
 ```
 
-发布工具读取 **Git 暂存区**。先安装锁定依赖。跨平台缺包时给审计与打包命令附加 `--wheels 目录`，只接受与 `uv.lock` 同名同摘要的 wheel。完整仓严格检查遇到待授权素材会失败。精简源码包会逐项移除这些原件，保留来源、许可、依赖清单及重建说明。不要公开未核权的原件或 Git 历史。
+发布工具读取 **Git 暂存区**。先安装锁定依赖，在同一 `CARGO_HOME` 下核对各平台 Rust 归档与许可。跨平台缺包时给审计与打包命令附加 `--wheels 目录`，只接受与 `uv.lock` 同名同摘要的 wheel。完整仓严格检查遇到待授权素材会失败。精简源码包会逐项移除这些原件，保留来源、许可、依赖清单及重建说明。不要公开未核权的原件或 Git 历史。
 
 ```sh
 uv sync --locked --group release
+cargo fetch --locked --manifest-path src-tauri/Cargo.toml
 .venv/bin/python -I -B scripts/release_audit.py --installed --history --summary --strict
 ```
 

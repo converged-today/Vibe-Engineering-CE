@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import plistlib
 import shlex
 import shutil
 import socket
@@ -17,6 +18,7 @@ from vibe_engineering.api.desktop import Launch, quit_idle
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "Vibe Engineering.command"
+TAURI_COMMAND = ROOT / "VibeEngineering-Tauri.command"
 mac = pytest.mark.skipif(sys.platform != "darwin", reason="macOS 桌面入口")
 
 
@@ -24,6 +26,91 @@ mac = pytest.mark.skipif(sys.platform != "darwin", reason="macOS 桌面入口")
 def launcher(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.syspath_prepend(str(ROOT / "scripts"))
     return import_module("start_macos")
+
+
+def _tauri_app(app: Path) -> None:
+    contents = app / "Contents"
+    for name in (
+        "MacOS/vibe-engineering-ce",
+        "Resources/runtime/python/bin/python3.12",
+        "Resources/runtime/web/index.html",
+        "Resources/runtime/scripts/tauri_service.py",
+    ):
+        file = contents / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.touch(mode=0o755)
+    (contents / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleIdentifier": "org.vibeengineering.ce.desktop"})
+    )
+
+
+@mac
+def test_tauri_window_entry(tmp_path: Path) -> None:
+    folder = tmp_path.resolve() / "双击 窗口"
+    folder.mkdir()
+    entry = shutil.copy2(TAURI_COMMAND, folder)
+    app = tmp_path / "Applications/Vibe Engineering CE.app"
+    shortcut = folder / "Vibe Engineering Tauri.app"
+    _tauri_app(app)
+    # 仅记录启动路径，不连接测试机已打开的任何窗口。
+    opener = folder / "open"
+    opener.write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> opened\n')
+    opener.chmod(0o700)
+    env = {"HOME": str(tmp_path), "PATH": str(folder) + ":/usr/bin:/bin"}
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["/bin/zsh", "-f", entry, *args],
+            check=False,
+            cwd=tmp_path,
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+
+    opened = folder / "opened"
+    assert run("--check").stdout.strip() == str(app)
+    assert run("--unknown").returncode == 2
+    assert not opened.exists() and not shortcut.is_symlink()
+    assert run().returncode == 0 and shortcut.samefile(app)
+    assert run().returncode == 0
+    shortcut.unlink()
+    shortcut.write_text("用户文件")
+    assert run().returncode == 0 and shortcut.read_text() == "用户文件"
+    assert opened.read_text().splitlines() == [str(app)] * 3
+
+    # 机器已有全局安装时，应优先打开全局安装，不能假定同名应用一定缺失。
+    if Path("/Applications/Vibe Engineering CE.app").exists():
+        return
+    (app / "Contents/Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleIdentifier": "org.vibeengineering.ce.workbench"})
+    )
+    assert run("--check").returncode == 1
+    assert not (folder / "workspace").exists()
+    (folder / "scripts").mkdir()
+    (folder / "scripts/build_tauri.py").touch()
+    for tool in ("cargo", "npm", "uv"):
+        stub = folder / tool
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > build-args\nexit 1\n')
+        stub.chmod(0o700)
+    assert run().returncode == 1
+    assert (folder / "build-args").read_text().splitlines() == [
+        "run",
+        "--locked",
+        "python",
+        "-I",
+        "-B",
+        "scripts/build_tauri.py",
+        "--app-only",
+    ]
+    assert opened.read_text().splitlines() == [str(app)] * 3
+    local = folder / "src-tauri/target/release/bundle/macos" / app.name
+    _tauri_app(local)
+    shortcut.unlink()
+    assert run().returncode == 0
+    assert shortcut.samefile(local) and not shortcut.readlink().is_absolute()
+    assert opened.read_text().splitlines()[-1] == str(local)
 
 
 @mac

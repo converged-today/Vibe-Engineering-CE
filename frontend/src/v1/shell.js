@@ -43,7 +43,7 @@ route()
 window.addEventListener('hashchange',route)
 V.clock?.()
 }
-function route(){
+async function route(){
  const [page,ref]=location.hash.slice(1).split('/')
  projects=page==='projects'
  close();V.jobsShown=false;V.deauthorize?.()
@@ -56,7 +56,7 @@ function route(){
   return
  }
  if(page==='cap'){
-  if(!node('capModal')&&V.isExample()&&V.isExample('edu'))useSystem('edu')
+  if(!node('capModal')&&V.isExample()&&V.isExample('edu')&&!await useSystem('edu'))return
   if(!node('capModal')){open('flow');return toast('当前系统没有前端盖安装模态分析')}
   V.s.activeCase.capModal='capModalC1';V.s.split=null;return open('cae','capModal')
  }
@@ -247,12 +247,41 @@ save()
 function newProject(sub){
 modal(sub?'添加系统':'新建项目',`${sub?`<select id="vowner">${db.catalog.map(([id,n])=>`<option value="${esc(id)}" ${projectScope===id?'selected':''}>${esc(projectName(id,n))}</option>`).join('')}</select>`:''}<label class="ve-field">名称<input id="vname" maxlength="34"></label><label class="ve-field">编号<input maxlength="16" id="vcode" value="${uid(sub?'SYS':'PRJ').slice(-6)}"></label><div id="verr" class="ve-red"></div><div class="ve-act"><button class="primary" id="vcreate">创建${sub?'并打开':''}</button></div>`,()=>{
 $('vcreate').onclick=()=>{let n=$('vname').value.trim(),c=$('vcode').value.trim();if(!n||!/^[\w-]+$/.test(c)||(sub?db.systems:db.catalog).some(x=>x[sub?3:0].toLowerCase()===c.toLowerCase())){$('verr').textContent='请填写名称并使用唯一的字母数字编号';return}
-if(sub){let id=uid('sys');db.systems.push([id,$('vowner').value,n,c,'blank',0,'user']);useSystem(id)}else{db.catalog.push([c,n,'user']);projectScope=c;close();render()}}
+if(sub){
+ const id=uid('sys'),owner=$('vowner').value
+ useSystem(id,()=>db.systems.push([id,owner,n,c,'blank',0,'user']))
+}else{db.catalog.push([c,n,'user']);projectScope=c;close();render()}}
 })
 }
 V.isExample=(id=db.index)=>db.systems.some(row=>row[0]===id&&row[6]==='builtin')
 let systemEpoch=0
-function useSystem(id){
+V.switchSystem=useSystem
+async function useSystem(id,create){
+ if(V.switchingSystem)return false
+ // 原生编辑器只允许所属系统回读。必须在更换 V.s 和创建新目录项前完成。
+ if(window.__VE_TAURI__ && V.s && db.index!==id){
+  if(document.body.inert)return false
+  const current=V.s,session=V.session,workspace=session.workspace
+  const editors=current.nodes.filter(n=>V.hasCAD?.(n.id))
+  if(editors.length){
+   const active=()=>V.s===current&&V.session===session&&session.workspace===workspace
+   V.switchingSystem=true
+   document.body.inert=true
+   try{
+    for(const node of editors){
+     if(!active()||await V.flushCAD(node.id)!==true)throw Error()
+    }
+    if(!active()||!await session.flush()||!active())throw Error()
+   }catch{
+    toast('原生草稿尚未保存，已暂停切换。请回到 CAD 工作页检查或导出。')
+    return false
+   }finally{
+    document.body.inert=false
+    V.switchingSystem=false
+   }
+  }
+ }
+ create?.()
  const row=db.systems.find(a=>a[0]===id)
  if(!row)return toast('当前工作区没有该系统')
  close();V.deauthorize?.();systemEpoch++;db.index=id
@@ -262,6 +291,7 @@ function useSystem(id){
  projects=false;V.jobsShown=false;cat=0
  if(location.hash)history.replaceState(null,'',location.pathname+location.search)
  render()
+ return true
 }
 function finder(split=false){
 let arr=split?V.s.tabs.filter(t=>t.key!==V.s.active).map(t=>[t.key,label(t)]):V.s.nodes.map(n=>[n.id,n.name+' '+n.rev])

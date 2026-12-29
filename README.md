@@ -6,19 +6,23 @@
 
 ## 本地启动
 
-源码版需要 [uv](https://docs.astral.sh/uv/)、[Node.js 24+](https://nodejs.org/) 和 npm，Python 3.12 可由 uv 准备。首次启动会联网安装锁定的依赖并构建工作台，之后根据本地源码和依赖变化按需构建。
+**桌面安装版** 使用 Tauri 2，内含前端、Python 和本机服务。日常打开应用即可，无需启动终端。安装包可按[桌面构建](docs/development.md#tauri-2-桌面构建)生成，目前用于本地验证。
 
-| 系统 | 从仓库根目录启动 |
-| --- | --- |
-| macOS | 安装 Xcode 命令行工具，双击 `Vibe Engineering.command`。首次生成同目录的 `Vibe Engineering CE.app`，以后双击应用即可。关窗收起到菜单栏 **VE**，选择「退出」结束服务。 |
-| Windows | 双击 `VibeEngineering.cmd`，使用 Edge 独立应用窗口。工作期间保留服务窗口。 |
+| 系统 | 首次安装 | 重新打开 |
+| --- | --- | --- |
+| macOS 13+ | 从与芯片匹配的 DMG 把应用拖到「应用程序」 | 打开 Vibe Engineering CE |
+| Windows x64 | 运行 `x64-setup.exe` 结尾的安装包，缺少 WebView2 时需联网 | 从开始菜单打开 Vibe Engineering CE |
+
+**Mac 也可以从项目目录启动**　首次双击 [VibeEngineering-Tauri.command](VibeEngineering-Tauri.command)，以后双击同目录的 `Vibe Engineering Tauri.app` 快捷方式即可打开独立窗口。已有安装版时无需构建。未安装时会查找本仓构建，缺少应用时按[桌面构建](docs/development.md#tauri-2-桌面构建)准备环境后可从源码启动。
+
+关窗会收起到 Mac 菜单栏或 Windows 托盘。可查看作业、暂停派发或选「保存并退出」。默认数据保存在当前用户目录内，托盘可直接打开工程、工具和助手目录。旧源码工作区不会自动搬迁。
 
 首次点 **新建项目**，填写项目和系统名称，编号自动生成。保存后可直接工作，或在 **本机配置** 连接已登录的 Codex。缺少工具时，点「如何配置」查看步骤。以后可从底栏帮助重开配置。内置示例由你选择查看。
 
-- **原生建模**　将 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) `Vibe-Engineering-Personal-V1.zip` 放入仓库根目录的 `kit/`，退出工作台后重开。启动器校验后提取 SolidCraft 和手册。
+- **原生建模**　将 [personal-v1 发布附件](https://github.com/converged-today/vibe-engineering-docs/releases/tag/personal-v1) `Vibe-Engineering-Personal-V1.zip` 放入托盘「打开工具目录」所示的目录，退出工作台后重开。启动器校验后提取 SolidCraft 和手册。
 - **网格与求解**　当前的 Gmsh 和 CalculiX 适配器需要 Windows。按[快速开始第 3 步](docs/quickstart.md#3-接入-solidcraftgmsh-和-calculix)准备工具，预检查、冻结输入和确认计算分开进行。
 
-默认工作区是 `workspace/preview`。以前指定过其他目录的用户，请用原来的 `--workspace` 和 `--agent-home` 参数启动脚本。不要同时运行两个服务操作同一工作区。
+**源码兼容入口** 仍保留。准备 [uv](https://docs.astral.sh/uv/)、[Node.js 24+](https://nodejs.org/) 和 npm。Mac 另需 Xcode 命令行工具，双击 `Vibe Engineering.command` 生成依赖源码的 Swift 应用。Windows 双击 `VibeEngineering.cmd` 启动 Edge 应用窗口，保留服务窗口。源码版使用 `kit/` 和 `workspace/preview`。已有工程按[工作区说明](docs/quickstart.md#直接打开工作台)打开。
 
 <details>
 <summary>按需使用浏览器</summary>

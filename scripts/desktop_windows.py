@@ -92,4 +92,7 @@ async def workbench(args: argparse.Namespace, found: "Tools") -> None:
 
 
 def run(args: argparse.Namespace, found: "Tools") -> None:
-    asyncio.run(workbench(args, found))
+    from desktop_guard import workspace_lock
+
+    with workspace_lock(args.workspace):
+        asyncio.run(workbench(args, found))

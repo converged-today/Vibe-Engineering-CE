@@ -1,4 +1,6 @@
 import {fmt} from './mechanics-fields.js'
+import {askUser} from './desktop-dialog.js'
+import {drafts,transfers,editing,identity,discardMessage,offerDiscard} from './statics-drafts.js'
 import {same,validateSettings} from './mechanics-state.js'
 import {faceSelection} from './step-geometry'
 import {candidateFaces,checkFrozen,checkSaved,digest,exclusive,faceError,loadError,loadName,totalForce,vector} from './statics-conditions.js'
@@ -12,8 +14,6 @@ import './statics.css'
 export {mountStaticResult} from './statics-result.js'
 
 // 版本对象独占本次会话的工作页草稿。重开不恢复勾选、预检、运行授权或待处理请求。
-const drafts=new WeakMap()
-const transfers=new WeakMap()
 export function stageTransfer(version,settings) {
   exclusive(version)
   if (version.statics || settings.mesh_id!==version.mesh_id || Object.hasOwn(settings,'confirmed'))
@@ -30,9 +30,7 @@ const startPanel={geometry:'geometry',setup:'root',mesh:'mesh',solve:'run',resul
 export function mountStatics(view,el,v,mesh,record) {
   const {esc,ico}=view,owner=view.s,node=owner.nodes.find(n=>n.stepMesh===record)
   const version=record.selected,name=node?.name||'STEP',rev='M'+(version+1)
-  const identity=()=>[record.source?.blob_sha256,v.mesh_id,v.mesh?.blob_sha256,v.topology?.blob_sha256,
-    v.nodes,v.elements,v.element_type,v.solids,view.session.workspace]
-  const origin=identity()
+  const origin=identity(record,v,view.session.workspace)
   let baseline=copy(v.statics),disposed=false,busy=false,candidate,verified,revision=0
   const faces=new Map(),multi=v.solids>1,v4=view.session.hasMechanicsV4
   const materialTarget=()=>candidate.bodies.find(id=>!assigned(s,id))??candidate.bodies[0]
@@ -61,7 +59,7 @@ export function mountStatics(view,el,v,mesh,record) {
   const alive=()=>!disposed && host.isConnected
   function requireVersion() {
     if (!alive() || owner!==view.s || (node && view.node(node.id)!==node) || node?.stepMesh!==record ||
-      record.selected!==version || record.versions[version]!==v || !same(origin,identity()) ||
+      record.selected!==version || record.versions[version]!==v || !same(origin,identity(record,v,view.session.workspace)) ||
       !same(baseline,v.statics)) throw Error('工程、网格或已应用工况已变化，请重新打开工作页。')
   }
   function editable() {
@@ -262,7 +260,9 @@ export function mountStatics(view,el,v,mesh,record) {
       <span data-edit-status>${dirty()?'有未应用的更改':verified?'已复核 · 可预检查':same(asSettings(s),baseline)?'已保存 · 需重新复核':'工作页草稿 · 复核后保存'}　拖动旋转 · Ctrl 拖动平移 · 滚轮缩放</span>`
   }
 
-  const clearButton=()=>baseline!=null?'<button class="s-btn danger" data-clear-statics>删除已应用静力条件</button>':''
+  const clearButton=()=>(window.__VE_TAURI__ && s && modified()?
+    '<button class="s-btn" data-s="discard-work">放弃工作页草稿</button>':'')+
+    (baseline!=null?'<button class="s-btn danger" data-clear-statics>删除已应用静力条件</button>':'')
   let records=[],recordNote='',recordRequest=0
   const jobs=()=>records.filter(j=>j.mesh_id===v.mesh_id &&
     j.status==='completed' && j.run_id && j.results && baseline && same(j.model?.settings,{...baseline,confirmed:true}))
@@ -385,14 +385,38 @@ export function mountStatics(view,el,v,mesh,record) {
     paint()
   }
   const dirty=()=>!same(initial,d)
+  // 面板“应用”只改变 s。整体验证写入 v.statics 后，退出时由宿主统一 flush。
+  // 相机、折叠状态、会话选集和确认勾选不属于工程条件。
+  const original=()=>baseline??{mesh_id:v.mesh_id,candidate_sha256:candidate.candidate_sha256,support_faces:[],loads:[]}
+  const modified=()=>dirty() || !same(asSettings(s),asSettings(asDraft(original())))
   function changed() {
     verified=null
     revision++
     flash=0
     if (d && dirty()) q('[data-edit-status]').textContent='有未应用的更改'
   }
-  function open(id,discard=false) {
-    if (!discard && dirty() && !window.confirm('放弃本栏尚未应用的编辑？其他已应用到工作页的条件保留。')) return false
+  async function ask(message,accept,input=false) {
+    const epoch=revision,draft=d,work=s,tab=panel
+    try {
+      const answer=await askUser(host,message,input)
+      if (answer===false || answer==null || !alive()) return false
+      requireVersion()
+      if (busy || revision!==epoch || draft!==d || work!==s || panel!==tab)
+        throw Error('工作页已变化，请重新核对。')
+      accept(answer)
+      return true
+    } catch (e) {
+      if (alive()) error(e.message)
+      return false
+    }
+  }
+  function switchPanel(id,after) {
+    const change=()=>{open(id);after?.()}
+    if (dirty()) return ask('放弃本栏尚未应用的编辑？其他已应用到工作页的条件保留。',change)
+    change()
+    return true
+  }
+  function open(id) {
     if (id==='materials' || id==='material') id='material-'+materialTarget()
     q('.s-toast').hidden=true
     panel=id
@@ -408,21 +432,22 @@ export function mountStatics(view,el,v,mesh,record) {
     if (d && d.type!=='model') folded.delete(body?'materials':'bc')
     render(true)
     if (body) void versions.refresh(d.source)
-    return true
   }
   function selectBody(id) {
     if (d.body===id || !candidate.bodies.includes(id)) return
     const draft=dirty()?d:null
-    if (draft && assigned(s,id) && !window.confirm('实体 '+id+' 已赋材。将当前草稿改指派到该实体？应用后会替换原材料。')) {
-      render()
-      return
+    const change=()=>{
+      open('material-'+id)
+      if (draft) {
+        d={...draft,body:id}
+        changed()
+        render()
+      }
     }
-    open('material-'+id,true)
-    if (draft) {
-      d={...draft,body:id}
-      changed()
-      render()
-    }
+    if (!draft || !assigned(s,id)) return change()
+    const field=editor.querySelector('[name=body]')
+    if (field) field.value=String(d.body)
+    return ask('实体 '+id+' 已赋材。将当前草稿改指派到该实体？应用后会替换原材料。',change)
   }
   function apply(remove=false) {
     editable()
@@ -431,7 +456,6 @@ export function mountStatics(view,el,v,mesh,record) {
       throw Error('请核对数值格式，选填列不使用时须留空。')
     const fixed=d.type==='support'
     if (remove) {
-      if (!window.confirm('从当前工作页移除此条件？已冻结输入不变。')) return
       if (d.type==='material') {
         s.materials=s.materials.filter(m=>m.body!==d.body)
         if (!hasCurve(s)) delete s.temperature_c
@@ -456,7 +480,7 @@ export function mountStatics(view,el,v,mesh,record) {
       s.loads[d.index<0?s.loads.length:d.index]=load
     }
     changed()
-    open('root',true)
+    open('root')
     notify('已应用到工作页，请在预检查中复核并保存。')
   }
   async function check(preflight) {
@@ -510,7 +534,7 @@ export function mountStatics(view,el,v,mesh,record) {
   }
 
   function resetWork(prior) {
-    s=asDraft(copy(prior?.s??baseline??{mesh_id:v.mesh_id,candidate_sha256:candidate.candidate_sha256,support_faces:[],loads:[]}))
+    s=asDraft(copy(prior?.s??original()))
     sets=prior?.sets??(v.support?.sets||[]).filter(set=>!faceError(set.ids,faces)).map(set=>copy(set))
     folded=new Set(prior?.folded)
     panel=prior?.panel??(baseline?'run':'root')
@@ -522,24 +546,27 @@ export function mountStatics(view,el,v,mesh,record) {
     verified=null
     pool=hidden=false
     render(true)
+    editing.set(v,modified)
     if (body) void versions.refresh(d.source)
   }
   function clear() {
     requireVersion()
-    if (baseline==null || !window.confirm('删除此网格版本已应用的静力条件并清空本页草稿？原始 STEP、网格与历史运行保留。')) return
-    changed()
-    delete v.statics
-    baseline=undefined
-    drafts.delete(v)
-    view.save()
-    if (candidate) resetWork()
-    else void load()
+    if (baseline==null) return
+    return ask('删除此网格版本已应用的静力条件并清空本页草稿？原始 STEP、网格与历史运行保留。',()=>{
+      changed()
+      delete v.statics
+      baseline=undefined
+      drafts.delete(v)
+      view.save()
+      if (candidate) resetWork()
+      else void load()
+    })
   }
   function cancel() {
     if (pool) return togglePool()
-    if (dirty() && !window.confirm('放弃当前编辑？已应用的配置不受影响。')) return
-    discardEdit()
-    render()
+    const discard=()=>{discardEdit();render()}
+    if (dirty()) return ask('放弃当前编辑？已应用的配置不受影响。',discard)
+    discard()
   }
   function discardEdit() {
     d=initial=null
@@ -551,17 +578,23 @@ export function mountStatics(view,el,v,mesh,record) {
   }
   function addSet() {
     if (!d?.ids?.length) throw Error('请先选择作用面。')
-    const name=window.prompt('命名选集 · 本版工作页会话')
-    if (name==null) return
-    if (!name.trim() || [...name.trim()].length>48 || /[<>\p{Cc}]/u.test(name) || sets.some(x=>x.name===name.trim()))
-      throw Error('请输入 1–48 字的不重复名称，不得含控制字符或尖括号。')
-    sets.push({name:name.trim(),ids:[...d.ids]})
-    render()
+    return ask('命名选集 · 本版工作页会话',name=>{
+      if (!name.trim() || [...name.trim()].length>48 || /[<>\p{Cc}]/u.test(name) || sets.some(x=>x.name===name.trim()))
+        throw Error('请输入 1–48 字的不重复名称，不得含控制字符或尖括号。')
+      sets.push({name:name.trim(),ids:[...d.ids]})
+      render()
+    },true)
   }
   function action(k) {
     if (busy) return
     if (k==='go-mesh') return view.open('stepMesh',node.id)
     if (k==='clear') return clear()
+    if (k==='discard-work' && s && modified()) return ask(discardMessage,()=>{
+      drafts.delete(v)
+      transfers.delete(v)
+      changed()
+      resetWork()
+    })
     if (k==='reload') return void load()
     if (k==='queue') return view.jobs()
     if (!s) return
@@ -577,7 +610,8 @@ export function mountStatics(view,el,v,mesh,record) {
       }
       layout()
     } else if (k==='cancel') cancel()
-    else if (k==='apply' || k==='accept' || k==='delete') apply(k==='delete')
+    else if (k==='apply' || k==='accept') apply()
+    else if (k==='delete') return ask('从当前工作页移除此条件？已冻结输入不变。',()=>apply(true))
     else if (k==='reset') {d=copy(initial);changed();render()}
     else if (k==='hide') {hidden=!hidden;render()}
     else if (k==='body') {body=body?false:d?.body??true;hidden=false;paint()}
@@ -598,14 +632,17 @@ export function mountStatics(view,el,v,mesh,record) {
       const current=d?.type==='material'?(badNumber?undefined:materialOf(d)):assigned(s,materialTarget())
       library(view,current,m=>{
         requireVersion()
-        if (d?.type!=='material' && !open('material')) return false
-        d=materialDraft(d.body,m,multi)
-        body=d.body
-        hidden=false
-        drawer='editor'
-        showEditor=true
-        changed()
-        render(true)
+        const use=()=>{
+          d=materialDraft(d.body,m,multi)
+          body=d.body
+          hidden=false
+          drawer='editor'
+          showEditor=true
+          changed()
+          render(true)
+        }
+        if (d?.type!=='material') return switchPanel('material',use)
+        use()
       },!multi,requireVersion,versions.update)
     } else if (k==='curve-add' || k.startsWith('curve-remove-')) {
       if (k==='curve-add') d.curve.push({})
@@ -617,7 +654,7 @@ export function mountStatics(view,el,v,mesh,record) {
     }
     else if (k==='refresh') render(true)
     else if (k==='preflight' || k==='validate') void check(k==='preflight').catch(e=>error(e.message))
-    else open(k==='version'?'mesh':k.replace(/^open:/,''))
+    else switchPanel(k==='version'?'mesh':k.replace(/^open:/,''))
   }
   host.onclick=e=>{
     const b=e.target.closest('button')
@@ -701,15 +738,18 @@ export function mountStatics(view,el,v,mesh,record) {
         checkSaved(transfer,c,faces)
         resetWork({s:transfer,panel:'run'})
         notify('已带入映射草稿。请核对后再应用。')
-      } else resetWork(cached && same(cached.baseline,baseline) && cached.s.candidate_sha256===c.candidate_sha256?cached:null)
+      } else resetWork(cached && drafts.get(v)===cached && same(cached.baseline,baseline) &&
+        cached.s.candidate_sha256===c.candidate_sha256?cached:null)
       viewport.rebuild()
     } catch(e) {
       if (!alive()) return
+      editing.delete(v)
       s=null
       drawer='editor'
       layout()
       editor.innerHTML=section('静力分析','网格核对',`<div role="alert" class="s-note warn">${esc(e.message)}</div>
         ${btn('reload','重新检查','refresh-cw')}${btn('go-mesh','返回网格页','arrow-left')}${clearButton()}`)
+      offerDiscard(view,editor,node)
     } finally {busy=false}
   }
   el._staticDraft={dirty,discard:discardEdit}
@@ -717,7 +757,8 @@ export function mountStatics(view,el,v,mesh,record) {
   return watchMount(host,()=>{
     disposed=true
     delete el._staticDraft
-    if (s && same(baseline,v.statics)) drafts.set(v,{origin,baseline,s,sets,panel,d,initial,folded,camera})
+    if (editing.get(v)===modified) editing.delete(v)
+    if (s && same(baseline,v.statics)) drafts.set(v,{origin,baseline,s,sets,panel,d,initial,folded,camera,modified:modified()})
     clearTimeout(timer)
     size.disconnect()
     viewport.dispose()

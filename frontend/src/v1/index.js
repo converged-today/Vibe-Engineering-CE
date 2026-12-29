@@ -45,10 +45,14 @@ import {connectScheduler} from './scheduler.js'
 import {connectTickets} from './tickets.js'
 import {installStepMesh} from './step.js'
 import {mountEvidence} from './evidence.tsx'
+import '@fontsource-variable/inter/index.css'
+import '@fontsource-variable/noto-sans-sc/index.css'
+import './desktop.css'
 
 const view = window.VE
 try {
   view.session = await openSession(view)
+  document.documentElement.classList.toggle('ve-desktop',view.session.desktop)
   view.assist = assistantClient(view)
   view.caseEvidence = (node,id,modeIndex,field) => caseEvidence(view,node,id,modeIndex,field)
   view.benchKind = benchKind

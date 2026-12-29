@@ -2,7 +2,6 @@
 
 import json
 import subprocess
-import sys
 from io import BytesIO
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -11,6 +10,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
+from vibe_engineering.tools.engineering import PDFRuntimeUnavailable, run_pdf_worker
 from vibe_engineering.workspace import portable
 from vibe_engineering.workspace.project_state import decode
 
@@ -21,20 +21,9 @@ def _convert(action: str, data: bytes) -> bytes:
     if not _WORKERS.acquire(blocking=False):
         raise HTTPException(429, "本机正在处理其他 PDF，请稍后重试。")
     try:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-I",
-                "-B",
-                "-m",
-                "vibe_engineering.application.document_pdf",
-                action,
-            ],
-            input=data,
-            capture_output=True,
-            timeout=25,
-            check=False,
-        )
+        result = run_pdf_worker(action, data, 25)
+    except PDFRuntimeUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except subprocess.TimeoutExpired as exc:
         raise HTTPException(422, "PDF 处理超时，请检查原件。") from exc
     finally:

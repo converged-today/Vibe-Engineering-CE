@@ -26,6 +26,7 @@ workspace/
 /acceptance/
 /kit/
 /Vibe Engineering CE.app/
+/Vibe Engineering Tauri.app
 *.sqlite
 *.sqlite-*
 *.sqlite3
@@ -46,3 +47,12 @@ blob-report/
 !.env.example
 *.pem
 *.key
+
+# Tauri 2 生成物、内置运行环境与本机更新签名
+/src-tauri/target/
+/src-tauri/icons/
+/src-tauri/gen/
+/src-tauri/runtime/
+/src-tauri/.build/
+*.key.pub
+*.sig

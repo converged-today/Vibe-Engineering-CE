@@ -1,0 +1,121 @@
+/* 第 02、11 章。仅桌面使用随包分发的字体，按实际字符从本机加载分片。 */
+html.ve-desktop {
+  --ve-ui: "Inter Variable", "Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --ve-focus: #3863df;
+  --ve-thumb: #acbbd1;
+  color-scheme: light;
+}
+html.ve-desktop, .ve-desktop body, .ve-desktop #shell,
+.ve-desktop .ve-tree .ve-rev, .ve-desktop .pg-tabs button span,
+.ve-desktop .ds.st27, .ve-desktop .vm-faces.st27 {
+  font-family: var(--ve-ui);
+}
+
+/* 保持浏览器的缩放与原有画布坐标系，目录、表格和控件使用整数逻辑像素。 */
+.ve-desktop :is(.ve-table th, .ve-table td, .ve-side .ve-tree .ve-route) {
+  font-size: 13px;
+  line-height: 19px;
+}
+.ve-desktop .ve-tree .ve-rev,
+.ve-desktop .ve-tree .ve-leaf .ve-vt-pick,
+.ve-desktop :is(.ve-pcard .ve-code, .fl-vt-rail small, .fl-cell-rev small, .fl-vt-results) {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ve-desktop .fl-vt-heading small { font-size: 11px; }
+.ve-desktop .fl-vt-results { line-height: 17px; }
+.ve-desktop :is(.ve-table, .ve-job, .ve-foot, input[type=number]) {
+  font-variant-numeric: tabular-nums;
+}
+.ve-desktop :is(.ve-tag, .ve-tab.ve-on, .primary) { font-weight: 550; }
+.ve-desktop .ve-dtitle { font-weight: 650; }
+.ve-question {
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: var(--ink);
+  width: min(410px, 94vw);
+  box-shadow: 0 18px 80px #142d5633;
+}
+.ve-question::backdrop { background: #14253950; backdrop-filter: blur(1px); }
+.ve-question input { width: 100%; margin-top: 8px; }
+.ve-desktop .ve-agent > .ve-row:first-child {
+  gap: 4px;
+  row-gap: 6px;
+}
+.ve-desktop .ve-agent > .ve-row:first-child button { padding-inline: 5px; }
+.ve-desktop .ve-agent .ve-q { line-height: 21px; }
+.ve-desktop .ve-prompt textarea { line-height: 20px; }
+.ve-desktop .ve-thread { scroll-padding-block: 6px; }
+/* 系统缩放后高度较小时，保留空白会话开头与底部的连接操作。 */
+@media (max-height: 680px) {
+  .ve-desktop .ve-agent {
+    --ve-welcome-padding: 2px 4px;
+    gap: 6px;
+    padding-block: 6px;
+  }
+  .ve-desktop .ve-thread p { margin-block: 3px; }
+  .ve-desktop .ve-agent .ve-q { margin-top: 4px; padding-block: 5px; }
+  .ve-desktop .ve-prompt textarea { min-height: 48px; height: 48px; }
+  .ve-desktop .ve-setup-tool { padding-block: 7px; }
+  .ve-desktop .ve-setup-start { padding-block: 10px; }
+  .ve-desktop #vedlg .ve-setup h3 { margin-block: 12px 2px; }
+}
+.ve-desktop #vejobstatus {
+  min-width: 0;
+  overflow: auto;
+  white-space: nowrap;
+}
+
+.ve-desktop :is(.ve-setup-start, .ve-setup-icon) { background: var(--pale); }
+.ve-desktop .ve-setup-tool b { font-weight: 600; }
+.ve-desktop .ve-setup-tool .btn { min-height: 34px; }
+.ve-desktop .ve-setup-tool [data-state] {
+  border-radius: 6px;
+  white-space: nowrap;
+  line-height: 18px;
+}
+.ve-desktop .ve-setup-tool [data-state="idle"] { color: #485d7b; background: #edf2f8; }
+.ve-desktop .ve-setup-tool [data-state="ready"] { color: #046a55; background: #e3f7f1; }
+.ve-desktop .ve-setup-tool [data-state="check"] { color: #904907; background: #fff2dc; }
+.ve-desktop .ve-setup-tool [aria-expanded="true"] {
+  color: #214dca;
+  background: var(--pale);
+  border-color: #b2c5fe;
+}
+.ve-desktop .ve-setup summary { padding-block: 3px; }
+.ve-desktop .ve-setup .ve-act { gap: 10px; }
+
+.ve-desktop :is(a, button, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ve-focus);
+  outline-offset: -2px;
+}
+.ve-desktop :is(.primary, .fl-b.fl-primary):focus-visible {
+  outline-color: white;
+  outline-offset: -3px;
+}
+.ve-desktop :is(input, select, textarea):focus {
+  outline-color: var(--ve-focus);
+  outline-offset: 1px;
+}
+.ve-desktop :is(.ve-prompt, .ve-dfind):focus-within {
+  border-color: var(--ve-focus);
+  box-shadow: 0 0 0 3px var(--pale);
+}
+.ve-desktop :is(.ve-prompt textarea, .ve-dfind input):focus { outline: none; }
+.ve-desktop :is(.ve-scroll, .ve-tree, .ve-tabs, .ve-thread, .ve-dbody,
+  .ve-prompt textarea, .fl-vt-rail, .fl-vt-dock, .fl-scroll, #jlayer, #vejobstatus) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ve-thumb) transparent;
+}
+@supports not (scrollbar-color: auto) {
+  .ve-desktop ::-webkit-scrollbar { width: 8px; height: 8px; }
+  .ve-desktop ::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: var(--ve-thumb) padding-box;
+  }
+}
+@media (forced-colors: active) {
+  .ve-desktop :is(.ve-prompt, .ve-dfind):focus-within { outline: 2px solid Highlight; }
+}

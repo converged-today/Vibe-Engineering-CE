@@ -198,7 +198,7 @@ export function library(view,current,use,single=false,requireVersion=()=>{},onIt
       populate()
     }
     search.oninput=filter.onchange=choose
-    body.onclick=e=>{
+    body.onclick=async e=>{
       const btn=e.target.closest('button')
       if (!btn || btn.disabled || busy) return
       const a=btn.dataset
@@ -216,7 +216,7 @@ export function library(view,current,use,single=false,requireVersion=()=>{},onIt
           delete m.density_kg_m3
         }
         try {
-          if (use(m)!==false && body.isConnected) view.close()
+          if (await use(m)!==false && body.isConnected) view.close()
         } catch(e) {message(e.message,true)}
       }
     }

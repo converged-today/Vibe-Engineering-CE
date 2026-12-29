@@ -2234,8 +2234,15 @@ const kv=(k,v)=>'<div class="s-kv"><span>'+H(k)+'</span><b>'+H(v)+'</b></div>'
 const note=(text,style='')=>'<div class="s-note '+style+'">'+H(text)+'</div>'
 const projectEditors=new WeakMap()
 // 助手应用后会回读保存点。任一当前或暂存的未应用表单都不能被刷新丢弃。
-VE.hasCaeEdits=()=>{
- const editors=projectEditors.get(VE.s)
+VE.caeEditLocation=()=>{
+ const {systems,states}=VE.db()
+ for(const [id,project,name] of systems){
+  if(states[id]&&VE.hasCaeEdits(states[id]))return project+' · '+name
+ }
+ return ''
+}
+VE.hasCaeEdits=(state=VE.s)=>{
+ const editors=projectEditors.get(state)
  return !!editors&&(editors.drafts.size>0||[...editors.editing].some(check=>check()))
 }
 function mount(host,opt){

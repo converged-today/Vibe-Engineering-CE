@@ -102,3 +102,85 @@ test('工具校验失败与未安装分开，入口可在帮助中重开，不�
  await expect(dialog).toContainText('本机工具')
  check()
 })
+
+// AC-007、009、012。模拟相同物理像素在不同缩放下的可用宽度，不替代原生屏幕实测。
+for(const scale of [1,1.25,1.5,2])test.describe('桌面缩放 '+scale,()=>{
+ test.use({deviceScaleFactor:scale,viewport:{width:1440/scale,height:900/scale}})
+ test('中英文字体从本机加载，首启与助手键盘操作可达',async({page})=>{
+  const requests=[]
+  page.on('request',req=>{if(req.resourceType()==='font')requests.push(new URL(req.url()))})
+  const {dialog,check}=await setup(page,{platform:scale===2?'darwin':'win32',
+    features:{kit:{available:true}},unavailable:['ccx']})
+  await expect(dialog.locator('[data-local-tool=solid] [data-state]')).toHaveAttribute('data-state','ready')
+  const fonts=await page.evaluate(async()=>{
+    await document.fonts.ready
+    return [...new Set([...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family.replace(/['"]/g,'')))]
+  })
+  for(const family of ['Inter Variable','Noto Sans SC Variable'])expect(fonts).toContain(family)
+  expect(requests.length).toBeGreaterThan(0)
+  for(const req of requests)expect(req.origin).toBe(new URL(page.url()).origin)
+  const overflow=()=>page.evaluate(()=>[...document.querySelectorAll(
+    '.ve-nav, .ve-foot, .ve-setup, .ve-setup-tool, .ve-setup-tool .btn, .ve-prompt, .fl-top'
+  )].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className))
+  expect(await overflow()).toEqual([])
+  const quick=dialog.locator('[data-ve=quickProject]')
+  await quick.focus()
+  await quick.press('Enter')
+  await expect(dialog.locator('[name=project]')).toBeFocused()
+  await dialog.locator('[name=project]').fill('工装')
+  await dialog.locator('[name=system]').fill('夹紧机构')
+  await dialog.locator('[type=submit]').click()
+  await expect(dialog).toContainText('夹紧机构')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.fl-plot')).toBeVisible()
+  if(scale===2)await page.locator('.ve-nav [data-ve=agent]').click()
+  await expect(page.locator('.ve-thread strong').first()).toBeInViewport({ratio:1})
+  if(scale<2)await expect(page.locator('.ve-thread [data-ve=setup]')).toBeInViewport({ratio:1})
+  await page.locator('#vask').focus()
+  await expect(page.locator('.ve-prompt')).toHaveCSS('border-top-color','rgb(56, 99, 223)')
+  expect(await overflow()).toEqual([])
+  check()
+ })
+})
+
+test('网页保持原型排版，不请求桌面字体',async({page})=>{
+ const fonts=[]
+ page.on('request',r=>{if(r.resourceType()==='font')fonts.push(r.url())})
+ const {dialog,check}=await setup(page,{desktop:false})
+ await expect(page.locator('.fl-plot')).toBeVisible()
+ await expect(dialog).toHaveCount(0)
+ await page.evaluate(()=>document.fonts.ready)
+ await expect(page.locator('html')).not.toHaveClass(/ve-desktop/)
+ expect(fonts).toEqual([])
+ check()
+})
+
+test('Tauri 切换系统前回读 CAD，失败不建项目，等待时不接受第二次切换',async({page})=>{
+ await page.addInitScript(()=>{window.__VE_TAURI__=true})
+ const {dialog,click,check}=await setup(page)
+ await click('quickProject')
+ await dialog.locator('[name=project]').fill('新建工装')
+ await dialog.locator('[name=system]').fill('工装系统')
+ const original=await page.evaluate(()=>{
+   const node=VE.s.nodes.find(n=>n.type==='part')
+   VE.hasCAD=id=>id===node.id
+   VE.flushCAD=async()=>{throw Error('写入失败')}
+   return [VE.sys(),VE.db().systems.length,VE.db().catalog.length]
+ })
+ const submit=dialog.locator('button[type=submit]')
+ await submit.click()
+ await expect(dialog.locator('[name=project]')).toHaveValue('新建工装')
+ expect(await page.evaluate(()=>[VE.sys(),VE.db().systems.length,VE.db().catalog.length])).toEqual(original)
+ await page.evaluate(()=>{VE.flushCAD=()=>new Promise(resolve=>{window.resumeCAD=resolve})})
+ await submit.click()
+ await page.waitForFunction(()=>VE.switchingSystem===true)
+ expect(await page.evaluate(async()=>{
+   const before=VE.sys()
+   const ok=await VE.cmd('sys:'+VE.db().systems.find(([id])=>id!==before)[0])
+   return [ok,before===VE.sys(),document.body.inert]
+ })).toEqual([false,true,true])
+ await page.evaluate(()=>window.resumeCAD(true))
+ await expect(dialog.locator('.ve-setup-saved')).toBeVisible()
+ expect(await page.evaluate(()=>[VE.db().systems.length,VE.db().catalog.length,document.body.inert])).toEqual([original[1]+1,original[2]+1,false])
+ check()
+})

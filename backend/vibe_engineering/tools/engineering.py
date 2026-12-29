@@ -16,24 +16,59 @@ from .nodal_report import read_nodal
 from .reviews import Reviews
 from .script_inventory import Fact, digest
 
+WINDOWS = sys.platform == "win32"
 
-def _pdf(file: Path) -> tuple[str, str]:
-    if file.stat().st_size > 32 * 1024**2:
-        raise ValueError("PDF 超过 32 MiB。")
-    p = subprocess.run(
+
+class PDFRuntimeUnavailable(RuntimeError):
+    """PDF 子进程无法载入 Windows 动态库。"""
+
+
+def run_pdf_worker(
+    action: str, data: bytes, timeout: int
+) -> subprocess.CompletedProcess[bytes]:
+    result = subprocess.run(
         [
             sys.executable,
             "-I",
             "-B",
             "-m",
             "vibe_engineering.application.document_pdf",
-            "text",
+            action,
         ],
-        input=file.read_bytes(),
+        input=data,
         capture_output=True,
-        timeout=30,
-        check=True,
+        timeout=timeout,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if WINDOWS else 0,
     )
+    if WINDOWS and result.returncode and not result.stdout:
+        # PyMuPDF 的导入回退可能把原始 DLL 错误包在 ModuleNotFoundError 之前。
+        # 原件解析失败时保留原提示，不将本机路径或异常堆栈传给界面。
+        error = result.stderr.lower()
+        if result.returncode & 0xFFFFFFFF == 0xC0000135 or any(
+            marker in error
+            for marker in (
+                b"msvcp140.dll",
+                b"vcruntime140",
+                b"dll load failed while importing _mupdf",
+                b"dll load failed while importing _extra",
+            )
+        ):
+            raise PDFRuntimeUnavailable(
+                "PDF 组件无法加载 Windows 动态库。请从微软安装或修复 Visual C++ v14 "
+                "运行库（x64）后重试。https://aka.ms/vc14/vc_redist.x64.exe"
+            )
+    return result
+
+
+def _pdf(file: Path) -> tuple[str, str]:
+    if file.stat().st_size > 32 * 1024**2:
+        raise ValueError("PDF 超过 32 MiB。")
+    try:
+        p = run_pdf_worker("text", file.read_bytes(), 30)
+    except PDFRuntimeUnavailable as exc:
+        return "failed", str(exc)
+    p.check_returncode()
     pages = json.loads(p.stdout)
     return (
         "completed",

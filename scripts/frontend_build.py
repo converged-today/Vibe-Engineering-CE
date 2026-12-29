@@ -9,6 +9,10 @@ _ENTRY = re.compile(rb"""(?:src|href)=["'](?:\./|/)?(assets/[\w-]+\.(?:js|css))[
 _ASSET = re.compile(
     r"assets/(?:[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.(?:js|css)"
     r"|native-revision-A-[A-Za-z0-9_-]+\.json"
+    # 仅接收桌面使用的两种本地可变字体，中文按字符分片。
+    r"|(?:inter-(?:cyrillic(?:-ext)?|greek(?:-ext)?|latin(?:-ext)?|extra|vietnamese)-wght-normal"
+    r"|noto-sans-sc-(?:cyrillic|latin(?:-ext)?|extra|vietnamese)-wght-normal"
+    r"|noto-sans-sc-chinese-simplified-wght-normal-[1-9][0-9]{0,2})-[A-Za-z0-9_-]{8}\.woff2"
     r"|ve-preview-[A-Za-z0-9_-]+-[0-9a-f]{64}\.(?:png|webp)"
     r"|ve-handbook-[0-9a-f]{64}\.bin)"
 )
@@ -38,6 +42,12 @@ def checked_assets(index: bytes, read: Callable[[str], bytes]) -> dict[str, byte
         if not _ASSET.fullmatch(name):
             raise ValueError("前端资源名称或类型不符合要求。")
         content = read(name)
+        if name.endswith(".woff2") and (
+            len(content) <= 48
+            or not content.startswith(b"wOF2\x00\x01\x00\x00")
+            or int.from_bytes(content[8:12], "big") != len(content)
+        ):
+            raise ValueError(f"前端字体签名或长度无效 {name}")
         if sha256(content).hexdigest() != digest or (
             name.endswith((".png", ".webp", ".bin")) and f"-{digest}." not in name
         ):

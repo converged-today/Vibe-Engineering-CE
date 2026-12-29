@@ -15,12 +15,18 @@ HANDBOOK = b"<!doctype html><body>fixture</body>"
 PICTURE = f"assets/ve-preview-drive-{sha256(IMAGE).hexdigest()}.png"
 BOOK = f"assets/ve-handbook-{sha256(HANDBOOK).hexdigest()}.bin"
 CHUNK = "assets/viewer-v1Kz03JT.js"
+LATIN = "assets/inter-latin-wght-normal-CYcOjjCb.woff2"
+CHINESE = "assets/noto-sans-sc-chinese-simplified-wght-normal-114-CO-_kDmp.woff2"
+# 仅用于资源清单的 WOFF2 头部测试，真实字体由前端构建与浏览器回归核对。
+FONT = b"wOF2\x00\x01\x00\x00" + (64).to_bytes(4, "big") + bytes(52)
 FILES = {
     "assets/index-build.css": b"body{color:blue}",
     "assets/index-build.js": f'import("./{CHUNK[7:]}");'.encode(),
     CHUNK: f'["./{PICTURE}","./{BOOK}"]'.encode(),
     PICTURE: IMAGE,
     BOOK: HANDBOOK,
+    LATIN: FONT,
+    CHINESE: FONT,
 }
 
 
@@ -72,14 +78,19 @@ def test_exact_bundle_and_mime(
     with TestClient(
         create_app(workspace, web_dist=dist), base_url="http://127.0.0.1:8765"
     ) as client:
-        for name, mime in [(PICTURE, "image/png"), (BOOK, "application/octet-stream")]:
+        for name, mime in [
+            (PICTURE, "image/png"),
+            (BOOK, "application/octet-stream"),
+            (LATIN, "font/woff2"),
+            (CHINESE, "font/woff2"),
+        ]:
             response = client.get("/" + name)
             assert response.content == FILES[name]
             assert response.headers["content-type"] == mime
             assert response.headers["x-content-type-options"] == "nosniff"
 
 
-@pytest.mark.parametrize("name", [CHUNK, PICTURE, BOOK, "ve-build.json"])
+@pytest.mark.parametrize("name", [CHUNK, PICTURE, BOOK, CHINESE, "ve-build.json"])
 def test_changed_asset_refused_by_both_readers(
     build: tuple[ModuleType, ModuleType, Path], tmp_path: Path, name: str
 ) -> None:
@@ -92,7 +103,15 @@ def test_changed_asset_refused_by_both_readers(
 
 
 @pytest.mark.parametrize(
-    "key", ["../outside", "assets/index-test.js.map", "assets/other.bin"]
+    "key",
+    [
+        "../outside",
+        "assets/index-test.js.map",
+        "assets/other.bin",
+        "assets/custom-latin-wght-normal-CYcOjjCb.woff2",
+        "assets/inter-latin-wght-normal-CYcOjjCb.woff",
+        "assets/noto-sans-sc-chinese-simplified-wght-normal-CYcOjjCb.woff2",
+    ],
 )
 def test_only_build_asset_names_may_be_read(
     build: tuple[ModuleType, ModuleType, Path], tmp_path: Path, key: str
@@ -100,6 +119,19 @@ def test_only_build_asset_names_may_be_read(
     kit, _, dist = build
     write_manifest(dist, FILES | {key: IMAGE})
     with pytest.raises(ValueError, match="名称或类型"):
+        kit.application(tmp_path, dist)
+
+
+@pytest.mark.parametrize("payload", [b"wOF2", IMAGE, FONT[:-1], b"abcd" + FONT[4:]])
+def test_invalid_font_header_rejected_even_with_matching_manifest(
+    build: tuple[ModuleType, ModuleType, Path], tmp_path: Path, payload: bytes
+) -> None:
+    kit, preview, dist = build
+    (dist / LATIN).write_bytes(payload)
+    write_manifest(dist, FILES | {LATIN: payload})
+    with pytest.raises(ValueError, match="字体"):
+        preview.check_build(dist.parent)
+    with pytest.raises(ValueError, match="字体"):
         kit.application(tmp_path, dist)
 
 
